@@ -3312,9 +3312,13 @@ def main():
         rejected = args.rejected / folder.name if args.rejected else None
         if rejected and not rejected.is_dir():
             rejected = None
-        make_scene_ad(photo, item["fields"], item.get("idea", ""), models, folder,
-                      references=references, preview=args.preview, proposal=proposal, previous=previous,
-                      rejected=rejected)
+        try:
+            make_scene_ad(photo, item["fields"], item.get("idea", ""), models, folder,
+                          references=references, preview=args.preview, proposal=proposal, previous=previous,
+                          rejected=rejected)
+        except ValueError as error:  # 한 상품이 실패해도 나머지 상품은 만듭니다
+            print(f"실패 {folder.name}: {error}", flush=True)
+            continue
         print(folder / "ad.png", flush=True)
 
 
