@@ -75,3 +75,84 @@ weight = 700
 url = "https://github.com/google/fonts/raw/main/ofl/blackhansans/BlackHanSans-Regular.ttf"
 file = "BlackHanSans-Regular.ttf"
 weight = 400
+
+[fonts.pretendard]
+url = "https://github.com/orioncactus/pretendard/raw/main/packages/pretendard/dist/public/variable/PretendardVariable.ttf"
+file = "PretendardVariable.ttf"
+weight = 500
+
+[fonts.gasoek_one]
+url = "https://github.com/google/fonts/raw/main/ofl/gasoekone/GasoekOne-Regular.ttf"
+file = "GasoekOne-Regular.ttf"
+weight = 400
+
+[fonts.nanum_myeongjo]
+url = "https://github.com/google/fonts/raw/main/ofl/nanummyeongjo/NanumMyeongjo-ExtraBold.ttf"
+file = "NanumMyeongjo-ExtraBold.ttf"
+weight = 800
+
+[fonts.nanum_brush]
+url = "https://github.com/google/fonts/raw/main/ofl/nanumbrushscript/NanumBrushScript-Regular.ttf"
+file = "NanumBrushScript-Regular.ttf"
+weight = 400
+
+[fonts.do_hyeon]
+url = "https://github.com/google/fonts/raw/main/ofl/dohyeon/DoHyeon-Regular.ttf"
+file = "DoHyeon-Regular.ttf"
+weight = 400
+
+[fonts.gowun_batang]
+url = "https://github.com/google/fonts/raw/main/ofl/gowunbatang/GowunBatang-Bold.ttf"
+file = "GowunBatang-Bold.ttf"
+weight = 700
+
+# 서체 체계. 언어모델은 tone 하나만 고르고, 크기와 위치는 typeset.py가 사진의 빈 자리에서 계산합니다.
+# 크기 비율은 모두 제목 글자 크기 기준이고, margin·gap·headline_*·info_*는 캔버스 짧은 변 기준입니다.
+[type]
+margin = 0.07          # 가장자리 여백
+gap = 0.035            # 상품 윤곽과 글자 사이 최소 간격
+headline_min = 0.06    # 이보다 작은 제목밖에 못 넣는 자리는 버림
+headline_max = 0.2
+lead_ratio = 0.36      # 도입 문구 크기
+lead_gap = 0.28        # 도입 문구와 제목 사이
+info_ratio = 0.3       # 상품명·가격 크기
+info_min = 0.03
+info_max = 0.045
+info_gap = 0.55        # 제목 바로 아래에 둘 때 제목과 판매 정보 사이
+busy = 0.07            # 이보다 결이 센 곳은 글자 자리에서 뺌
+
+[type.tones.bold]
+label = "굵고 힘 있는 고딕. 음식, 할인, 패스트푸드, 활기찬 상품"
+headline = { font = "black_han_sans", tracking = -0.01, line_height = 1.08, scale = 1.0 }
+lead = { font = "pretendard", weight = 600, tracking = 0.02 }
+info = { font = "pretendard", weight = 600, tracking = 0.0 }
+
+[type.tones.heavy]
+label = "아주 두꺼운 포스터 고딕. 한 단어로 세게 외치는 광고, 매운맛, 대용량"
+headline = { font = "gasoek_one", tracking = -0.02, line_height = 1.02, scale = 1.0 }
+lead = { font = "pretendard", weight = 700, tracking = 0.04 }
+info = { font = "pretendard", weight = 600, tracking = 0.0 }
+
+[type.tones.modern]
+label = "단정한 현대 고딕. 화장품, 전자제품, 생활용품, 깔끔한 스튜디오 사진"
+headline = { font = "pretendard", weight = 800, tracking = -0.035, line_height = 1.1, scale = 1.0 }
+lead = { font = "pretendard", weight = 400, tracking = 0.06 }
+info = { font = "pretendard", weight = 600, tracking = 0.0 }
+
+[type.tones.elegant]
+label = "세련된 명조. 디저트, 향초, 와인, 고급 식재료, 차분한 저녁 분위기"
+headline = { font = "noto_serif_kr", weight = 500, tracking = -0.03, line_height = 1.14, scale = 1.0 }
+lead = { font = "pretendard", weight = 400, tracking = 0.12 }
+info = { font = "pretendard", weight = 500, tracking = 0.02 }
+
+[type.tones.classic]
+label = "전통적인 굵은 명조. 한식, 제철 식재료, 오래된 가게, 정성"
+headline = { font = "nanum_myeongjo", tracking = -0.04, line_height = 1.12, scale = 1.0 }
+lead = { font = "pretendard", weight = 500, tracking = 0.08 }
+info = { font = "pretendard", weight = 600, tracking = 0.0 }
+
+[type.tones.handwritten]
+label = "붓글씨 손글씨. 수제, 시장, 따뜻한 집밥, 손맛"
+headline = { font = "nanum_brush", tracking = -0.02, line_height = 0.95, scale = 1.25 }
+lead = { font = "pretendard", weight = 600, tracking = 0.04 }
+info = { font = "pretendard", weight = 600, tracking = 0.0 }

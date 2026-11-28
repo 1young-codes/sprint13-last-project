@@ -94,7 +94,9 @@ def page_html(texts: list[dict], size: tuple[int, int]) -> str:
             f"<div class='t' id='t{i}' data-max-font-size='{t.get('max_font_size', t['h'])}' "
             f"data-min-font-size='{t.get('min_font_size', '')}' data-max-lines='{max_lines}' "
             f"style='left:{t['x']}px; top:{t['y']}px; width:{t['w']}px; height:{t['h']}px; "
-            f"font-family:\"{fonts[t['font']]['file']}\"; font-weight:{fonts[t['font']]['weight']}; color:{t['color']}; "
+            f"font-family:\"{fonts[t['font']]['file']}\"; font-weight:{t.get('weight', fonts[t['font']]['weight'])}; "
+            f"color:{t['color']}; letter-spacing:{t.get('tracking', 0)}em; line-height:{t.get('line_height', LINE_HEIGHT)}; "
+            f"padding:{t.get('pad', 0)}px; box-sizing:border-box; text-shadow:{t.get('shadow', 'none')}; "
             f"justify-content:{justify}; text-align:{align}; white-space:{flow}'>"
             f"<span>{copy}</span></div>")
     return (f"<html><head><style>{faces} html, body {{ margin: 0; background: transparent; width: {size[0]}px; "
