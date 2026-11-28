@@ -14,8 +14,7 @@ from .format_layout import (format_measurements, format_type_hierarchy, measured
 from .layers import compose, load_layout, load_settings, paste_clipped, save_layout, to_float
 from .scene_ad import (check_offer_spacing, check_text_overlap, check_type_margin, design_layers,
                        find_photo_regions, headline_breaks, make_scene_ad, photo_region_mask, pixel_box, rendered_text_bounds,
-                       review_crowded_offer, review_headline_scale, review_related_offer, tighten_text_groups,
-                       touches_photo_edge)
+                       tighten_text_groups, touches_photo_edge)
 from .staging import check_staged_identity
 from .studio_edits import edit_version, foreground_mask, line_break_after, repair_staged_detail
 from .text_render import LINE_HEIGHT, minimum_font_size
@@ -1256,24 +1255,14 @@ def adapt_format(source, output, format_name, ai, expand=None, *, intent=None):
                             {"photo_cue": photo_cue, "intent": intent, "copy": copy})
                 tried_offers = {tuple(revised["boxes"][role][axis]
                                       for role in ("product_name", "price") for axis in (0, 1))}
-            revised, candidate, contrast_issue = readable_text_colors(revised, candidate, stage, foreground)
-            revised, candidate, offer_size_review = review_crowded_offer(ai, revised, candidate, foreground, stage, fonts)
-            if offer_size_review:
-                ink = rendered_text_bounds(candidate, stage)
-                if contrast_issue:
-                    revised, candidate, contrast_issue = readable_text_colors(revised, candidate, stage, foreground)
-            related_offer_review = None
-            headline_scale_review = None
+            # 글자는 이 규격의 사진 빈 자리에서 서체 체계로 다시 계산합니다. 정사각형에서 고른 분위기와
+            # 제목 나누기를 그대로 써서 규격마다 같은 광고로 읽히게 합니다.
+            from .typeset import apply_typeset
+
+            candidate = apply_typeset(candidate | {"fields": layout["fields"]}, stage, ai, layout.get("typeset"))
+            ink = rendered_text_bounds(candidate, stage)
+            contrast_issue = offer_size_review = related_offer_review = headline_scale_review = None
             copy_surface_review = None
-            if not contrast_issue:
-                revised, candidate, headline_scale_review = review_headline_scale(
-                    ai, revised, candidate, foreground, stage, fonts)
-                revised, candidate, related_offer_review = review_related_offer(ai, revised, candidate, foreground, stage)
-                if not intent:
-                    revised, candidate, copy_surface_review = review_copy_over_photo_edge(
-                        ai, revised, candidate, foreground, stage)
-                if headline_scale_review or related_offer_review or copy_surface_review:
-                    ink = rendered_text_bounds(candidate, stage)
             poster = compose(candidate, stage)
             ink_review = None
             if size[1] > size[0] and not contrast_issue:

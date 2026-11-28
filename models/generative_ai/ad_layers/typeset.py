@@ -345,11 +345,12 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str) -
 def choose_tone(ai, base: Image.Image, headline: str, product: str) -> dict:
     """언어모델이 서체 분위기와 제목 나누기를 고릅니다. 나눈 문구가 원문과 다르면 나누지 않습니다."""
     from ..photo_retouch.interpret import parse_json
+    from .creative_brief import MODEL
 
     tones = load_settings()["type"]["tones"]
     listing = "\n".join(f"- {key}: {tone['label']}" for key, tone in tones.items())
     answer = parse_json(ai.ask("ad_type_tone", [np.asarray(base.convert("RGB"), np.float32) / 255],
-                               TONE_REQUEST.format(product=product, headline=headline, tones=listing)))
+                               TONE_REQUEST.format(product=product, headline=headline, tones=listing), model=MODEL))
     tone = answer.get("tone") if answer.get("tone") in tones else next(iter(tones))
     lead, punch = str(answer.get("lead") or "").strip(), str(answer.get("punch") or "").strip()
     if not punch or " ".join(f"{lead} {punch}".split()) != " ".join(headline.split()):
@@ -357,26 +358,48 @@ def choose_tone(ai, base: Image.Image, headline: str, product: str) -> dict:
     return {"tone": tone, "lead": lead, "punch": punch, "reason": str(answer.get("reason", ""))}
 
 
-def retypeset(folder: Path, out: Path, ai=None, tone: str | None = None, choice: dict | None = None) -> dict:
-    """저장된 광고 폴더의 사진은 그대로 두고 글자만 새 서체 체계로 다시 앉힙니다."""
-    layout = load_layout(folder)
-    out.mkdir(parents=True, exist_ok=True)
-    for path in folder.glob("*.png"):
-        if not path.name.startswith(("text_", "ad", "before", "after", "preview")):
-            shutil.copy2(path, out / path.name)
+def grouped(texts: list[dict], headline: str) -> list[dict]:
+    """도입 문구와 제목 줄을 'headline' 레이어 하나의 lines로 묶습니다. 게시 규격 변환이 headline 역할을 찾습니다."""
+    lines = [t for t in texts if t["role"] == "lead" or t["role"].startswith("headline_")]
+    left, top = min(t["x"] for t in lines), min(t["y"] for t in lines)
+    right, bottom = max(t["x"] + t["w"] for t in lines), max(t["y"] + t["h"] for t in lines)
+    main = next(t for t in lines if t["role"] == "headline_1")
+    parent = {key: main[key] for key in ("font", "weight", "tracking", "color", "align", "max_font_size")}
+    parent |= {"role": "headline", "text": headline, "x": left, "y": top, "w": right - left, "h": bottom - top,
+               "lines": lines}
+    return [parent] + [t for t in texts if t not in lines]
+
+
+def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = None) -> dict:
+    """folder의 사진 레이어는 그대로 두고 글자 레이어만 서체 체계로 다시 그립니다. layout을 고쳐 돌려줍니다."""
     base = compose(layout | {"texts": []}, folder)
     fields = layout["fields"]
     headline = fields.get("headline") or next(t["text"] for t in layout["texts"] if t["role"] == "headline")
     if choice is None:
         choice = (layout.get("typeset") or {}) if ai is None else choose_tone(ai, base, headline, fields["product_name"])
-    choice = {"tone": tone or choice.get("tone", "bold"), "lead": choice.get("lead", ""),
+    choice = {"tone": choice.get("tone", "bold"), "lead": choice.get("lead", ""),
               "punch": choice.get("punch", headline), "reason": choice.get("reason", "")}
     copy = {"lead": choice["lead"], "punch": choice["punch"], "product_name": fields["product_name"],
             "price": f"{fields['price_krw']:,}원"}
     texts, placed = typeset(base, subject_mask(folder, layout), copy, choice["tone"])
-    layout["texts"] = texts
+    for old in folder.glob("text_*.png"):
+        old.unlink()
+    render_texts(texts, tuple(layout["size"]), folder)
+    layout["texts"] = grouped(texts, headline)
     layout["typeset"] = choice | placed
-    render_texts(texts, tuple(layout["size"]), out)
+    return layout
+
+
+def retypeset(folder: Path, out: Path, ai=None, tone: str | None = None, choice: dict | None = None) -> dict:
+    """저장된 광고 폴더의 사진은 그대로 두고 글자만 새 서체 체계로 다시 앉혀 out에 저장합니다."""
+    layout = load_layout(folder)
+    out.mkdir(parents=True, exist_ok=True)
+    for path in folder.glob("*.png"):
+        if not path.name.startswith(("text_", "ad", "before", "after", "preview")):
+            shutil.copy2(path, out / path.name)
+    if tone:
+        choice = (choice or {}) | {"tone": tone}
+    layout = apply_typeset(layout, out, ai, choice)
     save_layout(layout, out)
     compose(layout, out).save(out / "ad.png")
     return layout["typeset"]

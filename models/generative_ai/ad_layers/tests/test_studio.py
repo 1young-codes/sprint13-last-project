@@ -5,12 +5,19 @@ from PIL import Image, ImageColor
 import pytest
 import numpy as np
 
-from models.generative_ai.ad_layers import format_layout, scene_ad, studio, studio_edits, studio_formats, type_contrast
+from models.generative_ai.ad_layers import (format_layout, scene_ad, studio, studio_edits, studio_formats,
+                                           type_contrast, typeset)
 from models.generative_ai.ad_layers.layers import compose, load_layout, save_layout
 
 
 CAMPAIGN_READY = ('{"scene":{"treatment":"staging","observation":"촛불을 밝혀 저녁을 표현합니다"},'
                   '"layout":{"ready":true,"observation":"촛불과 문구가 한 축에 보입니다"}}')
+
+
+@pytest.fixture(autouse=True)
+def keep_planned_type(monkeypatch):
+    """최종 글자 배치는 test_typeset.py에서 확인합니다. 여기서는 언어모델이 정한 배치 흐름을 봅니다."""
+    monkeypatch.setattr(typeset, "apply_typeset", lambda layout, folder, ai, choice=None: layout)
 
 
 @pytest.fixture

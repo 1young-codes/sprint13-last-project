@@ -3245,22 +3245,10 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                                                                   design_input, images[1:],
                                                                   assess_composition=bool(art_plan and not proposal),
                                                                   assess_visual_type=bool(art_plan and not proposal))
-            answer, layout, offer_reason = review_crowded_offer(
-                ai, answer, layout, foreground, result, settings["fonts"])
-            answer, layout, headline_scale_reason = review_headline_scale(
-                ai, answer, layout, foreground, result, settings["fonts"])
-            if headline_scale_reason:
-                layout["headline_scale_review"] = headline_scale_reason
-            answer, layout, related_offer_reason = review_related_offer(ai, answer, layout, foreground, result)
-            if related_offer_reason:
-                layout["related_offer_review"] = related_offer_reason
-            if art_plan and not proposal:
-                from .studio_formats import review_copy_over_photo_edge
+            # 글자 크기·위치·색은 완성 사진의 빈 자리에서 서체 체계로 다시 계산합니다(typeset.py).
+            from .typeset import apply_typeset
 
-                answer, layout, edge_reason = review_copy_over_photo_edge(ai, answer, layout, foreground, result)
-                if edge_reason:
-                    layout["copy_surface_review"] = edge_reason
-            final_review_reason = offer_reason or final_review_reason
+            layout = apply_typeset(layout | {"fields": fields}, result, ai)
         layout.update(fields=fields, brief=brief, design=answer, scene_prompt=prompt, preview=preview,
                       final_review_reason=final_review_reason)
         if art_plan:

@@ -4,7 +4,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from models.generative_ai.ad_layers import format_layout, scene_ad
+from models.generative_ai.ad_layers import format_layout, scene_ad, typeset
 from models.generative_ai.ad_layers.layers import compose
 from models.generative_ai.ad_layers.text_render import page_html
 from models.generative_ai.photo_retouch import product_mask
@@ -487,6 +487,8 @@ def test_source_framing_keeps_whole_when_detail_loses_the_subject(monkeypatch, f
 
 
 def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkeypatch):
+    # 최종 글자 배치는 test_typeset.py에서 확인합니다. 여기서는 사진 흐름만 봅니다.
+    monkeypatch.setattr(typeset, "apply_typeset", lambda layout, folder, ai, choice=None: layout)
     calls = []
     photo = Image.new("RGB", (70, 60), "orange")
     reference = Image.new("RGB", (70, 60), "white")
