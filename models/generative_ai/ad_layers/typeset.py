@@ -25,7 +25,7 @@ from .text_render import render_texts, typography_page
 
 GRID = 128  # 빈 자리는 긴 변 128칸 격자에서 찾습니다
 INK = {"light": (255, 255, 255), "dark": (23, 19, 15)}
-SHADOW = {"light": "0 0.02em 0.16em rgba(0,0,0,0.42)", "dark": "0 0 0.22em rgba(255,255,255,0.55)"}
+SHADOW = {"light": "0 0.02em 0.16em rgba(0,0,0,0.42)", "dark": "0 0 0.6em rgba(255,255,255,0.28)"}
 
 MEASURE = """(items) => items.map(([text, family, weight, tracking]) => {
   const s = document.createElement('span');
@@ -89,10 +89,13 @@ def free_grid(base: Image.Image, subject: np.ndarray, rule: dict) -> tuple[np.nd
     gy, gx = np.gradient(uniform_filter(light, 2))
     texture = uniform_filter(np.hypot(gx, gy), 3).reshape(gh, 2, gw, 2).mean(axis=(1, 3))
     texture = uniform_filter(texture, 5)
+    # 사진과 색면의 경계처럼 밝기가 한 번에 크게 바뀌는 선은 글자가 넘지 않게 막습니다.
+    gy, gx = np.gradient(light ** (1 / 3))
+    edges = binary_dilation(np.hypot(gx, gy).reshape(gh, 2, gw, 2).max(axis=(1, 3)) > rule["edge"])
     short = min(width, height)
     taken = np.asarray(Image.fromarray(subject).resize((gw, gh), Image.Resampling.BOX)) > 0
     taken = binary_dilation(taken, iterations=max(1, round(rule["gap"] * short / cell)))
-    return taken | (texture > rule["busy"]), texture, cell
+    return taken | edges | (texture > rule["busy"]), texture, cell
 
 
 def zones(blocked: np.ndarray, margin: int) -> list[dict]:
@@ -101,6 +104,18 @@ def zones(blocked: np.ndarray, margin: int) -> list[dict]:
     spans = {"center": [(margin, gw - margin)],
              "left": [(margin, round(gw * f)) for f in (0.45, 0.58, 0.72)],
              "right": [(gw - round(gw * f), gw - margin) for f in (0.45, 0.58, 0.72)]}
+    # 색면이나 빈 벽처럼 사진이 정한 기둥 폭도 후보로 씁니다. 절반 넘게 막힌 열에서 멈춥니다.
+    open_column = blocked[margin:gh - margin].mean(axis=0) < 0.5
+    x = margin
+    while x < gw - margin and open_column[x]:
+        x += 1
+    if x - margin >= gw * 0.2:
+        spans["left"].append((margin, x))
+    x = gw - margin
+    while x > margin and open_column[x - 1]:
+        x -= 1
+    if gw - margin - x >= gw * 0.2:
+        spans["right"].append((x, gw - margin))
     found = []
     for align, options in spans.items():
         for x0, x1 in options:
@@ -137,14 +152,14 @@ def headline_options(text: str) -> list[list[str]]:
 
 
 def fit(zone_w, zone_h, widths, lines, tone, rule, short, has_lead, with_info):
-    """이 빈 자리에 넣을 수 있는 가장 큰 제목 크기. with_info면 판매 정보 한 줄까지 제목 아래에 넣습니다."""
+    """이 빈 자리에 넣을 수 있는 가장 큰 제목 크기. with_info면 판매 정보(widths["rows"]줄)까지 제목 아래에 넣습니다."""
     head = tone["headline"]
     size = min(zone_w / max(widths["head"][line] for line in lines), rule["headline_max"] * short * head["scale"])
     for _ in range(6):
         lead = size * rule["lead_ratio"] / head["scale"] if has_lead else 0
         info = float(np.clip(size * rule["info_ratio"] / head["scale"], rule["info_min"] * short, rule["info_max"] * short))
         head_h = ((lead * 1.3 + size * rule["lead_gap"]) if has_lead else 0) + len(lines) * size * head["line_height"]
-        need = head_h + ((size * rule["info_gap"] + info * 1.3) if with_info else 0)
+        need = head_h + ((size * rule["info_gap"] + info * 1.3 * widths["rows"]) if with_info else 0)
         wide = max(widths["lead"] * lead, widths["info"] * info if with_info else 0)
         shrink = min(1.0, zone_h / need, zone_w / wide if wide else 1.0)
         if shrink > 0.995:
@@ -156,11 +171,12 @@ def fit(zone_w, zone_h, widths, lines, tone, rule, short, has_lead, with_info):
 
 
 def info_edge(candidates, cell, info_w, info_h, align):
-    """제목이 위에 있을 때 판매 정보를 놓을 아래쪽 빈 띠의 위쪽 y. 상품을 가리게 되면 None."""
+    """제목이 위에 있을 때 판매 정보를 놓을 아래쪽 빈 띠: (위쪽 y, 왼쪽 x, 오른쪽 x, 정렬). 없으면 None.
+    제목과 같은 정렬의 띠를 먼저 찾고, 글자는 찾은 띠 안에만 놓습니다."""
     for zone in sorted(candidates, key=lambda z: z["align"] != align):
         zx0, zy0, zx1, zy1 = (v * cell for v in zone["box"])
         if zone["anchor"] == "bottom" and zx1 - zx0 >= info_w and zy1 - zy0 >= info_h:
-            return zy1 - info_h
+            return zy1 - info_h, zx0, zx1, zone["align"]
     return None
 
 
@@ -245,12 +261,16 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str) -
     space = 0.6  # 상품명과 가격 사이, 판매 정보 글자 크기 기준
     name_w, price_w = measured[keys[-2]], measured[keys[-1]]
     widths = {"head": {line: measured[(line, head["font"], head_weight, head["tracking"])] for line in lines},
-              "lead": measured[keys[-3]] if copy["lead"] else 0, "info": name_w + space + price_w}
+              "lead": measured[keys[-3]] if copy["lead"] else 0}
+    # 판매 정보는 한 줄(상품명 가격)이 기본이고, 좁은 기둥에서는 상품명 아래 가격을 두 줄로 쌓습니다.
+    info_layouts = [widths | {"info": name_w + space + price_w, "rows": 1}, widths | {"info": max(name_w, price_w), "rows": 2}]
 
     best = None
     preference = {"top": 1.0, "middle": 0.94, "bottom": 0.9}
     for relax in (1, 1.6, 2.5, 1000):  # 빈 자리가 없으면 결이 센 곳 기준을 단계적으로 완화합니다
-        blocked, texture, cell = free_grid(base, subject, rule | {"busy": rule["busy"] * relax})
+        # 사진과 색면의 경계는 마지막 단계에서만 넘을 수 있습니다.
+        blocked, texture, cell = free_grid(base, subject, rule | {"busy": rule["busy"] * relax,
+                                                                  "edge": rule["edge"] * (relax if relax > 100 else 1)})
         candidates = zones(blocked, max(1, round(rule["margin"] * short / cell)))
         for zone in candidates:
             x0, y0, x1, y1 = (v * cell for v in zone["box"])
@@ -261,25 +281,28 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str) -
             for option in options:
                 # 판매 정보는 제목 바로 아래에 붙이거나, 제목이 위에 있을 때만 아래쪽 빈 띠로 뗍니다(읽는 순서).
                 has_lead = bool(copy["lead"])
-                placements = [("stacked", fit(x1 - x0, y1 - y0, widths, option, tone, rule, short, has_lead, True))]
-                if zone["anchor"] == "top":
-                    alone = fit(x1 - x0, y1 - y0, widths, option, tone, rule, short, has_lead, False)
-                    if alone:
-                        edge = info_edge(candidates, cell, widths["info"] * alone["info"], alone["info"] * 1.3,
-                                         zone["align"])
-                        if edge is not None and edge > y0 + alone["head_height"]:
-                            placements.append((edge, alone))
+                placements = []
+                for layout in info_layouts:
+                    placements.append(("stacked", layout, fit(x1 - x0, y1 - y0, layout, option, tone, rule, short,
+                                                              has_lead, True)))
+                    if zone["anchor"] == "top":
+                        alone = fit(x1 - x0, y1 - y0, layout, option, tone, rule, short, has_lead, False)
+                        if alone:
+                            edge = info_edge(candidates, cell, layout["info"] * alone["info"],
+                                             alone["info"] * 1.3 * layout["rows"], zone["align"])
+                            if edge is not None and edge[0] > y0 + alone["head_height"]:
+                                placements.append((edge, layout, alone))
                 line_widths = [widths["head"][line] for line in option]
                 balance = 1.0 if min(line_widths) >= 0.45 * max(line_widths) else 0.88
-                for info_at, fitted in placements:
+                for info_at, layout, fitted in placements:
                     if not fitted:
                         continue
                     # 같은 크기면 줄 수가 적은 쪽, 위쪽 자리를 고릅니다.
                     score = (fitted["size"] * preference[zone["anchor"]] * (0.85 + 0.15 * calm)
-                             * (1 - 0.04 * (len(option) - 1)) * balance)
+                             * (1 - 0.04 * (len(option) - 1)) * (1 - 0.04 * (layout["rows"] - 1)) * balance)
                     if best is None or score > best["score"]:
                         best = {"score": score, "zone": zone, "lines": option, "box": (x0, y0, x1, y1),
-                                "info_at": info_at} | fitted
+                                "info_at": info_at, "rows": layout["rows"], "info_w": layout["info"]} | fitted
         if best:
             break
     if best is None:
@@ -290,11 +313,13 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str) -
     pixels = np.asarray(base.convert("RGB"))
     top = {"top": y0, "bottom": y1 - best["height"], "middle": (y0 + y1 - best["height"]) / 2}[anchor]
     stacked = best["info_at"] == "stacked"
-    info_h = info * 1.3
-    info_y = top + best["head_height"] + best["size"] * rule["info_gap"] if stacked else best["info_at"]
+    rows = best["rows"]
+    info_h = info * 1.3 * rows
+    info_y, info_x0, info_x1, info_align = ((top + best["head_height"] + best["size"] * rule["info_gap"], x0, x1, align)
+                                            if stacked else best["info_at"])
     inks = palette_inks(pixels)
     head_tone, head_weak = ink(pixels, (x0, top, x1, top + best["head_height"]), inks)
-    info_tone, info_weak = ink(pixels, (x0, info_y, x1, info_y + info_h), inks)
+    info_tone, info_weak = ink(pixels, (info_x0, info_y, info_x1, info_y + info_h), inks)
 
     def layer(role, text, size, style, line_height, y, weight=None, alpha=1.0):
         font_weight = weight or style.get("weight", fonts[style["font"]]["weight"])
@@ -318,26 +343,32 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str) -
         texts.append(layer(f"headline_{index}", line, best["size"], head, head["line_height"], y, weight=head_weight))
         y += best["size"] * head["line_height"]
 
-    info_box = (x0, info_y, x1, info_y + info_h)
+    info_box = (info_x0, info_y, info_x1, info_y + info_h)
     accent_hex = accent(pixels, subject, info_box, "")
     price_rgb = tuple(int(accent_hex[i:i + 2], 16) for i in (1, 3, 5)) if accent_hex else inks[info_tone]
-    info_w = widths["info"] * info
-    start = {"left": x0, "center": (x0 + x1 - info_w) / 2, "right": x1 - info_w}[align]
-    for role, text, weight, rgb, left_edge, text_w in (
-            ("product_name", copy["product_name"], info_style["weight"], inks[info_tone], start, name_w * info),
-            ("price", copy["price"], 800, price_rgb, start + (name_w + space) * info, price_w * info)):
+    def row_start(text_w):
+        return {"left": info_x0, "center": (info_x0 + info_x1 - text_w) / 2, "right": info_x1 - text_w}[info_align]
+
+    if rows == 1:
+        start = row_start(best["info_w"] * info)
+        spots = [(start, info_y), (start + (name_w + space) * info, info_y)]
+    else:
+        spots = [(row_start(name_w * info), info_y), (row_start(price_w * info), info_y + info * 1.3)]
+    for (role, text, weight, rgb, text_w), (left_edge, row_y) in zip((
+            ("product_name", copy["product_name"], info_style["weight"], inks[info_tone], name_w * info),
+            ("price", copy["price"], 800, price_rgb, price_w * info)), spots):
         pad = round(info * 0.25)
         box_h = round(max(info * 1.3, info / 0.9 + 1)) + 2 * pad
         texts.append({"role": role, "text": text, "font": info_style["font"], "weight": weight,
                       "tracking": info_style["tracking"], "line_height": 1.3,
                       "color": css(rgb, 0.92 if role == "product_name" else 1),
                       "shadow": SHADOW[info_tone] if info_weak else "none", "align": "left", "pad": pad,
-                      "x": round(left_edge - pad), "y": round(info_y + info_h / 2 - box_h / 2),
+                      "x": round(left_edge - pad), "y": round(row_y + info * 1.3 / 2 - box_h / 2),
                       "w": round(text_w) + 2 * pad + 4, "h": box_h,
                       "max_font_size": round(info), "min_font_size": max(6, round(info * 0.9)), "max_lines": 1,
                       "file": f"text_{role}.png"})
     chosen = {"tone": tone_key, "anchor": anchor, "align": align, "headline_px": round(best["size"]),
-              "lines": best["lines"], "zone": [round(v) for v in best["box"]], "info": "stacked" if stacked else "edge",
+              "lines": best["lines"], "zone": [round(v) for v in best["box"]], "info": "stacked" if stacked else "edge", "info_rows": rows,
               "shadow": head_weak}
     return texts, chosen
 
