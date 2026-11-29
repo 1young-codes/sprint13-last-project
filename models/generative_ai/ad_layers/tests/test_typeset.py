@@ -1,3 +1,4 @@
+import pytest
 import json
 """서체 체계 확인 (브라우저 없이): 빈 자리에 큰 제목, 상품을 가리지 않는 판매 정보, 고정 비율."""
 
@@ -149,3 +150,22 @@ def test_a_lead_that_shrinks_the_headline_below_the_bar_joins_the_headline(tmp_p
     result = typeset.apply_typeset(layout, tmp_path, choice=choice)["typeset"]
     assert result["lead"] == "" and result["lines"] in (["달콤매콤", "양념 듬뿍"], ["달콤매콤 양념 듬뿍"])
     assert result["headline_px"] > with_lead["headline_px"]
+
+
+def test_a_lead_with_no_room_to_stack_joins_the_headline(tmp_path, monkeypatch):
+    # 치킨 16차: 그릇 위 빈 띠가 낮아 도입 문구와 제목을 두 단으로 쌓을 수 없었고 광고 전체가 실패했습니다.
+    monkeypatch.setattr(typeset, "measure", fake_measure)
+    monkeypatch.setattr(typeset, "render_texts", lambda texts, size, folder: None)
+    Image.new("RGB", (1000, 1000), (40, 30, 25)).save(tmp_path / "scene.png")
+    mask = np.zeros((1000, 1000), np.uint8)
+    mask[200:820, 60:940] = 255  # 위쪽 빈 띠가 낮아 두 단으로는 못 쌓습니다
+    Image.fromarray(mask).save(tmp_path / "foreground.png")
+    layout = {"size": [1000, 1000], "background": {"file": "scene.png"}, "texts": [],
+              "artwork": {"file": "scene.png", "x": 0, "y": 0, "w": 1000, "h": 1000},
+              "fields": {"headline": "주말 저녁, 달콤매콤하게", "product_name": "양념치킨", "price_krw": 21000}}
+    choice = {"tone": "bold", "lead": "주말 저녁,", "punch": "달콤매콤하게"}
+    copy = {"lead": "주말 저녁,", "punch": "달콤매콤하게", "product_name": "양념치킨", "price": "21,000원"}
+    with pytest.raises(ValueError):
+        typeset.typeset(Image.new("RGB", (1000, 1000), (40, 30, 25)), mask > 0, copy, "bold")
+    result = typeset.apply_typeset(layout, tmp_path, choice=choice)["typeset"]
+    assert result["lead"] == "" and result["punch"] == "주말 저녁, 달콤매콤하게"

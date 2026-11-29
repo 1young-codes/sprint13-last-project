@@ -587,7 +587,12 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
                              ((y0, slice(x0, x1)), y0 > 0), ((y1 - 1, slice(x0, x1)), y1 < height)):
             if inside:
                 subject[edge] = True
-    texts, placed = typeset(base, subject, copy, choice["tone"], intent)
+    try:
+        texts, placed = typeset(base, subject, copy, choice["tone"], intent)
+    except ValueError:
+        if not copy["lead"]:
+            raise
+        texts = placed = None  # 도입 문구까지 두 단으로 쌓을 높이가 없습니다(치킨 16차: 그릇 위 띠 88px)
     from .evaluate_ads import HEADLINE_SIZE, HEADLINE_WIDTH
 
     def strong(texts, placed):  # 목표 광고 기준: 제목 폭 45% 이상 또는 글자 11% 이상
@@ -595,12 +600,12 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
         return (max(text["w"] - 2 * text.get("pad", 0) for text in heads) >= HEADLINE_WIDTH * width
                 or placed["headline_px"] >= HEADLINE_SIZE * height)
 
-    if copy["lead"] and not strong(texts, placed):
+    if copy["lead"] and (placed is None or not strong(texts, placed)):
         # 작은 도입 문구 때문에 제목이 기준에 못 미치면(치킨 13차 8.1%, 세럼 14차 폭 37%) 도입 문구를 제목 첫 줄로
         # 올려 봅니다. 올린 쪽이 기준을 넘거나 더 크면 씁니다. 줄은 언어모델이 고른 의미 경계에서 바꿉니다.
         whole = copy | {"lead": "", "punch": headline, "break_after": len(copy["lead"].split())}
         whole_texts, whole_placed = typeset(base, subject, whole, choice["tone"], intent)
-        if strong(whole_texts, whole_placed) or whole_placed["headline_px"] > placed["headline_px"]:
+        if placed is None or strong(whole_texts, whole_placed) or whole_placed["headline_px"] > placed["headline_px"]:
             texts, placed = whole_texts, whole_placed
             choice = choice | {"lead": "", "punch": headline, "break_after": whole["break_after"]}
     for old in folder.glob("text_*.png"):
