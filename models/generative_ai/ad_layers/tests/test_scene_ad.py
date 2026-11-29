@@ -1113,17 +1113,17 @@ def test_split_headline_keeps_copy_and_checks_each_visible_line(tmp_path):
     mask[35, 25] = True
     with pytest.raises(ValueError, match="headline_line_2"):
         scene_ad.check_text_overlap(mask, layout, tmp_path)
-    lines[1]["break_after"] = 1
-    with pytest.raises(ValueError, match="제목 전체의 줄바꿈과 다릅니다"):
-        scene_ad.layout_texts(answer, copy, (100, 100), ["noto_sans_kr"])
+    def one_box():  # 줄별 지정이 틀리면 광고를 버리지 않고 제목 상자 하나로 둡니다
+        return "lines" not in scene_ad.layout_texts(answer, copy, (100, 100), ["noto_sans_kr"])[0]
+
+    lines[1]["break_after"] = 1  # 제목 전체와 다른 줄바꿈
+    assert one_box()
     del lines[1]["break_after"]
-    lines[0]["text"] = "다른 문구"
-    with pytest.raises(ValueError, match="확정된 원문"):
-        scene_ad.layout_texts(answer, copy, (100, 100), ["noto_sans_kr"])
+    lines[0]["text"] = "다른 문구"  # 확정된 원문과 다른 줄 문구
+    assert one_box()
     del lines[0]["text"]
-    lines[1]["box"] = [25, 51, 60, 12]
-    with pytest.raises(ValueError, match="제목 전체 영역"):
-        scene_ad.layout_texts(answer, copy, (100, 100), ["noto_sans_kr"])
+    lines[1]["box"] = [25, 51, 60, 12]  # 제목 전체 영역 밖
+    assert one_box()
 
 
 @pytest.mark.parametrize(("product_above", "blocked"), [(False, False), (False, True), (True, False)])
@@ -1416,3 +1416,15 @@ def test_an_intentional_cut_must_touch_the_frame_edge_instead_of_floating():
 def test_subject_box_also_gives_way_to_a_planned_companion():
     # 비빔밥: 그릇 자리(위 13~78%)가 반찬 자리(63~83%)를 덮으면 그릇 자리를 반찬 위까지로 줄입니다.
     assert scene_ad.clear_copy_from_subject([0, 13, 100, 65], {"companion": [5, 63, 52, 20]}) == [0, 13, 100, 47]
+
+
+def test_invalid_per_line_headline_boxes_fall_back_to_one_headline_box():
+    # 줄별 상자가 제목 전체 영역 밖으로 나가면(세럼 10차) 광고를 버리지 않고 제목 상자 하나로 둡니다.
+    boxes = {"headline": [0, 0, 50, 40], "product_name": [0, 50, 50, 15], "price": [0, 70, 50, 15]}
+    style = {"font": "noto_sans_kr", "align": "left", "color": "#ffffff", "size": 5, "max_lines": 2, "break_after": 1,
+             "lines": [{"box": [0, 0, 50, 15]}, {"box": [0, 20, 70, 15]}]}
+    support = {"font": "noto_sans_kr", "align": "left", "color": "#ffffff", "size": 3, "max_lines": 1}
+    copy = {"headline": "한 방울 세럼", "product_name": "세럼", "price": "32,000원"}
+    layer = scene_ad.layout_texts({"boxes": boxes, "styles": {"headline": style, "product_name": support,
+                                                             "price": support}}, copy, (1024, 1024), ["noto_sans_kr"])
+    assert "lines" not in layer[0] and layer[0]["file"] == "text_headline.png"

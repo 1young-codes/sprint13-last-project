@@ -611,11 +611,13 @@ def layout_texts(answer, copy, canvas_size, fonts):
         # 강조는 미리보기용 장식이고 최종 글자는 서체 체계가 다시 짭니다. 형식이 틀리면 강조만 뺍니다(고등어에서 실패 원인).
         if emphasis is not None and role == "headline" and valid_headline_emphasis(emphasis, text):
             layer["emphasis"] = {key: emphasis[key] for key in ("phrase", "color")}
-        if style.get("lines") is not None:
-            if role != "headline":
-                raise ValueError("줄마다 따로 배치할 수 있는 문구는 제목입니다")
-            layer["lines"] = headline_lines(layer, style, canvas_size, fonts)
-            del layer["file"]
+        if style.get("lines") is not None and role == "headline":
+            # 줄별 배치는 미리보기용이고 최종 글자는 서체 체계가 다시 짭니다. 형식이 틀리면 제목 상자 하나로 둡니다(세럼 10차).
+            try:
+                layer["lines"] = headline_lines(layer, style, canvas_size, fonts)
+                del layer["file"]
+            except ValueError:
+                pass
         texts.append(layer)
     return texts
 
