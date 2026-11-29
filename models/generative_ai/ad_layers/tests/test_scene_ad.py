@@ -1390,3 +1390,12 @@ def test_blend_only_fades_borders_inside_canvas():
     blended = scene_ad.blend_edges(photo, position=(4, 0), canvas_size=(34, 30))
     assert blended.getpixel((0, 15))[3] == 0
     assert blended.getpixel((29, 0))[3] == blended.getpixel((29, 29))[3] == 255
+
+
+def test_subject_box_gives_way_to_the_planned_copy_on_the_side_that_keeps_most_of_the_product():
+    # 상품 자리가 위쪽 글자 상자들을 덮으면 글자 아래에서부터 시작하게 줄입니다(비빔밥에서 실제로 있던 계획).
+    boxes = {"headline": [5, 2, 57, 19], "product_name": [5, 22, 31, 7], "price": [37, 22, 22, 7]}
+    assert scene_ad.clear_copy_from_subject([0, 13, 100, 87], boxes) == [0, 32, 100, 68]
+    side = {"headline": [5, 10, 30, 30], "product_name": [5, 45, 30, 5], "price": [5, 52, 20, 5]}
+    assert scene_ad.clear_copy_from_subject([20, 5, 75, 90], side) == [38, 5, 57, 90]
+    assert scene_ad.clear_copy_from_subject([40, 40, 55, 55], boxes) == [40, 40, 55, 55]

@@ -618,6 +618,24 @@ def layout_texts(answer, copy, canvas_size, fonts):
     return texts
 
 
+def clear_copy_from_subject(subject, boxes, gap=3, tolerance=0.1):
+    """상품 자리가 글자 상자들을 크게 덮으면, 상품 면적이 가장 많이 남는 쪽(위·아래·왼쪽·오른쪽)으로 잘라
+    글자 자리를 비웁니다. 사진은 상품 자리대로 그려지므로, 겹친 채로 두면 글자 놓을 빈 자리가 사라집니다."""
+    texts = [box for box in boxes.values() if isinstance(box, list) and len(box) == 4]
+    if not texts:
+        return subject
+    left, top = min(b[0] for b in texts), min(b[1] for b in texts)
+    right, bottom = max(b[0] + b[2] for b in texts), max(b[1] + b[3] for b in texts)
+    x, y, w, h = subject
+    overlap = max(0, min(x + w, right) - max(x, left)) * max(0, min(y + h, bottom) - max(y, top))
+    if overlap <= tolerance * (right - left) * (bottom - top):
+        return subject
+    cuts = [(x, max(y, bottom + gap), x + w, y + h), (x, y, x + w, min(y + h, top - gap)),
+            (max(x, right + gap), y, x + w, y + h), (x, y, min(x + w, left - gap), y + h)]
+    x0, y0, x1, y1 = max(cuts, key=lambda c: (c[2] - c[0]) * (c[3] - c[1]) if c[2] > c[0] and c[3] > c[1] else -1)
+    return [x0, y0, x1 - x0, y1 - y0] if x1 > x0 and y1 > y0 else subject
+
+
 def design_layers(answer, copy, size, fonts, folder):
     # 띠지형(글자를 담는 색 띠)과 박스형(액자 사진, 색 상자)은 쓰지 않습니다. 사진이 화면 전체를 덮고
     # 글자는 사진 속 빈 자리에 놓입니다. 언어모델이 다르게 답해도 여기서 바로잡습니다.
@@ -629,6 +647,7 @@ def design_layers(answer, copy, size, fonts, folder):
         raise ValueError("포스터 구도에 강조점, 제품 잘림 정책과 배경색이 필요합니다")
     if "subject_box" in answer:
         validate_boxes({"subject": answer["subject_box"]}, ("subject",))
+        answer["subject_box"] = clear_copy_from_subject(answer["subject_box"], answer.get("boxes") or {})
     if answer.get("source_crop") is not None:
         if answer["crop"] != "intentional":
             raise ValueError("원본 일부를 확대하려면 의도한 잘림으로 지정하세요")
