@@ -1479,3 +1479,14 @@ def test_subject_drift_measures_how_far_the_product_pushes_past_its_planned_box(
     assert scene_ad.subject_drift(mask, [17, 37, 66, 48]) == 12
     mask[10, 10] = True  # 작은 얼룩은 세지 않습니다
     assert scene_ad.subject_drift(mask, [17, 37, 66, 48]) == 12
+
+@pytest.mark.parametrize("visible, attempt, dropped, expected", [
+    (True, 0, False, False),   # 첫 사진은 먼저 다시 찍어 봅니다
+    (True, 1, False, True),
+    (False, 1, False, False),  # 단서가 안 보이면 문구가 아니라 사진을 고칩니다
+    (False, 0, True, False),   # 소품을 막 포기했으면 부분 수정을 먼저 해 봅니다
+    (False, 1, True, True),    # 소품을 포기한 뒤의 사진은 단서 없이도 문구를 맞춥니다(케이크 17차)
+])
+def test_copy_follows_the_photo_after_the_companion_is_given_up(visible, attempt, dropped, expected):
+    finding = {"visible": visible, "identity_matches": True, "message_supported": False, "stray_writing": None}
+    assert scene_ad.copy_can_follow_photo(finding, attempt, dropped, None) is expected

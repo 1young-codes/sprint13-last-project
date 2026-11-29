@@ -961,6 +961,15 @@ def blocking_distraction(check):
     return observation, scene
 
 
+def copy_can_follow_photo(finding, attempt, dropped_companion, repair_kind):
+    """문구가 사진을 따라 고쳐질 수 있는지. 상품이 맞고 엉뚱한 글자가 없는 사진에서 문구만 어긋날 때입니다.
+    소품을 포기한 뒤의 다시 찍기에서는 그 소품을 말하던 사진 단서가 보이지 않아도 됩니다(케이크 17차: 커피잔이
+    미니어처 같다고 거절되어 컵 없는 사진으로 돌아갔는데, 단서가 끝내 안 보여 광고 전체가 실패)."""
+    cue_seen = finding["visible"] or (dropped_companion and attempt > 0)
+    return (cue_seen and finding["identity_matches"] and not finding["message_supported"]
+            and not finding["stray_writing"] and bool(attempt or dropped_companion or repair_kind == "scene"))
+
+
 def reconcile_draft_headline(ai, fields, idea, brief, original, picture, finding):
     context = {"product_facts": fields, "owner_idea": idea}
     draft = {key: brief[key] for key in ("headline", "message")}
@@ -3260,10 +3269,8 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                 if companion:
                     finding["companion_geometry"] = geometry
                 # 마지막 시도에서는 실패하는 대신, 상품이 맞는 사진에 맞춰 문구를 고칩니다.
-                if (kept is None and "headline" not in fields and finding["visible"]
-                        and finding["identity_matches"] and not finding["message_supported"]
-                        and not finding["stray_writing"] and not blocking_distraction(check)
-                        and (attempt or dropped_companion or message.get("repair_kind") == "scene")):
+                if (kept is None and "headline" not in fields and not blocking_distraction(check)
+                        and copy_can_follow_photo(finding, attempt, dropped_companion, message.get("repair_kind"))):
                     reframed = reconcile_draft_headline(ai, fields, idea, brief, images[0], to_float(scene), finding)
                     if reframed is not None:
                         revised_brief, observation, line_break = reframed
