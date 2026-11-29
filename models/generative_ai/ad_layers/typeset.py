@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
-from scipy.ndimage import binary_dilation, uniform_filter
+from scipy.ndimage import binary_dilation, label, uniform_filter
 
 from .layers import compose, load_layout, load_settings, save_layout
 from .text_render import render_texts, typography_page
@@ -96,6 +96,9 @@ def free_grid(base: Image.Image, subject: np.ndarray, rule: dict) -> tuple[np.nd
     # 사진과 색면의 경계처럼 밝기가 한 번에 크게 바뀌는 선은 글자가 넘지 않게 막습니다.
     gy, gx = np.gradient(light ** (1 / 3))
     edges = binary_dilation(np.hypot(gx, gy).reshape(gh, 2, gw, 2).max(axis=(1, 3)) > rule["edge"])
+    # 쿠션 윤곽 같은 작은 경계 조각은 막지 않습니다(향초 16차: 8칸짜리 점 하나가 오른쪽 위 빈 자리를 통째로 막음).
+    pieces, _ = label(edges, np.ones((3, 3)))
+    edges &= np.bincount(pieces.ravel())[pieces] >= rule["edge_min"] * gw * gh
     short = min(width, height)
     # 참/거짓 그림은 PIL이 줄일 때 가장 가까운 화소만 골라 가는 선이 사라지므로 0~255로 바꿔 평균을 냅니다.
     taken = np.asarray(Image.fromarray(subject.astype(np.uint8) * 255).resize((gw, gh), Image.Resampling.BOX)) > 0

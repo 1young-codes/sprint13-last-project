@@ -169,3 +169,14 @@ def test_a_lead_with_no_room_to_stack_joins_the_headline(tmp_path, monkeypatch):
         typeset.typeset(Image.new("RGB", (1000, 1000), (40, 30, 25)), mask > 0, copy, "bold")
     result = typeset.apply_typeset(layout, tmp_path, choice=choice)["typeset"]
     assert result["lead"] == "" and result["punch"] == "주말 저녁, 달콤매콤하게"
+
+
+def test_a_small_edge_speck_does_not_block_but_a_long_boundary_does():
+    # 향초 16차: 소파 쿠션 윤곽 한 점이 오른쪽 위 빈 자리를 통째로 막았습니다. 색면 경계 같은 긴 선은 계속 막습니다.
+    pixels = np.full((1000, 1000, 3), 60, np.uint8)
+    pixels[90:100, 700:710] = 140  # 결은 약하지만 밝기가 확 바뀌는 작은 점
+    pixels[600:, :] = 200  # 사진과 색면의 긴 경계
+    rule = typeset.load_settings()["type"]
+    blocked, _, cell = typeset.free_grid(Image.fromarray(pixels), np.zeros((1000, 1000), bool), rule)
+    assert not blocked[round(95 / cell), round(705 / cell)]
+    assert blocked[round(600 / cell), round(500 / cell)]
