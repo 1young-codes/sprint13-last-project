@@ -955,10 +955,24 @@ def planned_companion(direction, artwork, subject, canvas_size, lettering):
     left, top, width, height = pixel_box(box, size)
     if subject is not None and subject.getchannel("A").crop((left, top, left + width, top + height)).getbbox():
         raise ValueError("촬영 소품과 상품의 실루엣이 겹칩니다")
-    x, y = left + artwork["x"], top + artwork["y"]
-    for text_left, text_top, text_right, text_bottom in lettering.values():
-        if (max(x * 100, text_left * canvas_size[0]) < min((x + width) * 100, text_right * canvas_size[0])
-                and max(y * 100, text_top * canvas_size[1]) < min((y + height) * 100, text_bottom * canvas_size[1])):
+
+    def clashes(left, top):
+        x, y = left + artwork["x"], top + artwork["y"]
+        return any(max(x * 100, text_left * canvas_size[0]) < min((x + width) * 100, text_right * canvas_size[0])
+                   and max(y * 100, text_top * canvas_size[1]) < min((y + height) * 100, text_bottom * canvas_size[1])
+                   for text_left, text_top, text_right, text_bottom in lettering.values())
+
+    if clashes(left, top):
+        # 크기는 그대로 두고 글자와 겹치지 않는 가장 가까운 자리로 옮깁니다.
+        spots = [(px, py) for px in range(inset_x, 101 - w - inset_x) for py in range(inset_y, 101 - h - inset_y)]
+        spots.sort(key=lambda spot: (spot[0] - box[0]) ** 2 + (spot[1] - box[1]) ** 2)
+        for px, py in spots:
+            left, top, _, _ = pixel_box([px, py, w, h], size)
+            if not clashes(left, top) and not (subject is not None and subject.getchannel("A").crop(
+                    (left, top, left + width, top + height)).getbbox()):
+                box = [px, py, w, h]
+                break
+        else:
             raise ValueError("촬영 소품의 위치가 실제 글자와 겹칩니다")
     return item | {"box": box}
 
@@ -3098,10 +3112,11 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                 check, message, finding = review_photo(scene)
                 if companion:
                     finding["companion_geometry"] = geometry
-                if (not attempt and kept is None and "headline" not in fields and finding["visible"]
+                # 마지막 시도에서는 실패하는 대신, 상품이 맞는 사진에 맞춰 문구를 고칩니다.
+                if (kept is None and "headline" not in fields and finding["visible"]
                         and finding["identity_matches"] and not finding["message_supported"]
                         and not finding["stray_writing"] and not blocking_distraction(check)
-                        and message.get("repair_kind") == "scene"):
+                        and (attempt or message.get("repair_kind") == "scene")):
                     reframed = reconcile_draft_headline(ai, fields, idea, brief, images[0], to_float(scene), finding)
                     if reframed is not None:
                         revised_brief, observation, line_break = reframed

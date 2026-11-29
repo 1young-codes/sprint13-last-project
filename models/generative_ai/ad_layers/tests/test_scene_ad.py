@@ -15,7 +15,6 @@ from models.generative_ai.photo_retouch import product_mask
     ([0, 43, 18, 20], None),
     ([10, 43, 2, 20], "가장자리"),
     ([55, 45, 18, 20], "실루엣"),
-    ([11, 10, 18, 20], "글자"),
 ])
 def test_companion_placement_reserves_visible_space_in_artwork(box, error):
     artwork = {"x": 10, "y": 12, "w": 100, "h": 120}
@@ -29,6 +28,21 @@ def test_companion_placement_reserves_visible_space_in_artwork(box, error):
     else:
         positioned = scene_ad.planned_companion({"companion": companion}, artwork, subject, (130, 160), lettering)
         assert positioned == companion | {"box": [max(4, box[0]), *box[1:]]}
+
+
+def test_companion_over_lettering_moves_to_the_nearest_clear_spot():
+    artwork = {"x": 10, "y": 12, "w": 100, "h": 120}
+    subject = Image.new("RGBA", (100, 120))
+    subject.paste("white", (53, 46, 85, 93))
+    lettering = {"headline": [9, 10, 24, 25], "price": [9, 75, 24, 90]}
+    companion = {"object": "small matchbox", "cue": "The full lid and side are visible", "box": [11, 10, 18, 20]}
+    moved = scene_ad.planned_companion({"companion": companion}, artwork, subject, (130, 160), lettering)["box"]
+    assert moved != companion["box"] and moved[2:] == [18, 20]
+    again = scene_ad.planned_companion({"companion": companion | {"box": moved}}, artwork, subject, (130, 160), lettering)
+    assert again["box"] == moved  # 옮긴 자리는 글자와 겹치지 않음
+    full = {"headline": [0, 0, 100, 100]}
+    with pytest.raises(ValueError, match="글자"):
+        scene_ad.planned_companion({"companion": companion}, artwork, subject, (130, 160), full)
 
 
 def test_companion_insertion_moves_away_from_actual_photographed_product(monkeypatch, tmp_path):
