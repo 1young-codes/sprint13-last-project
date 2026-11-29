@@ -364,6 +364,8 @@ forms must be recognizable in the full frame. A cut-off, indistinct shape does n
 pairing. A featured pairing needs a distinguishing visual cue for both things even without the headline.
 Identify the actual visible features you used. Do not assume the identity of a blurry edge fragment from
 the wording. Require only elements that carry the message.
+A setting, table spread or place is established by the overall scene. Do not reject it because one minor
+side element is partly hidden, overlapped or cropped, unless the headline or message names that element.
 A suggested time, mood, scent or subjective feeling need not be literally visible. Recognizable photographic
 signals may convey the occasion or atmosphere without asserting a fact the camera cannot prove.
 Return message_supported (boolean) and message_observation (one Korean sentence). If false, return repair_kind
