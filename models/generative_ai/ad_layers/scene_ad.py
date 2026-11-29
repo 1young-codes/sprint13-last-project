@@ -608,9 +608,8 @@ def layout_texts(answer, copy, canvas_size, fonts):
                 raise ValueError(f"{role} 줄바꿈 위치가 올바르지 않습니다")
             layer["break_after"] = break_after
         emphasis = style.get("emphasis")
-        if emphasis is not None:
-            if role != "headline" or not valid_headline_emphasis(emphasis, text):
-                raise ValueError("강조는 제목에 한 번 나오는 일부 어절과 올바른 색을 지정해야 합니다")
+        # 강조는 미리보기용 장식이고 최종 글자는 서체 체계가 다시 짭니다. 형식이 틀리면 강조만 뺍니다(고등어에서 실패 원인).
+        if emphasis is not None and role == "headline" and valid_headline_emphasis(emphasis, text):
             layer["emphasis"] = {key: emphasis[key] for key in ("phrase", "color")}
         if style.get("lines") is not None:
             if role != "headline":

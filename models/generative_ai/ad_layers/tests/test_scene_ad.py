@@ -1068,9 +1068,9 @@ def test_designed_line_break_reaches_html_renderer():
     assert layer[0]["text"] == copy["headline"]
     assert ('패티 두 <span style="color:#ffa040">장이면</span><br>'
             '<span style="color:#ffa040">든든</span> &lt;맛&gt;') in page_html(layer, (1024, 1024))
-    style["emphasis"] = {"phrase": "장이", "color": "#ffa040"}
-    with pytest.raises(ValueError, match="강조는 제목"):
-        scene_ad.layout_texts({"boxes": boxes, "styles": styles}, copy, (1024, 1024), ["noto_sans_kr"])
+    style["emphasis"] = {"phrase": "장이", "color": "#ffa040"}  # 어절 일부라 틀린 강조는 빼고 진행합니다
+    assert "emphasis" not in scene_ad.layout_texts({"boxes": boxes, "styles": styles}, copy, (1024, 1024),
+                                                   ["noto_sans_kr"])[0]
     style["break_after"] = 5
     with pytest.raises(ValueError, match="줄바꿈 위치"):
         scene_ad.layout_texts({"boxes": boxes, "styles": styles}, copy, (1024, 1024), ["noto_sans_kr"])
