@@ -69,8 +69,9 @@ def validate_boxes(boxes, roles):
         raise ValueError("레이아웃에 지정된 항목의 위치가 모두 필요합니다")
     for role, coordinates in boxes.items():
         if (not isinstance(coordinates, list) or len(coordinates) != 4
-                or any(type(value) is not int for value in coordinates)):
-            raise ValueError(f"레이아웃의 {role} 위치는 정수 네 개여야 합니다")
+                or any(type(value) not in (int, float) for value in coordinates)):
+            raise ValueError(f"레이아웃의 {role} 위치는 숫자 네 개여야 합니다")
+        coordinates[:] = [round(value) for value in coordinates]  # 언어모델이 30.5처럼 답해도 정수 %로 씁니다
         x, y, width, height = coordinates
         if not (0 <= x < x + width <= 100 and 0 <= y < y + height <= 100):
             raise ValueError(f"레이아웃의 {role} 위치가 캔버스 범위를 벗어났습니다")

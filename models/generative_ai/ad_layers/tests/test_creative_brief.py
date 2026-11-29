@@ -167,3 +167,9 @@ def test_brainstorm_retries_overlapping_layout_with_same_copy(monkeypatch):
     assert all(retry[key] == value for key, value in first.items())
     assert retry["rejected_boxes"] == overlapping
     assert "product, headline" in retry["layout_error"]
+
+
+def test_box_coordinates_accept_decimal_percentages_as_rounded_integers():
+    assert creative_brief.validate_boxes({"anchor": [10.4, 20.6, 30.0, 40]}, ("anchor",)) == {"anchor": [10, 21, 30, 40]}
+    with pytest.raises(ValueError, match="숫자 네 개"):
+        creative_brief.validate_boxes({"anchor": [True, 1, 2, 3]}, ("anchor",))
