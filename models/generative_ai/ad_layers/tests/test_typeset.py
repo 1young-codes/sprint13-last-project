@@ -54,3 +54,17 @@ def test_every_line_stays_readable_in_one_ink_over_a_dark_to_light_column():
         under = typeset.relative_luminance(
             pixels[t["y"] + pad:t["y"] + t["h"] - pad, t["x"] + pad:t["x"] + t["w"] - pad].reshape(-1, 3).astype(np.float32))
         assert np.median(typeset.contrast(typeset.relative_luminance(rgb), under)) >= 3, t["role"]
+
+
+def test_low_top_band_puts_the_offer_beside_the_headline():
+    # 상품이 화면 대부분을 채우고 위쪽에 낮은 띠만 비어 있으면(버거 사진처럼), 판매 정보는 같은 띠의 반대쪽 끝에 놓습니다.
+    base = Image.new("RGB", (1000, 1000), (235, 232, 228))
+    subject = np.zeros((1000, 1000), bool)
+    subject[210:1000, 90:910] = True
+    copy = {"lead": "", "punch": "두툼한 한입", "product_name": "더블 치즈버거", "price": "9,800원"}
+    texts, chosen = typeset.typeset(base, subject, copy, "bold")
+    roles = {t["role"]: t for t in texts}
+    assert chosen["anchor"] == "top" and chosen["info"] == "edge"
+    head, name = roles["headline_1"], roles["product_name"]
+    assert name["x"] > head["x"] + head["w"] - head["pad"]  # 제목 오른쪽
+    assert name["y"] + name["h"] <= 210 and abs((name["y"] + name["h"]) - (head["y"] + head["h"])) < head["h"]

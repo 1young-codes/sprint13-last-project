@@ -325,10 +325,12 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
                                              alone["info"] * 1.3 * layout["rows"], zone["align"])
                             if edge is not None and edge[0] > y0 + alone["head_height"]:
                                 placements.append((edge, layout, alone))
-                    if zone["anchor"] == "bottom" and zone["align"] != "center":
-                        # 낮은 아래 띠: 제목은 한쪽, 판매 정보는 같은 띠의 반대쪽 끝에 바닥을 맞춥니다.
-                        # 이 띠와 겹쳐 이어지는, 이만큼 높은 아래 빈 띠들을 합쳐 판매 정보를 반대쪽 끝까지 보냅니다.
-                        reach = [z["box"] for z in candidates if z["anchor"] == "bottom" and z["box"][1] * cell <= y0
+                    if zone["anchor"] in ("top", "bottom") and zone["align"] != "center":
+                        # 낮은 위·아래 띠: 제목은 한쪽, 판매 정보는 같은 띠의 반대쪽 끝에 제목의 바닥선을 맞춥니다.
+                        # 이 띠와 겹쳐 이어지는, 이만큼 높은 같은 쪽 빈 띠들을 합쳐 판매 정보를 반대쪽 끝까지 보냅니다.
+                        bottom = zone["anchor"] == "bottom"
+                        reach = [z["box"] for z in candidates if z["anchor"] == zone["anchor"]
+                                 and (z["box"][1] * cell <= y0 if bottom else z["box"][3] * cell >= y1)
                                  and z["box"][0] * cell <= x1 and z["box"][2] * cell >= x0]
                         sx0 = x0 if zone["align"] == "left" else min([x0] + [b[0] * cell for b in reach])
                         sx1 = x1 if zone["align"] == "right" else max([x1] + [b[2] * cell for b in reach])
@@ -340,7 +342,8 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
                                        widths["lead"] * beside["lead"])
                             if used + layout["info"] * beside["info"] + rule["gap"] * short <= sx1 - sx0:
                                 other = "right" if zone["align"] == "left" else "left"
-                                placements.append(((y1 - beside["info"] * 1.3 * layout["rows"], sx0, sx1, other),
+                                floor = y1 if bottom else y0 + beside["head_height"]
+                                placements.append(((floor - beside["info"] * 1.3 * layout["rows"], sx0, sx1, other),
                                                    layout, beside))
                 line_widths = [widths["head"][line] for line in option]
                 balance = 1.0 if min(line_widths) >= 0.45 * max(line_widths) else 0.88
