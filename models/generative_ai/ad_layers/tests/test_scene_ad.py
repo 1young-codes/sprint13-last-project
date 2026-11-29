@@ -154,7 +154,7 @@ def test_companion_size_uses_the_visible_anchor_width():
 @pytest.mark.parametrize("finding, target, expected", [
     ("natural", None, None), ("wrong_surface", None, None),
     ("too_small", [42, 20], [42, 20]), ("too_large", [24, 12], [24, 12]),
-    ("too_small", [74, 40], [45, 24]),
+    ("too_small", [74, 40], [64, 35]),  # 한 번에 두 배까지만 키웁니다
 ])
 def test_companion_geometry_revises_scale_from_the_rendered_photo(finding, target, expected):
     scene = Image.new("RGB", (100, 100), "tan")

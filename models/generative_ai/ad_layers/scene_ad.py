@@ -1079,9 +1079,9 @@ def review_companion_geometry(ai, scene, foreground, bounds, companion, pairing_
     after = size[0] * size[1]
     if (finding == "too_small" and after <= before) or (finding == "too_large" and after >= before):
         raise ValueError(f"소품의 관찰 결과와 다시 요청한 크기가 일치하지 않습니다. {observation}")
-    # A local retouch should take one measured step before the next full-photo review.
+    # 고칠 기회가 한 번뿐이므로 검토가 제안한 크기에 닿을 수 있게 하되, 두 배 넘게는 바꾸지 않습니다.
     change = max(size) / max(scale["size"])
-    step = min(1.4, max(1 / 1.4, change)) / change
+    step = min(2.0, max(1 / 2.0, change)) / change
     size = [max(1, round(span * step)) for span in size]
     return False, observation, {"size": size, "anchor_box": anchor,
                                 "reference": required_text(review, "reference", "소품 크기의 비교 기준")}
