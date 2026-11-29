@@ -3127,7 +3127,12 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
             if companion:
                 base_scene = ImageOps.fit(photograph(prompt).convert("RGB"), picture_size, Image.Resampling.LANCZOS)
                 protected = find_foreground(base_scene, models["mask"], threshold)
-                companion_scale = plan_companion_scale(ai, base_scene, protected, companion, pairing_intent)
+                try:
+                    companion_scale = plan_companion_scale(ai, base_scene, protected, companion, pairing_intent)
+                except ValueError:
+                    # 소품 크기를 잡을 수 없으면(비빔밥 13차: 화면 폭 94%인 돌솥의 1.4배 반찬 줄) 광고를 버리지 않고,
+                    # 이미 찍은 상품 사진을 소품 없이 검토하고 문구를 그 사진에 맞춥니다.
+                    scene, companion, dropped_companion, reuse_scene = base_scene, None, True, True
             # 세 번째 시도는 소품 삽입이 끝내 거절되어 소품 없이 다시 검토할 때만 씁니다.
             for attempt in range(3):
                 if attempt == 2 and not reuse_scene:
