@@ -3421,7 +3421,11 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                         x, y, width, height = pixel_box(box, scene.size)
                         protected = find_foreground(scene, models["mask"], threshold)
                         if min(width, height) < 2 or protected[y:y + height, x:x + width].any():
-                            raise ValueError("사진 부분 수정 영역이 상품과 겹치거나 너무 작습니다")
+                            # 고칠 자리가 상품과 겹치면(비빔밥 17차: 반찬 자리가 돌솥에 걸침) 부분 수정 대신
+                            # 아래에서 사진 전체를 다시 찍습니다.
+                            finding["repair_box_rejected"] = box
+                            box = None
+                    if repair_kind == "scene" and not reposition and finding["identity_matches"] and box is not None:
                         if message.get("secondary_object") is not None:
                             secondary_object = required_text(message, "secondary_object", "사진의 보조 소품")
                         patch_bounds = (x, y, x + width, y + height)

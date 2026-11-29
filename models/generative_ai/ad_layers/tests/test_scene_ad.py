@@ -528,6 +528,7 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     repair_scene_message = False
     reject_patch = False
     reject_reshoot = False
+    scene_box = [50, 0, 30, 30]
     scene_cue = "A small lamp sits fully in frame beside the bottle."
     scene_correction = "Keep the bottle in place by the morning window with a visible lamp beside it."
     action_cue = "Soft sunlight falls across an in-use product beside a morning window."
@@ -553,6 +554,10 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
             assert weights is None and strength == 0
 
         def edit(self, reference, prompt, seed, steps, *, size):
+            if scene_box[0] == 0 and "ad_photo_cue_check" in calls:  # 부분 수정 대신 전체 재촬영
+                assert scene_cue in prompt
+                calls.append("qwen")
+                return Image.new("RGB", size, "blue")
             if repair_scene_message and "ad_photo_cue_check" in calls:
                 assert size == reference.size and max(size) == 576
                 assert reference.getpixel((0, 0)) == (0, 0, 255)
@@ -620,7 +625,7 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
                 if repair_scene_message and "ad_photo_cue_check" not in calls:
                     return json.dumps({"message_supported": False, "message_observation": "램프가 보이지 않습니다.",
                                        "correction": scene_correction, "corrected_photo_cue": scene_cue,
-                                       "repair_kind": "scene", "reposition": False, "repair_box": [50, 0, 30, 30],
+                                       "repair_kind": "scene", "reposition": False, "repair_box": scene_box,
                                        "secondary_object": "a small lamp"})
                 if reject_reshoot and "ad_photo_cue_check" in calls:  # 다시 찍은 사진에서 연출이 사라짐
                     return json.dumps({"message_supported": False, "message_observation": "아침빛이 사라졌습니다",
@@ -860,6 +865,13 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     assert "qwen-retouch" not in calls[4:]
     assert len(unpatched["photo_cue_checks"]) == 3
     reject_patch = False
+    # 고칠 자리가 상품과 겹치면 광고를 버리지 않고 사진 전체를 다시 찍습니다(비빔밥 17차).
+    scene_box = [0, 0, 100, 100]
+    calls.clear()
+    reshot = scene_ad.make_scene_ad(photo, fields, "", models, tmp_path / "scene-overlap", proposal=layout)
+    assert calls[:4] == ["render", "qwen", "ad_photo_cue_check", "qwen"] and "qwen-retouch" not in calls
+    assert reshot["photo_cue_checks"][0]["repair_box_rejected"] == scene_box
+    scene_box = [50, 0, 30, 30]
     repair_scene_message = False
     reject_cue = True
     calls.clear()
