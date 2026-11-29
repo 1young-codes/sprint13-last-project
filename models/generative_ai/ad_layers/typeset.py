@@ -588,14 +588,19 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
             if inside:
                 subject[edge] = True
     texts, placed = typeset(base, subject, copy, choice["tone"], intent)
-    from .evaluate_ads import HEADLINE_SIZE
+    from .evaluate_ads import HEADLINE_SIZE, HEADLINE_WIDTH
 
-    if copy["lead"] and placed["headline_px"] < HEADLINE_SIZE * height:
-        # 작은 도입 문구 때문에 제목이 기준보다 작아지면(치킨 13차 8.1%), 도입 문구를 제목 첫 줄로 올려 봅니다.
-        # 도입 문구와 제목의 경계는 언어모델이 고른 의미 단위라 그 자리에서 줄을 바꿉니다.
+    def strong(texts, placed):  # 목표 광고 기준: 제목 폭 45% 이상 또는 글자 11% 이상
+        heads = [text for text in texts if text["role"].startswith("headline_")]
+        return (max(text["w"] - 2 * text.get("pad", 0) for text in heads) >= HEADLINE_WIDTH * width
+                or placed["headline_px"] >= HEADLINE_SIZE * height)
+
+    if copy["lead"] and not strong(texts, placed):
+        # 작은 도입 문구 때문에 제목이 기준에 못 미치면(치킨 13차 8.1%, 세럼 14차 폭 37%) 도입 문구를 제목 첫 줄로
+        # 올려 봅니다. 올린 쪽이 기준을 넘거나 더 크면 씁니다. 줄은 언어모델이 고른 의미 경계에서 바꿉니다.
         whole = copy | {"lead": "", "punch": headline, "break_after": len(copy["lead"].split())}
         whole_texts, whole_placed = typeset(base, subject, whole, choice["tone"], intent)
-        if whole_placed["headline_px"] > placed["headline_px"]:
+        if strong(whole_texts, whole_placed) or whole_placed["headline_px"] > placed["headline_px"]:
             texts, placed = whole_texts, whole_placed
             choice = choice | {"lead": "", "punch": headline, "break_after": whole["break_after"]}
     for old in folder.glob("text_*.png"):
