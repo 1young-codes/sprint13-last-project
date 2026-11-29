@@ -34,3 +34,23 @@ def test_headline_fills_free_band_and_info_never_covers_product(monkeypatch):
 def test_headline_options_never_leave_a_single_syllable_line():
     assert typeset.headline_options("한 조각") == [["한 조각"]]
     assert ["차분한", "루틴"] in typeset.headline_options("차분한 루틴")
+
+
+def test_every_line_stays_readable_in_one_ink_over_a_dark_to_light_column():
+    # 오른쪽 빈 기둥이 위는 어둡고 아래는 밝습니다(버블티 사진처럼). 어떤 줄도 묶음 색과 대비가 낮으면 안 됩니다.
+    height, width = 1000, 800
+    ramp = np.interp(np.arange(height), [0, 150, 330, height], [30, 30, 225, 225])
+    base = Image.fromarray(np.repeat(ramp[:, None, None], width, 1).repeat(3, 2).astype(np.uint8))
+    subject = np.zeros((height, width), bool)
+    subject[60:960, 40:380] = True
+    copy = {"lead": "쫀득한 펄과", "punch": "밀크티 한 잔", "product_name": "타피오카 밀크티", "price": "5,500원"}
+    texts, _ = typeset.typeset(base, subject, copy, "elegant")
+    pixels = np.asarray(base)
+    for t in texts:
+        if t["role"] == "price":
+            continue  # 가격은 상품 색에서 따로 고른 강조색
+        rgb = np.array([int(v) for v in t["color"][5:-1].split(",")[:3]], np.float32)
+        pad = t["pad"]
+        under = typeset.relative_luminance(
+            pixels[t["y"] + pad:t["y"] + t["h"] - pad, t["x"] + pad:t["x"] + t["w"] - pad].reshape(-1, 3).astype(np.float32))
+        assert np.median(typeset.contrast(typeset.relative_luminance(rgb), under)) >= 3, t["role"]
