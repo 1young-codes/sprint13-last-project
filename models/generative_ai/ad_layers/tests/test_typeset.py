@@ -76,3 +76,12 @@ def test_type_space_plans_a_reference_sized_headline_within_a_band_limit():
     long = typeset.type_space("반찬 곁들인 한식 한 끼", "돌솥비빔밥", "11,000원", (1024, 1024))
     assert short["headline_size"] > long["headline_size"] >= 9
     assert short["band"]["height"] <= 36 and long["band"]["height"] <= 36
+
+
+def test_small_info_type_leaves_the_headline_ink_when_it_reads_below_small_text_contrast():
+    # 중간 밝기 나무 위: 어두운 제목 색은 대비 3~4.5라 작은 글자에는 모자라므로 더 잘 읽히는 흰색을 고릅니다.
+    import numpy as np
+    base = np.full((40, 40, 3), (140, 105, 70), np.uint8)  # 흰색 4.6, 어두운 색 3.6
+    inks = {"light": (250, 246, 240), "dark": (32, 20, 12)}
+    assert typeset.ink(base, (0, 0, 40, 40), inks)[0] == "light"
+    assert typeset.ink(base, (0, 0, 40, 40), inks, prefer="dark")[0] == "light"

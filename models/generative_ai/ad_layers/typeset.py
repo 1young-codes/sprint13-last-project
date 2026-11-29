@@ -218,12 +218,12 @@ def palette_inks(base: np.ndarray) -> dict:
 
 def ink(base: np.ndarray, box, inks: dict, fixed: str | None = None, prefer: str | None = None) -> tuple[str, bool]:
     """글자 밑 사진에서 더 잘 읽히는 쪽(밝은 글자/어두운 글자)과 그림자가 필요한지.
-    prefer 색도 충분히 읽히면(대비 3 이상) 그 색을 써서 묶음끼리 글자색이 갈라지지 않게 합니다."""
+    prefer 색도 작은 글자 기준으로 충분히 읽히면(대비 4.5 이상) 그 색을 써서 묶음끼리 글자색이 갈라지지 않게 합니다."""
     x0, y0, x1, y1 = (round(v) for v in box)
     under = relative_luminance(base[max(0, y0):y1, max(0, x0):x1].reshape(-1, 3).astype(np.float32))
     scores = {name: np.median(contrast(relative_luminance(np.array(rgb, np.float32)), under))
               for name, rgb in inks.items()}
-    name = fixed or (prefer if prefer and scores[prefer] >= 3.0 else max(scores, key=scores.get))
+    name = fixed or (prefer if prefer and scores[prefer] >= 4.5 else max(scores, key=scores.get))
     weak = np.percentile(contrast(relative_luminance(np.array(inks[name], np.float32)), under), 10) < 3.0
     return name, bool(weak)
 
