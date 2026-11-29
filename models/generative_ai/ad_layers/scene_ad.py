@@ -56,6 +56,12 @@ Include "boxes" and "styles", both keyed by headline, product_name and price.
 All boxes are [left, top, width, height]. Use whole percentages of the poster from its top-left, except subject_box,
 which is relative to the photograph itself. Put the product inside subject_box with the intended scale and space
 around the edges. In the shared photo area, reserve space for the headline and the other copy outside the product.
+The final lettering is set afterwards by a fixed type system at about type_space.headline_size percent of the
+canvas width, so plan that real size, not a smaller one. Keep one quiet, evenly lit area free of product and props
+for it, either a top or bottom band across the canvas at least type_space.band.height percent tall, or a side
+column at least type_space.column.width percent wide and type_space.column.height percent tall. A graphic panel
+meant for type must be at least that column size. The product name and price need one more quiet line of
+type_space.info_line size, directly under the headline or in another quiet band at the bottom.
 Keep text boxes
 inside the canvas, off one another, and large enough for the supplied copy. Text may overlap the artwork box
 only where you plan quiet background. Group related text by alignment and use sufficient contrast.
@@ -2629,8 +2635,11 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
             if not isinstance(camera_choice, str) or camera_choice not in campaign_viewpoints:
                 raise ValueError("새 연출에 사용할 촬영 시점을 확인하지 못했습니다")
             viewpoint = camera_choice
+    from .typeset import type_space
+
     design_input = {"brief": brief, "copy": copy, "fonts": list(settings["fonts"]), "canvas_size": size,
-                    "headline_breaks": headline_breaks(copy["headline"])}
+                    "headline_breaks": headline_breaks(copy["headline"]),
+                    "type_space": type_space(copy["headline"], copy["product_name"], copy["price"], tuple(size))}
     if revision_info:
         design_input.update(brief={"message": brief["message"], "evidence": brief.get("evidence")},
                             idea=idea, revision_feedback=revision_info)

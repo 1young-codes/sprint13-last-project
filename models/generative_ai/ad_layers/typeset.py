@@ -373,6 +373,47 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str) -
     return texts, chosen
 
 
+def type_space(headline: str, product_name: str, price: str, size: tuple[int, int], target: float = 0.09) -> dict:
+    """사진을 만들기 전에 알려 줄 글자 공간(캔버스 %). 제목을 짧은 변의 target 크기로 앉힐 때 필요한
+    위·아래 띠 높이(도입 문구+제목)와 옆 기둥 폭·높이(판매 정보 포함). 분위기는 나중에 고르므로 서체 폭은 중앙값입니다."""
+    settings = load_settings()
+    rule, fonts = settings["type"], settings["fonts"]
+    tones = list(rule["tones"].values())
+    width, height = size
+    short = min(size)
+    edge = (rule["margin"] + rule["gap"]) * short  # 캔버스 가장자리 여백 + 사진 속 물건과의 간격
+    options = headline_options(headline)
+    lines = sorted({line for option in options for line in option})
+    keys = [(line, t["headline"]["font"], t["headline"].get("weight", fonts[t["headline"]["font"]]["weight"]),
+             t["headline"]["tracking"]) for t in tones for line in lines]
+    info_style = tones[0]["info"]
+    keys += [(product_name, info_style["font"], info_style["weight"], info_style["tracking"]),
+             (price, info_style["font"], 800, info_style["tracking"])]
+    measured = measure(keys)
+    scaled = [
+        measured[i * len(lines) + j] * tone["headline"]["scale"] for i, tone in enumerate(tones) for j in range(len(lines))]
+    per_line = {line: float(np.median(scaled[j::len(lines)])) for j, line in enumerate(lines)}
+    name_w, price_w = measured[-2:]
+    s = target * short
+    info = float(np.clip(s * rule["info_ratio"], rule["info_min"] * short, rule["info_max"] * short))
+    group = s * rule["lead_ratio"] * 1.3 + s * rule["lead_gap"]  # 도입 문구 한 줄
+    widest = {tuple(option): max(per_line[line] for line in option) * s for option in options}
+    band = next((option for option in options if widest[tuple(option)] <= width - 2 * rule["margin"] * short),
+                min(options, key=lambda option: widest[tuple(option)]))
+    column = min(options, key=lambda option: (widest[tuple(option)], len(option)))
+
+    def pct(value, side):
+        return int(np.ceil(100 * value / side))
+
+    return {"headline_size": pct(s, width),
+            "band": {"lines": band, "height": pct(group + len(band) * s * 1.15 + edge, height)},
+            "info_line": {"height": pct(info * 1.3 + edge, height), "width": pct((name_w + 0.6 + price_w) * info, width)},
+            "column": {"lines": column,
+                       "width": pct(max(widest[tuple(column)], max(name_w, price_w) * info) + edge, width),
+                       "height": pct(group + len(column) * s * 1.15 + s * rule["info_gap"] + info * 2.6 + 2 * edge,
+                                     height)}}
+
+
 def choose_tone(ai, base: Image.Image, headline: str, product: str) -> dict:
     """언어모델이 서체 분위기와 제목 나누기를 고릅니다. 나눈 문구가 원문과 다르면 나누지 않습니다."""
     from ..photo_retouch.interpret import parse_json
