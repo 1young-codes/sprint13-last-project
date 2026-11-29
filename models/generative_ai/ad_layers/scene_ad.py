@@ -803,6 +803,7 @@ def repair_scene_patch(model, scene, bounds, instruction, generation, *, seconda
     patch = candidate.convert("RGB").resize(window.size, Image.Resampling.LANCZOS).crop(patch_box)
     if companion_mask is not None:
         mask = companion_mask(patch)
+        raw = Image.fromarray(mask).getbbox()
         if (fitted := fit_companion_patch(patch, mask, target_size)) is not None:
             patch, mask, (left, top, end_x, end_y) = fitted
             bounds = (x + left, y + top, x + end_x, y + end_y)
@@ -811,7 +812,10 @@ def repair_scene_patch(model, scene, bounds, instruction, generation, *, seconda
             if measured is None or any(not 0.8 * expected <= actual <= 1.25 * expected
                                        for actual, expected in zip((measured[2] - measured[0], measured[3] - measured[1]),
                                                                   target_size, strict=True)):
-                raise ValueError("생성한 소품의 실제 윤곽이 상품에 맞춰 정한 크기와 다릅니다")
+                # 원인을 따라갈 수 있게 생성 크기, 목표 크기, 편집 영역과 맞춤 여부를 남깁니다.
+                raise ValueError(f"생성한 소품의 실제 윤곽이 상품에 맞춰 정한 크기와 다릅니다 "
+                                 f"(생성 {raw}, 맞춘 뒤 {measured}, 목표 {tuple(target_size)}, 영역 {patch.size}, "
+                                 f"맞춤 {'함' if fitted else '못 함'})")
         patch = match_companion_surface(patch, scene.crop(bounds), mask)
     repaired = scene.copy()
     paste_region(repaired, patch, bounds)
