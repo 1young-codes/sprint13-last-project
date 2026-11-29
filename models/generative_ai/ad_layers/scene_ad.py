@@ -3297,6 +3297,25 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
     return layout
 
 
+class TracedAI:
+    """일괄 실행에서 판단 단계마다 입력과 답을 path에 한 줄씩 남깁니다. 실패 원인을 거꾸로 따라가기 위한 기록입니다."""
+
+    def __init__(self, ai):
+        self.ai, self.path = ai, None
+
+    def ask(self, step, images, request, *, model):
+        answer = self.ai.ask(step, images, request, model=model)
+        if self.path is not None:
+            record = {"step": step, "images": len(images), "input": request.split("Input JSON follows:\n", 1)[-1],
+                      "answer": answer}
+            with self.path.open("a", encoding="utf-8") as trace:
+                trace.write(json.dumps(record, ensure_ascii=False) + "\n")
+        return answer
+
+    def __getattr__(self, name):
+        return getattr(self.ai, name)
+
+
 def main():
     from .make_ad import load_models
     from ..photo_retouch.interpret import Interpreter
@@ -3321,6 +3340,7 @@ def main():
         with Image.open(path) as source:
             references.append(ImageOps.exif_transpose(source).convert("RGB"))
     models = {"ai": Interpreter()} if args.preview else load_models(low_vram=args.low_vram)
+    models["ai"] = traced = TracedAI(models["ai"])
     for index, item in enumerate(items, 1):
         reference = Path(item["file"])
         folder = args.output / f"{index:02d}_{reference.stem}"
@@ -3331,6 +3351,9 @@ def main():
         rejected = args.rejected / folder.name if args.rejected else None
         if rejected and not rejected.is_dir():
             rejected = None
+        args.output.mkdir(parents=True, exist_ok=True)
+        traced.path = args.output / f"{folder.name}.trace.jsonl"
+        traced.path.unlink(missing_ok=True)
         try:
             make_scene_ad(photo, item["fields"], item.get("idea", ""), models, folder,
                           references=references, preview=args.preview, proposal=proposal, previous=previous,
