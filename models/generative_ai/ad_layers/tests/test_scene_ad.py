@@ -1399,3 +1399,15 @@ def test_subject_box_gives_way_to_the_planned_copy_on_the_side_that_keeps_most_o
     side = {"headline": [5, 10, 30, 30], "product_name": [5, 45, 30, 5], "price": [5, 52, 20, 5]}
     assert scene_ad.clear_copy_from_subject([20, 5, 75, 90], side) == [38, 5, 57, 90]
     assert scene_ad.clear_copy_from_subject([40, 40, 55, 55], boxes) == [40, 40, 55, 55]
+
+
+def test_an_intentional_cut_must_touch_the_frame_edge_instead_of_floating():
+    # 컵 아래쪽만 잘라 쓰면 위 변이 잘린 면입니다. 상품 자리가 화면 위에 닿지 않으면 떠 있는 잘린 면입니다.
+    detail = Image.new("RGBA", (100, 80))
+    detail.paste((200, 150, 90, 255), (20, 0, 80, 70))  # 위는 잘리고 아래·양옆은 여백이 있음
+    design = {"source_crop": [8, 42, 84, 58], "subject_box": [46, 34, 54, 66]}
+    assert scene_ad.floating_cuts(detail, design) == ["top"]
+    assert scene_ad.floating_cuts(detail, design | {"subject_box": [46, 0, 54, 100]}) == []
+    assert scene_ad.floating_cuts(detail, design | {"source_crop": None}) == []
+    with pytest.raises(ValueError, match="잘린 면"):
+        scene_ad.check_cut_edges(detail, design)

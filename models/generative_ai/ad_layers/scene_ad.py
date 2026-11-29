@@ -639,6 +639,28 @@ def clear_copy_from_subject(subject, boxes, gap=3, tolerance=0.1):
     return [x0, y0, x1 - x0, y1 - y0] if x1 > x0 and y1 > y0 else subject
 
 
+def floating_cuts(detail, design, share=0.2):
+    """원본 일부를 잘라 쓴 상품(detail)에서 실제로 잘린 변이 화면 가장자리에 닿지 않고 떠 있는 쪽.
+    떠 있는 잘린 면은 생성 모델이 열린 테두리처럼 새로 그려 원본과 다른 상품이 됩니다(버블티 뚜껑)."""
+    if detail is None or design.get("source_crop") is None or not design.get("subject_box"):
+        return []
+    alpha = np.asarray(detail.getchannel("A")) > 128
+    x, y, w, h = design["subject_box"]
+    sides = {"top": (alpha[0], y > 1), "bottom": (alpha[-1], y + h < 99),
+             "left": (alpha[:, 0], x > 1), "right": (alpha[:, -1], x + w < 99)}
+    cut = [side for side, (edge, _) in sides.items() if edge.mean() >= share]
+    if len(cut) == 4:  # ponytail: 표면 무늬 확대처럼 네 변이 다 잘린 경우는 따로 보지 않음
+        return []
+    return [side for side in cut if sides[side][1]]
+
+
+def check_cut_edges(detail, design):
+    if sides := floating_cuts(detail, design):
+        raise ValueError(f"원본 일부를 잘라 쓴 상품의 잘린 면({', '.join(sides)})이 화면 가장자리에 닿지 않고 떠 있습니다. "
+                         "subject_box를 그 가장자리까지 넓히고 글자는 반대쪽이나 옆의 빈 자리에 두세요")
+    return detail
+
+
 def design_layers(answer, copy, size, fonts, folder):
     # 띠지형(글자를 담는 색 띠)과 박스형(액자 사진, 색 상자)은 쓰지 않습니다. 사진이 화면 전체를 덮고
     # 글자는 사진 속 빈 자리에 놓입니다. 언어모델이 다르게 답해도 여기서 바로잡습니다.
@@ -2794,7 +2816,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
             ask_stage(ai, "ad_layout", design_task, design_input, design_images) | frame_fields)
         try:
             layout = design_layers(answer, copy, size, settings["fonts"], result)
-            effective = crop_subject(product, answer)
+            effective = check_cut_edges(crop_subject(product, answer), answer)
         except ValueError as error:
             if proposal:
                 raise
@@ -2809,7 +2831,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                 approved = prior["design"]
                 answer = answer | {"boxes": approved["boxes"], "styles": approved["styles"], "accent": None}
                 layout = design_layers(answer, copy, size, settings["fonts"], result)
-            effective = crop_subject(product, answer)
+            effective = check_cut_edges(crop_subject(product, answer), answer)
 
         composition_reason = proposal.get("composition_reason") if proposal else None
         offer_scene = None
