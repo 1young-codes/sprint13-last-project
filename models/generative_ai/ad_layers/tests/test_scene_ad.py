@@ -709,7 +709,7 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
                 return json.dumps({"scene": "Amber reflections", "photo_cue": cue})
             if step == "ad_photo_cue_check":
                 data = json.loads(prompt.split("Input JSON follows:\n", 1)[1])
-                has_corrected_message = repair_message and calls.count(step) == 2
+                has_corrected_message = repair_message and calls.count(step) >= 2  # 자리 때문에 한 번 더 찍어도 같음
                 expected_cue = "유리 가장자리에 호박색 빛이 있습니다" if has_corrected_message else cue
                 if repair_scene_message and calls.count(step) == 2:
                     expected_cue = scene_cue
@@ -854,6 +854,20 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     assert corrected["photo_cue"] == "유리 가장자리에 호박색 빛이 있습니다"
     assert corrected["design"]["art_direction"] == semantic_correction
     assert corrected["texts"] == layout["texts"]
+    # 문구 때문에 다시 찍은 사진도 제목 자리가 좁으면 한 번 더 찍습니다(세럼 21차: 손이 위쪽을 채움).
+    rooms = [True, False]
+    monkeypatch.setattr(scene_ad, "room_for_headline", lambda *args: rooms.pop(0) if rooms else True)
+    calls.clear()
+    roomier = scene_ad.make_scene_ad(photo, fields, "", models, tmp_path / "message-roomier", proposal=layout)
+    assert calls == ["render", "qwen", "ad_photo_cue_check", "qwen", "ad_photo_cue_check", "qwen",
+                     "ad_photo_cue_check", "ad_photo_regions"]
+    assert roomier["photo_cue_checks"][1]["headline_room"] is False and not rooms
+    # 세 번째 사진에도 자리가 없으면 두 번째 사진으로 돌아갑니다.
+    rooms = [True, False, False]
+    calls.clear()
+    kept_second = scene_ad.make_scene_ad(photo, fields, "", models, tmp_path / "message-kept", proposal=layout)
+    assert calls[-2:] == ["ad_photo_cue_check", "ad_photo_regions"] and calls.count("qwen") == 3 and not rooms
+    monkeypatch.setattr(scene_ad, "room_for_headline", lambda *args: True)
     repair_message = False
     repair_scene_message = True
     calls.clear()
@@ -904,7 +918,7 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     assert calls[:5] == ["render", "qwen", "ad_photo_cue_check", "qwen", "ad_photo_cue_check"]
     assert missed["photo_cue_checks"][-1]["cue_missed"]
     # 두 사진 모두 연출이 빠졌고 두 번째 사진에만 제목 자리가 없으면 첫 사진을 씁니다(세럼 20차).
-    rooms = [True, False]
+    rooms = [True, False, False]  # 첫 사진, 두 번째 사진의 자리 검사, 두 사진 고르기
     monkeypatch.setattr(scene_ad, "room_for_headline", lambda *args: rooms.pop(0) if rooms else True)
     calls.clear()
     roomier = scene_ad.make_scene_ad(photo, fields, "", models, tmp_path / "roomier-first", proposal=layout)

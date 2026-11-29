@@ -3200,6 +3200,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
             reused_review = None  # 다시 묻지 않고 쓸, 이미 검토한 같은 사진의 결과
             roomy_retry = None  # 제목 자리만 좁아 다시 찍기 전, 모든 검사를 통과한 첫 사진
             roomy_first = None  # 연출 신호만 빠졌고 제목 자리는 넉넉했던 첫 사진
+            room_reshoot = False  # 두 번째 사진의 제목 자리가 좁아 세 번째로 다시 찍는지
             if companion:
                 base_scene = ImageOps.fit(photograph(prompt).convert("RGB"), picture_size, Image.Resampling.LANCZOS)
                 protected = find_foreground(base_scene, models["mask"], threshold)
@@ -3211,7 +3212,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                     scene, companion, dropped_companion, reuse_scene = base_scene, None, True, True
             # 세 번째 시도는 소품 삽입이 끝내 거절되어 소품 없이 다시 검토할 때만 씁니다.
             for attempt in range(3):
-                if attempt == 2 and not reuse_scene and (patch_bounds is None or companion):
+                if attempt == 2 and not reuse_scene and not room_reshoot and (patch_bounds is None or companion):
                     break  # 소품을 포기한 뒤 계획한 부분 수정(비빔밥 21차)은 세 번째 시도에서 고치고 검토합니다
                 fell_back = False
                 if companion:
@@ -3309,9 +3310,10 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                     # 아래 문구 조정 단계가 제목을 그 사진에 맞추게 합니다.
                     scene, check, message, finding = first_photo
                     patch_bounds = None
-                if attempt and roomy_retry is not None and not (
+                if attempt and roomy_retry is not None and (not (
                         finding["visible"] and finding["identity_matches"] and finding["message_supported"]
-                        and not finding["stray_writing"]):
+                        and not finding["stray_writing"]) or (room_reshoot and not room_for_headline(
+                            scene, find_foreground(scene, models["mask"], threshold), copy, fields))):
                     # 제목 자리만 좁아 다시 찍었는데 새 사진이 다른 검사에 실패하면(고등어 15차: 얼음이 사라짐)
                     # 모든 검사를 통과했던 첫 사진을 씁니다. 서체 체계가 그 사진의 빈 자리에 맞춥니다.
                     scene, check, message, finding = roomy_retry
@@ -3378,7 +3380,10 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                             message = before_message
                         matches = finding["visible"] and finding["identity_matches"] and finding["message_supported"]
                 drift_note = None
-                if not attempt and not companion and patch_bounds is None and staged_view is None and moved_view is None:
+                # 문구 때문에 다시 찍은 두 번째 사진도 제목 자리를 잽니다(세럼 21차: 손이 위쪽을 채워 제목 글자 6%).
+                # 첫 사진에서 이미 자리 때문에 다시 찍었다면 더 찍지 않습니다.
+                room_check = not attempt or (attempt == 1 and roomy_retry is None and not dropped_companion)
+                if room_check and not companion and patch_bounds is None and staged_view is None and moved_view is None:
                     mask = find_foreground(scene, models["mask"], threshold)
                     leak = guide_leak(scene, mask)
                     if leak > 0.2:
@@ -3409,6 +3414,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                         roomy_first = (scene, check, message, finding)
                 if matches and not finding["stray_writing"] and drift_note:
                     roomy_retry = (scene, check, message, finding)
+                    room_reshoot = attempt == 1
                     check = check | {"reposition": False, "correction": drift_note}
                     matches = False
                 if matches and not finding["stray_writing"]:
@@ -3475,8 +3481,8 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                     continue
                 if companion and not finding["identity_matches"]:
                     raise ValueError(f"촬영한 사진의 상품이 원본과 다릅니다. {finding['identity_observation']}")
-                if attempt and not patch_after_dropped_companion(finding, message, attempt, dropped_companion,
-                                                                 cue_before_patch is not None):
+                if attempt and not (room_reshoot and attempt == 1) and not patch_after_dropped_companion(
+                        finding, message, attempt, dropped_companion, cue_before_patch is not None):
                     if not finding["identity_matches"]:
                         raise ValueError(f"촬영한 사진의 상품이 원본과 다릅니다. {finding['identity_observation']}")
                     if not finding["message_supported"]:
