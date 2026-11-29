@@ -72,9 +72,11 @@ def test_low_top_band_puts_the_offer_beside_the_headline():
 
 def test_type_space_plans_a_reference_sized_headline_within_a_band_limit():
     # 목표 광고처럼 제목 한 줄이 폭의 약 70%를 채우게 계획하되, 위·아래 글자 띠는 화면 높이의 35%를 넘지 않습니다.
+    # 긴 제목도 앞 단어를 작은 도입 문구로 떼면 나머지를 크게 놓을 수 있으므로 그만큼 띠를 잡습니다.
     short = typeset.type_space("든든하게", "더블 치즈버거", "9,800원", (1024, 1024))
     long = typeset.type_space("반찬 곁들인 한식 한 끼", "돌솥비빔밥", "11,000원", (1024, 1024))
-    assert short["headline_size"] > long["headline_size"] >= 9
+    assert short["headline_size"] >= 12 and long["headline_size"] >= 12
+    assert long["band"]["lines"] == ["한식 한 끼"]
     assert short["band"]["height"] <= 36 and long["band"]["height"] <= 36
 
 

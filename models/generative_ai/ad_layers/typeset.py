@@ -458,7 +458,8 @@ def type_space(headline: str, product_name: str, price: str, size: tuple[int, in
 
     목표 광고들처럼 제목 한 줄이 캔버스 폭의 span만큼 차도록 크기를 정합니다(짧은 변의 target~largest).
     짧은 제목은 크게 한 줄, 긴 제목은 더 크게 들어가는 쪽으로 두 줄에 나눕니다. 위·아래 글자 띠는 사진을
-    너무 많이 덮지 않게 캔버스 높이의 band_limit 안에 들어가는 크기까지만 씁니다. 그 크기로 앉힐 때 필요한
+    너무 많이 덮지 않게 캔버스 높이의 band_limit 안에 들어가는 크기까지만 씁니다. 서체 체계는 나중에 앞쪽 단어를
+    작은 도입 문구로 떼고 나머지를 크게 놓을 수 있으므로, 앞 절반까지 떼는 경우도 띠 크기 계산에 넣습니다. 그 크기로 앉힐 때 필요한
     위·아래 띠 높이(도입 문구+제목)와 옆 기둥 폭·높이(판매 정보 포함)를 돌려줍니다."""
     settings = load_settings()
     rule, fonts = settings["type"], settings["fonts"]
@@ -466,7 +467,9 @@ def type_space(headline: str, product_name: str, price: str, size: tuple[int, in
     width, height = size
     short = min(size)
     options = headline_options(headline)
-    lines = sorted({line for option in options for line in option})
+    words = headline.split()
+    band_options = [option for k in range(len(words) // 2 + 1) for option in headline_options(" ".join(words[k:]))]
+    lines = sorted({line for option in options + band_options for line in option})
     keys = [(line, t["headline"]["font"], t["headline"].get("weight", fonts[t["headline"]["font"]]["weight"]),
              t["headline"]["tracking"]) for t in tones for line in lines]
     info_style = tones[0]["info"]
@@ -485,11 +488,11 @@ def type_space(headline: str, product_name: str, price: str, size: tuple[int, in
         tall = (band_limit * height - edge) / (lead_block + 1.15 * len(option))
         return float(min(max(wide, target * short), largest * short, tall))
 
-    band = max(options, key=lambda option: (planned(option) * (1 - 0.04 * (len(option) - 1)), -len(option)))
+    band = max(band_options, key=lambda option: (planned(option) * (1 - 0.04 * (len(option) - 1)), -len(option)))
     s = planned(band)
     info = float(np.clip(s * rule["info_ratio"], rule["info_min"] * short, rule["info_max"] * short))
     group = s * lead_block  # 도입 문구 한 줄
-    widest = {tuple(option): max(per_line[line] for line in option) * s for option in options}
+    widest = {tuple(option): max(per_line[line] for line in option) * s for option in options + band_options}
     column = min(options, key=lambda option: (widest[tuple(option)], len(option)))
 
     def pct(value, side):
