@@ -652,7 +652,7 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
                 data = json.loads(prompt.split("Input JSON follows:\n", 1)[1])
                 assert data["companion"]["object"] == "a small lamp" and len(images) == 2
                 if miniature_secondary:
-                    return '{"finding":"too_small","observation":"조명이 병보다 훨씬 작은 미니어처입니다"}'
+                    return '{"finding":"too_small","observation":"조명이 병보다 훨씬 작은 미니어처입니다","target_size":[90,90]}'
                 return '{"finding":"natural","observation":"조명이 병 옆에서 자연스러운 크기입니다"}'
             if step == "ad_plan":
                 return '{"message":"아침에 쓰는 세럼", "evidence":"입력 상품 정보"}'
@@ -1548,3 +1548,15 @@ def test_guide_leak_measures_flat_reference_gray_but_not_a_textured_gray_wall():
     assert 0.4 < scene_ad.guide_leak(Image.fromarray(scene), mask) < 0.5
     wall = np.clip(128 + rng.normal(0, 6, (200, 200, 1)), 0, 255).repeat(3, axis=2).astype(np.uint8)
     assert scene_ad.guide_leak(Image.fromarray(wall), mask) < 0.05
+
+
+def test_only_a_clearly_miniature_added_object_is_rejected():
+    mask = np.zeros((1000, 1000), bool)
+    mask[700:800, 700:780] = True  # 덧붙인 잔: 화면의 8%×10%
+    bounds = (600, 600, 1000, 1000)
+    assert scene_ad.scale_far_off({"finding": "too_small", "target_size": [18, 16]}, mask, bounds)  # 케이크 21차
+    assert not scene_ad.scale_far_off({"finding": "too_small", "target_size": [10, 12]}, mask, bounds)
+    assert not scene_ad.scale_far_off({"finding": "natural"}, mask, bounds)
+    assert scene_ad.scale_far_off({"finding": "wrong_surface"}, mask, bounds)
+    assert scene_ad.scale_far_off({"finding": "too_large", "target_size": [3, 3]}, mask, bounds)
+    assert scene_ad.scale_far_off({"finding": "too_small", "target_size": [10, 12]}, mask, (0, 0, 500, 500))  # 소품 없음

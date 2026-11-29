@@ -751,6 +751,26 @@ def subject_drift(mask, box):
     return float(max(x - left, y - top, right - (x + w), bottom - (y + h), 0))
 
 
+def scale_far_off(review, mask, bounds, limit=2.5):
+    """덧붙인 소품이 크기 검토가 제안한 크기와 면적으로 limit배 넘게 다른지. 크기 검토는 정상 크기 잔도 자주
+    '작다'고 하므로(케이크 20차 잔: 제안 면적의 1.3~1.8배 차이), 눈에 띄는 미니어처(케이크 21차: 4배)만 거절합니다."""
+    finding = review.get("finding")
+    if finding == "natural":
+        return False
+    size = review.get("target_size")
+    if finding not in ("too_small", "too_large") or not (
+            isinstance(size, list) and len(size) == 2 and all(type(v) in (int, float) and v > 0 for v in size)):
+        return True
+    x0, y0, x1, y1 = bounds
+    box = Image.fromarray(np.asarray(mask, bool)[y0:y1, x0:x1]).getbbox()
+    if box is None:
+        return True
+    height, width = np.asarray(mask).shape[:2]
+    area = 100 * (box[2] - box[0]) / width * 100 * (box[3] - box[1]) / height
+    ratio = size[0] * size[1] / area
+    return (ratio if finding == "too_small" else 1 / ratio) > limit
+
+
 def room_for_headline(scene, mask, copy, fields):
     """번진 상품을 피해 제목을 앉혀도 목표 광고 기준(폭 45% 또는 글자 11%)에 닿는지. 닿으면 다시 찍지 않습니다."""
     from .evaluate_ads import HEADLINE_SIZE, HEADLINE_WIDTH
@@ -3396,7 +3416,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                                                "pairing_intent": {"headline": copy["headline"]}},
                                               [to_float(scene), to_float(scene.crop(patch_bounds))])
                             finding["secondary_scale"] = required_text(sized, "observation", "덧붙인 소품의 크기 검토")
-                            if sized.get("finding") != "natural":
+                            if scale_far_off(sized, find_foreground(scene, models["mask"], threshold), patch_bounds):
                                 accepted = False
                                 finding["scene_patch_review"] = finding["secondary_scale"]
                         if not accepted:
