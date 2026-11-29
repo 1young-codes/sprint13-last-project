@@ -5,8 +5,9 @@ import json
 import re
 from math import ceil, floor, sqrt
 from pathlib import Path
-from shutil import copyfile
-from tempfile import TemporaryDirectory
+from contextlib import contextmanager
+from shutil import copyfile, rmtree
+from tempfile import TemporaryDirectory, mkdtemp
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
@@ -2518,9 +2519,25 @@ def preview_artwork(photo, artwork, canvas_size, design):
     return area
 
 
+@contextmanager
+def staging_folder(folder, keep_failed):
+    """완성되면 folder로 옮길 작업 폴더. keep_failed면 실패한 작업을 <이름>_failed로 남겨 원인을 볼 수 있게 합니다."""
+    staging = Path(mkdtemp(dir=folder.parent))
+    try:
+        yield staging
+    except BaseException:
+        if keep_failed:
+            failed = folder.with_name(folder.name + "_failed")
+            rmtree(failed, ignore_errors=True)
+            staging.rename(failed)
+        raise
+    finally:
+        rmtree(staging, ignore_errors=True)
+
+
 def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview=False, proposal=None, previous=None,
                   rejected=None, feedback=None, scene_issue=None, start_direction=None, viewpoint=None,
-                  campaign_intent=None, format_rebuild=None):
+                  campaign_intent=None, format_rebuild=None, keep_failed=False):
     from ..photo_retouch.product_mask import product_mask
 
     if folder.exists():
@@ -2690,7 +2707,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
         design_input["art_direction_plan"] = art_plan | {"layout_guide": THEMES[art_plan["theme"]]["layout"]}
 
     folder.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=folder.parent) as staging:
+    with staging_folder(folder, keep_failed) as staging:
         result = Path(staging)
         design_task = (DESIGN + "\nUse the selected layout_guide and connect the chosen photo_device to one "
                        "clear reading path. Return a JSON design object.\n" + DESIGN_SCHEMA)
@@ -3311,7 +3328,7 @@ def main():
         try:
             make_scene_ad(photo, item["fields"], item.get("idea", ""), models, folder,
                           references=references, preview=args.preview, proposal=proposal, previous=previous,
-                          rejected=rejected)
+                          rejected=rejected, keep_failed=True)
         except ValueError as error:  # 한 상품이 실패해도 나머지 상품은 만듭니다
             print(f"실패 {folder.name}: {error}", flush=True)
             continue
