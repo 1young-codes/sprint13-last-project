@@ -452,6 +452,8 @@ check that all sold pieces or visible variants are still represented, without du
 Use the approved detail when provided to decide what can be outside the frame. Allow the expected effects of
 lighting, angle and an agreed close crop. Allow ordinary scene props that do not look like other sold products.
 Report a concrete visible difference before marking identity_matches false.
+Count product pieces against the original photo only. A sales unit or pack size in product_facts (such as
+2마리 or 6개입) is a selling fact, not the number of pieces the photograph must show.
 Inspect all four close views for newly invented letters, numbers, logos or watermarks, including partial
 or blurred marks on props touching the edges. Compare the original image before reporting a mark; preserve
 lettering already visible in it. Always return stray_writing, with null if absent or an object with observation
