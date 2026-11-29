@@ -1,3 +1,4 @@
+import json
 """서체 체계 확인 (브라우저 없이): 빈 자리에 큰 제목, 상품을 가리지 않는 판매 정보, 고정 비율."""
 
 import numpy as np
@@ -88,3 +89,31 @@ def test_small_info_type_leaves_the_headline_ink_when_it_reads_below_small_text_
     assert typeset.ink(base, (0, 0, 40, 40), inks)[0] == "light"
     assert typeset.ink(base, (0, 0, 40, 40), inks, prefer="dark")[0] == "light"
 
+
+
+def test_headline_breaks_only_where_the_art_director_chose(monkeypatch):
+    # "은은한 우디 / 향의 저녁"처럼 꾸밈말을 가르지 않도록, 고른 줄바꿈(또는 한 줄)만 씁니다.
+    monkeypatch.setattr(typeset, "measure", fake_measure)
+    base = Image.new("RGB", (1000, 1000), (40, 30, 25))
+    subject = np.zeros((1000, 1000), bool)
+    subject[600:1000, 100:900] = True
+    copy = {"lead": "", "punch": "은은한 우디 향의 저녁", "product_name": "향초", "price": "18,000원"}
+    _, free = typeset.typeset(base, subject, copy, "elegant")
+    _, chosen = typeset.typeset(base, subject, copy | {"break_after": 3}, "elegant")
+    assert free["lines"] == ["은은한 우디", "향의 저녁"]
+    assert chosen["lines"] in (["은은한 우디 향의", "저녁"], ["은은한 우디 향의 저녁"])
+
+
+class ToneAI:
+    def __init__(self, answer):
+        self.answer = answer
+
+    def ask(self, step, images, request, *, model):
+        return json.dumps(self.answer, ensure_ascii=False)
+
+
+def test_tone_choice_keeps_only_a_valid_break():
+    base = Image.new("RGB", (40, 40))
+    answer = {"tone": "elegant", "lead": "", "punch": "은은한 우디 향의 저녁", "reason": "."}
+    assert typeset.choose_tone(ToneAI(answer | {"break_after": 1}), base, "은은한 우디 향의 저녁", "향초")["break_after"] == 1
+    assert typeset.choose_tone(ToneAI(answer | {"break_after": 4}), base, "은은한 우디 향의 저녁", "향초")["break_after"] is None

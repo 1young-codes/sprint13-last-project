@@ -46,7 +46,11 @@ before any lettering. Product: {product}. Approved headline: "{headline}".
 posters set "집에서 먹어도" small above "맛있다" huge. The lead-in must be the first words of the headline and the
 punch line the remaining words, unchanged. Use an empty lead when the headline is a single idea that should be
 set big as a whole.
-Return JSON {{"tone": key, "lead": "...", "punch": "...", "reason": "one Korean sentence"}}."""
+3. If the punch line has several words, choose where it would break if set on two lines: break_after is the
+number of punch words on the first line. Break only at a natural phrase boundary, never between a modifier and
+the word it modifies (keep "우디 향의" or "한 잔의" together).
+Return JSON {{"tone": key, "lead": "...", "punch": "...", "break_after": number or null,
+"reason": "one Korean sentence"}}."""
 
 
 def relative_luminance(rgb: np.ndarray) -> np.ndarray:
@@ -268,6 +272,11 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
     short = min(width, height)
 
     options = headline_options(copy["punch"])
+    if cut := copy.get("break_after"):
+        # 언어모델이 고른 의미 단위 줄바꿈만 씁니다("은은한 우디 / 향의 저녁"처럼 꾸밈말을 가르지 않게).
+        words = copy["punch"].split()
+        natural = [" ".join(words[:cut]), " ".join(words[cut:])]
+        options = [option for option in options if len(option) == 1 or option == natural] or options
     lines = {line for option in options for line in option}
     head_weight = head.get("weight", fonts[head["font"]]["weight"])
     keys = [(line, head["font"], head_weight, head["tracking"]) for line in lines]
@@ -527,7 +536,9 @@ def choose_tone(ai, base: Image.Image, headline: str, product: str) -> dict:
     lead, punch = str(answer.get("lead") or "").strip(), str(answer.get("punch") or "").strip()
     if not punch or " ".join(f"{lead} {punch}".split()) != " ".join(headline.split()):
         lead, punch = "", headline
-    return {"tone": tone, "lead": lead, "punch": punch, "reason": str(answer.get("reason", ""))}
+    cut = answer.get("break_after")
+    cut = cut if type(cut) is int and 0 < cut < len(punch.split()) else None
+    return {"tone": tone, "lead": lead, "punch": punch, "break_after": cut, "reason": str(answer.get("reason", ""))}
 
 
 def grouped(texts: list[dict], headline: str) -> list[dict]:
@@ -550,8 +561,10 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
     if choice is None:
         choice = (layout.get("typeset") or {}) if ai is None else choose_tone(ai, base, headline, fields["product_name"])
     choice = {"tone": choice.get("tone", "bold"), "lead": choice.get("lead", ""),
-              "punch": choice.get("punch", headline), "reason": choice.get("reason", "")}
-    copy = {"lead": choice["lead"], "punch": choice["punch"], "product_name": fields["product_name"],
+              "punch": choice.get("punch", headline), "break_after": choice.get("break_after"),
+              "reason": choice.get("reason", "")}
+    copy = {"lead": choice["lead"], "punch": choice["punch"], "break_after": choice["break_after"],
+            "product_name": fields["product_name"],
             "price": f"{fields['price_krw']:,}원"}
     # 디자인 단계가 처음 계획한 제목 자리(캔버스 %). 장식 막대나 색면이 이 자리에 맞춰져 있습니다.
     design = layout.get("design") or {}
@@ -612,7 +625,7 @@ def main() -> None:
     for folder in args.folders:
         name = re.sub(r"[\\/]+", "_", str(folder).split("ad-iterate")[-1]).strip("_") or folder.name
         result = retypeset(folder, args.out / name, ai, args.tone, None if args.tone else choices.get(name))
-        choices[name] = {key: result[key] for key in ("tone", "lead", "punch", "reason")}
+        choices[name] = {key: result.get(key) for key in ("tone", "lead", "punch", "break_after", "reason")}
         saved.write_text(json.dumps(choices, ensure_ascii=False, indent=1), encoding="utf-8")
         print(name, json.dumps(result, ensure_ascii=False))
 
