@@ -3168,6 +3168,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
             review_before_patch = None  # 그 수정 전 사진의 검토(검토, 문구 검토, 판정)
             reused_review = None  # 다시 묻지 않고 쓸, 이미 검토한 같은 사진의 결과
             roomy_retry = None  # 제목 자리만 좁아 다시 찍기 전, 모든 검사를 통과한 첫 사진
+            roomy_first = None  # 연출 신호만 빠졌고 제목 자리는 넉넉했던 첫 사진
             if companion:
                 base_scene = ImageOps.fit(photograph(prompt).convert("RGB"), picture_size, Image.Resampling.LANCZOS)
                 protected = find_foreground(base_scene, models["mask"], threshold)
@@ -3373,6 +3374,8 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                             drift_note = (f"Keep a full-width area along the {edge} edge, about a third of the frame "
                                           "tall, as one plain, evenly lit, untextured surface with no props, so the "
                                           "headline can be set large there.")
+                    elif finding["identity_matches"] and finding["message_supported"] and not finding["stray_writing"]:
+                        roomy_first = (scene, check, message, finding)
                 if matches and not finding["stray_writing"] and drift_note:
                     roomy_retry = (scene, check, message, finding)
                     check = check | {"reposition": False, "correction": drift_note}
@@ -3437,7 +3440,13 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                     if finding["stray_writing"]:
                         raise ValueError(f"촬영한 사진에 의도하지 않은 글자가 남았습니다. {finding['stray_writing']}")
                     # 상품이 원본과 같고 문구도 뒷받침되면, 소품 개수 같은 연출 차이(과일 12차: 딸기 셋 대신 둘)로
-                    # 광고를 버리지 않고 이 사진을 씁니다.
+                    # 광고를 버리지 않고 이 사진을 씁니다. 두 사진 모두 연출이 빠졌다면 제목 자리가 있는 쪽을 씁니다
+                    # (세럼 20차: 다시 찍은 사진은 수건과 그릇이 양옆을 채워 제목을 놓을 자리가 없었습니다).
+                    if roomy_first is not None and not room_for_headline(
+                            scene, find_foreground(scene, models["mask"], threshold), copy, fields):
+                        finding["headline_room"] = False
+                        scene, check, message, finding = roomy_first
+                        patch_bounds = None
                     finding["cue_missed"] = finding["observation"]
                     break
                 wrong_message = not finding["message_supported"]

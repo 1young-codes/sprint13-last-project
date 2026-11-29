@@ -890,6 +890,14 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     missed = scene_ad.make_scene_ad(photo, fields, "", models, tmp_path / "unapproved", proposal=layout)
     assert calls[:5] == ["render", "qwen", "ad_photo_cue_check", "qwen", "ad_photo_cue_check"]
     assert missed["photo_cue_checks"][-1]["cue_missed"]
+    # 두 사진 모두 연출이 빠졌고 두 번째 사진에만 제목 자리가 없으면 첫 사진을 씁니다(세럼 20차).
+    rooms = [True, False]
+    monkeypatch.setattr(scene_ad, "room_for_headline", lambda *args: rooms.pop(0) if rooms else True)
+    calls.clear()
+    roomier = scene_ad.make_scene_ad(photo, fields, "", models, tmp_path / "roomier-first", proposal=layout)
+    first, second = roomier["photo_cue_checks"][:2]
+    assert first["cue_missed"] and second["headline_room"] is False and "cue_missed" not in second
+    monkeypatch.setattr(scene_ad, "room_for_headline", lambda *args: True)
     reject_cue = False
     reject_identity = True
     calls.clear()
