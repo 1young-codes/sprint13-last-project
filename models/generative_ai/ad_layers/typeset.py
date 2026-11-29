@@ -117,17 +117,29 @@ def zones(blocked: np.ndarray, margin: int) -> list[dict]:
     if gw - margin - x >= gw * 0.2:
         spans["right"].append((x, gw - margin))
     found = []
+
+    def slide(x0, x1, align, row):
+        """정렬한 쪽 끝이 막대 같은 장식에 막혀 있으면, 그 장식 바로 옆에서 띠를 시작합니다."""
+        while x1 - x0 > gw * 0.3 and blocked[row, x0 if align == "left" else x1 - 1]:
+            x0, x1 = (x0 + 1, x1) if align == "left" else (x0, x1 - 1)
+        return x0, x1
+
     for align, options in spans.items():
         for x0, x1 in options:
+            for anchor, row in (("top", margin), ("bottom", gh - margin - 1)):
+                bx0, bx1 = slide(x0, x1, align, row) if align != "center" else (x0, x1)
+                rows = blocked[:, bx0:bx1].any(axis=1)
+                if anchor == "top":
+                    y = margin
+                    while y < gh - margin and not rows[y]:
+                        y += 1
+                    found.append({"anchor": "top", "align": align, "box": (bx0, margin, bx1, y)})
+                else:
+                    y = gh - margin
+                    while y > margin and not rows[y - 1]:
+                        y -= 1
+                    found.append({"anchor": "bottom", "align": align, "box": (bx0, y, bx1, gh - margin)})
             rows = blocked[:, x0:x1].any(axis=1)
-            y = margin
-            while y < gh - margin and not rows[y]:
-                y += 1
-            found.append({"anchor": "top", "align": align, "box": (x0, margin, x1, y)})
-            y = gh - margin
-            while y > margin and not rows[y - 1]:
-                y -= 1
-            found.append({"anchor": "bottom", "align": align, "box": (x0, y, x1, gh - margin)})
             if align != "center":
                 best, start = (0, 0), None
                 for row in range(margin, gh - margin + 1):
@@ -238,10 +250,13 @@ def css(rgb, alpha=1.0):
     return f"rgba({rgb[0]},{rgb[1]},{rgb[2]},{alpha})"
 
 
-def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str) -> tuple[list[dict], dict]:
+def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
+            intent: dict | None = None) -> tuple[list[dict], dict]:
     """글자 레이어 목록(render_texts 형식)과 고른 자리 정보를 돌려줍니다.
 
     copy: {"lead": 작은 도입 문구(없으면 ""), "punch": 큰 제목, "product_name": ..., "price": "6,500원"}
+    intent: 디자인 단계가 계획한 제목 {"align", "center": (x, y)}. 색 막대 같은 장식이 이 자리에 맞춰 그려지므로,
+    크기가 비슷하면 같은 정렬과 자리를 고릅니다.
     """
     settings = load_settings()
     rule, tone = settings["type"], settings["type"]["tones"][tone_key]
@@ -298,7 +313,12 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str) -
                     if not fitted:
                         continue
                     # 같은 크기면 줄 수가 적은 쪽, 위쪽 자리를 고릅니다.
-                    score = (fitted["size"] * preference[zone["anchor"]] * (0.85 + 0.15 * calm)
+                    planned = 1.0
+                    if intent:
+                        planned *= 1.08 if zone["align"] == intent["align"] else 1.0
+                        cx, cy = intent["center"]
+                        planned *= 1.08 if x0 <= cx <= x1 and y0 <= cy <= y1 else 1.0
+                    score = (fitted["size"] * planned * preference[zone["anchor"]] * (0.85 + 0.15 * calm)
                              * (1 - 0.04 * (len(option) - 1)) * (1 - 0.04 * (layout["rows"] - 1)) * balance)
                     if best is None or score > best["score"]:
                         best = {"score": score, "zone": zone, "lines": option, "box": (x0, y0, x1, y1),
@@ -453,7 +473,14 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
               "punch": choice.get("punch", headline), "reason": choice.get("reason", "")}
     copy = {"lead": choice["lead"], "punch": choice["punch"], "product_name": fields["product_name"],
             "price": f"{fields['price_krw']:,}원"}
-    texts, placed = typeset(base, subject_mask(folder, layout), copy, choice["tone"])
+    # 디자인 단계가 처음 계획한 제목 자리(캔버스 %). 장식 막대나 색면이 이 자리에 맞춰져 있습니다.
+    design = layout.get("design") or {}
+    box = (design.get("boxes") or {}).get("headline")
+    align = ((design.get("styles") or {}).get("headline") or {}).get("align")
+    width, height = layout["size"]
+    intent = ({"align": align, "center": ((box[0] + box[2] / 2) * width / 100, (box[1] + box[3] / 2) * height / 100)}
+              if box and align else None)
+    texts, placed = typeset(base, subject_mask(folder, layout), copy, choice["tone"], intent)
     for old in folder.glob("text_*.png"):
         old.unlink()
     render_texts(texts, tuple(layout["size"]), folder)
