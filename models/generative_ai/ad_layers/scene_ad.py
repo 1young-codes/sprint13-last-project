@@ -3140,6 +3140,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
             first_photo = None  # 상품이 원본과 맞았던 첫 사진(사진, 검토, 문구 검토, 판정)
             reuse_scene = False  # 소품을 뺀 상품 사진으로 한 번 더 검토하는지
             cue_before_patch = None  # 문구를 위한 부분 수정을 계획하기 전의 사진 단서
+            roomy_retry = None  # 제목 자리만 좁아 다시 찍기 전, 모든 검사를 통과한 첫 사진
             if companion:
                 base_scene = ImageOps.fit(photograph(prompt).convert("RGB"), picture_size, Image.Resampling.LANCZOS)
                 protected = find_foreground(base_scene, models["mask"], threshold)
@@ -3246,6 +3247,13 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                     # 아래 문구 조정 단계가 제목을 그 사진에 맞추게 합니다.
                     scene, check, message, finding = first_photo
                     patch_bounds = None
+                if attempt and roomy_retry is not None and not (
+                        finding["visible"] and finding["identity_matches"] and finding["message_supported"]
+                        and not finding["stray_writing"]):
+                    # 제목 자리만 좁아 다시 찍었는데 새 사진이 다른 검사에 실패하면(고등어 15차: 얼음이 사라짐)
+                    # 모든 검사를 통과했던 첫 사진을 씁니다. 서체 체계가 그 사진의 빈 자리에 맞춥니다.
+                    scene, check, message, finding = roomy_retry
+                    patch_bounds = None
                 if (not attempt and not companion and finding["visible"] and finding["identity_matches"]
                         and not finding["stray_writing"] and not blocking_distraction(check)):
                     first_photo = (scene, check, message, finding)
@@ -3315,6 +3323,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                                           "tall, as one plain, evenly lit, untextured surface with no props, so the "
                                           "headline can be set large there.")
                 if matches and not finding["stray_writing"] and drift_note:
+                    roomy_retry = (scene, check, message, finding)
                     check = check | {"reposition": False, "correction": drift_note}
                     matches = False
                 if matches and not finding["stray_writing"]:

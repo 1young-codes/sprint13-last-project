@@ -527,6 +527,7 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     repair_message = False
     repair_scene_message = False
     reject_patch = False
+    reject_reshoot = False
     scene_cue = "A small lamp sits fully in frame beside the bottle."
     scene_correction = "Keep the bottle in place by the morning window with a visible lamp beside it."
     action_cue = "Soft sunlight falls across an in-use product beside a morning window."
@@ -621,6 +622,10 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
                                        "correction": scene_correction, "corrected_photo_cue": scene_cue,
                                        "repair_kind": "scene", "reposition": False, "repair_box": [50, 0, 30, 30],
                                        "secondary_object": "a small lamp"})
+                if reject_reshoot and "ad_photo_cue_check" in calls:  # 다시 찍은 사진에서 연출이 사라짐
+                    return json.dumps({"message_supported": False, "message_observation": "아침빛이 사라졌습니다",
+                                       "correction": scene_correction, "corrected_photo_cue": scene_cue,
+                                       "repair_kind": "scene", "reposition": False})
                 return '{"message_supported":true,"message_observation":"사진에 아침빛이 보입니다"}'
             calls.append(step)
             if step == "ad_photo_patch_check":
@@ -871,6 +876,16 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     assert calls == ["render", "qwen", "ad_photo_cue_check", "qwen", "ad_photo_cue_check"]
     assert not wrong_product.exists()
     reject_identity = False
+    # 제목 자리만 좁아 다시 찍었는데 새 사진이 문구를 뒷받침하지 못하면, 모든 검사를 통과한 첫 사진을 씁니다(고등어 15차).
+    reject_reshoot = True
+    rooms = [False]
+    monkeypatch.setattr(scene_ad, "room_for_headline", lambda *args: rooms.pop(0) if rooms else True)
+    calls.clear()
+    kept_first = scene_ad.make_scene_ad(photo, fields, "", models, tmp_path / "kept-first", proposal=layout)
+    assert calls[:5] == ["render", "qwen", "ad_photo_cue_check", "qwen", "ad_photo_cue_check"]
+    assert kept_first["photo_cue_checks"][0]["headline_room"] is False
+    assert kept_first["photo_cue_checks"][-1]["message_supported"] is False  # 버린 두 번째 사진의 검토 기록
+    reject_reshoot = False
     bad_background_shots = 1
     calls.clear()
     clean_background = scene_ad.make_scene_ad(photo, fields, "", models, tmp_path / "clean-background", proposal=layout)
