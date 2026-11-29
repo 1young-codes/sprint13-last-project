@@ -3094,6 +3094,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
             foreground = None
             companion_feedback = None
             sized_only = None  # 크기만 조금 어긋난 첫 소품 삽입(사진, 영역, 소품, 검토 문장)
+            dropped_companion = False  # 소품을 끝내 놓지 못해 상품 사진만 쓰는지
             if companion:
                 base_scene = ImageOps.fit(photograph(prompt).convert("RGB"), picture_size, Image.Resampling.LANCZOS)
                 protected = find_foreground(base_scene, models["mask"], threshold)
@@ -3107,8 +3108,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                             ai, base_scene, companion, protected, layout, result, companion_feedback,
                             rejected=rejected, pairing_intent=pairing_intent, scale=companion_scale)
                     except CompanionPlacementError as error:
-                        if reframed_for_companion and sized_only is None:
-                            raise
+                        placement_error = error
                         if not reframed_for_companion:
                             subject, reserve = companion_reframe(base_scene, protected, companion, companion_scale, layout, result)
                             companion = companion | {"box": reserve}
@@ -3128,12 +3128,21 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                             new_foreground = find_foreground(base_scene, models["mask"], threshold)
                             companion_scale = scale_companion_for_reframe(companion_scale, protected, new_foreground)
                             protected = new_foreground
-                            patch_bounds, instruction, companion = plan_companion_insertion(
-                                ai, base_scene, companion, protected, layout, result, companion_feedback,
-                                pairing_intent=pairing_intent, scale=companion_scale)
-                        else:
-                            # 크기를 맞출 자리가 없으면 크기만 조금 어긋난 첫 삽입 사진을 씁니다.
-                            scene, patch_bounds, companion, geometry = sized_only
+                            try:
+                                patch_bounds, instruction, companion = plan_companion_insertion(
+                                    ai, base_scene, companion, protected, layout, result, companion_feedback,
+                                    pairing_intent=pairing_intent, scale=companion_scale)
+                                placement_error = None
+                            except CompanionPlacementError as again:
+                                placement_error = again
+                        if placement_error is not None:
+                            if sized_only is not None:
+                                # 크기를 맞출 자리가 없으면 크기만 조금 어긋난 첫 삽입 사진을 씁니다.
+                                scene, patch_bounds, companion, geometry = sized_only
+                            else:
+                                # 소품을 놓을 자리가 끝내 없으면 상품 사진만 쓰고, 사진 검토 뒤 문구를 사진에 맞춰 고칩니다.
+                                scene, patch_bounds, secondary_object = base_scene, None, None
+                                companion, geometry, dropped_companion = None, None, True
                             fell_back = True
                     if not fell_back:
                         original_scene = base_scene
@@ -3176,7 +3185,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                 if (kept is None and "headline" not in fields and finding["visible"]
                         and finding["identity_matches"] and not finding["message_supported"]
                         and not finding["stray_writing"] and not blocking_distraction(check)
-                        and (attempt or message.get("repair_kind") == "scene")):
+                        and (attempt or dropped_companion or message.get("repair_kind") == "scene")):
                     reframed = reconcile_draft_headline(ai, fields, idea, brief, images[0], to_float(scene), finding)
                     if reframed is not None:
                         revised_brief, observation, line_break = reframed
