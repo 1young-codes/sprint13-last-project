@@ -3139,6 +3139,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
             dropped_companion = False  # 소품을 끝내 놓지 못해 상품 사진만 쓰는지
             first_photo = None  # 상품이 원본과 맞았던 첫 사진(사진, 검토, 문구 검토, 판정)
             reuse_scene = False  # 소품을 뺀 상품 사진으로 한 번 더 검토하는지
+            cue_before_patch = None  # 문구를 위한 부분 수정을 계획하기 전의 사진 단서
             if companion:
                 base_scene = ImageOps.fit(photograph(prompt).convert("RGB"), picture_size, Image.Resampling.LANCZOS)
                 protected = find_foreground(base_scene, models["mask"], threshold)
@@ -3327,11 +3328,13 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                             if companion and not attempt:
                                 companion_feedback = finding["scene_patch_review"]
                                 continue
-                            if companion:
-                                # 소품 삽입이 두 번 다 거절되면(비빔밥 반찬이 미니어처처럼 보임) 소품 없이 찍은
-                                # 상품 사진으로 한 번 더 검토하고, 문구 조정 단계가 제목을 그 사진에 맞춥니다.
-                                scene, patch_bounds, secondary_object = base_scene, None, None
+                            if companion or attempt < 2:
+                                # 소품 삽입이나 문구를 위한 부분 수정이 끝내 거절되면(비빔밥 11·15차: 반찬 그릇이 미니어처
+                                # 같음) 수정 전 사진으로 한 번 더 검토하고, 문구 조정 단계가 제목을 그 사진에 맞춥니다.
+                                scene, patch_bounds, secondary_object = original_scene, None, None
                                 companion, geometry, dropped_companion, reuse_scene = None, None, True, True
+                                if cue_before_patch is not None:  # 수정 전 사진에 맞는 단서로 되돌립니다
+                                    photo_cue = cue_before_patch
                                 continue
                             raise ValueError(f"사진 부분 수정이 자연스럽지 않습니다. {finding['scene_patch_review']}")
                     obstruction = blocking_distraction(check)
@@ -3385,6 +3388,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                 if wrong_message:
                     if not finding["identity_matches"]:
                         correction += " " + required_text(check, "correction", "상품 원형 보존")
+                    cue_before_patch = photo_cue
                     photo_cue = required_text(message, "corrected_photo_cue", "광고 문구에 맞춘 촬영 수정")
                     repair_kind = message.get("repair_kind", "action")
                     if repair_kind == "action":

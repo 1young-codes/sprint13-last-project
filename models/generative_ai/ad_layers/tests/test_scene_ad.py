@@ -526,6 +526,7 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     legacy_photo = False
     repair_message = False
     repair_scene_message = False
+    reject_patch = False
     scene_cue = "A small lamp sits fully in frame beside the bottle."
     scene_correction = "Keep the bottle in place by the morning window with a visible lamp beside it."
     action_cue = "Soft sunlight falls across an in-use product beside a morning window."
@@ -630,6 +631,8 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
                 assert changed.size and changed[:, 0].max() < 0.3 * before.shape[0]
                 assert changed[:, 1].min() >= 0.45 * before.shape[1]
                 assert np.array_equal(close[0, 60], [1, 0, 1])
+                if reject_patch:
+                    return '{"accepted":false,"observation":"조명이 미니어처처럼 작습니다"}'
                 return '{"accepted":true,"observation":"새 조명이 주변과 자연스럽게 이어집니다"}'
             if step == "ad_plan":
                 return '{"message":"아침에 쓰는 세럼", "evidence":"입력 상품 정보"}'
@@ -843,6 +846,15 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
         return [{key: value for key, value in text.items() if key != "color"} for text in texts]
 
     assert corrected_scene["photo_cue"] == scene_cue and uncolored(corrected_scene["texts"]) == uncolored(layout["texts"])
+    # 부분 수정이 거절되면 광고를 버리지 않고 수정 전 사진을 한 번 더 검토합니다(비빔밥 15차).
+    reject_patch = True
+    calls.clear()
+    unpatched = scene_ad.make_scene_ad(photo, fields, "", models, tmp_path / "scene-unpatched", proposal=layout)
+    assert calls[:7] == ["render", "qwen", "ad_photo_cue_check", "qwen-retouch", "ad_photo_cue_check",
+                         "ad_photo_patch_check", "ad_photo_cue_check"]
+    assert "qwen-retouch" not in calls[4:]
+    assert len(unpatched["photo_cue_checks"]) == 3
+    reject_patch = False
     repair_scene_message = False
     reject_cue = True
     calls.clear()
