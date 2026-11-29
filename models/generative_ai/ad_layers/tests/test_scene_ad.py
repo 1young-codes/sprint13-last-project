@@ -14,7 +14,6 @@ from models.generative_ai.photo_retouch import product_mask
     ([10, 43, 18, 20], None),
     ([0, 43, 18, 20], None),
     ([10, 43, 2, 20], "가장자리"),
-    ([55, 45, 18, 20], "실루엣"),
 ])
 def test_companion_placement_reserves_visible_space_in_artwork(box, error):
     artwork = {"x": 10, "y": 12, "w": 100, "h": 120}
@@ -43,33 +42,38 @@ def test_companion_over_lettering_moves_to_the_nearest_clear_spot():
     full = {"headline": [0, 0, 100, 100]}
     with pytest.raises(ValueError, match="글자"):
         scene_ad.planned_companion({"companion": companion}, artwork, subject, (130, 160), full)
+    over_product = companion | {"box": [55, 45, 18, 20]}  # 상품 실루엣 위에 계획된 소품도 옮깁니다
+    moved = scene_ad.planned_companion({"companion": over_product}, artwork, subject, (130, 160), lettering)["box"]
+    left, top, width, height = scene_ad.pixel_box(moved, subject.size)
+    assert moved[2:] == [18, 20] and not subject.getchannel("A").crop((left, top, left + width, top + height)).getbbox()
 
 
-def test_companion_insertion_moves_away_from_actual_photographed_product(monkeypatch, tmp_path):
+def test_companion_insertion_moves_off_the_actual_photographed_product(monkeypatch, tmp_path):
     scene = Image.new("RGB", (100, 120), "tan")
     foreground = np.zeros((120, 100), dtype=bool)
     foreground[35:80, 53:88] = True
     companion = {"object": "small matchbox", "cue": "The full lid and side are visible", "box": [55, 45, 18, 20]}
     layout = {"artwork": {"x": 0, "y": 0, "w": 100, "h": 120}, "size": (100, 120)}
-    placements = iter([[55, 45, 18, 20], [10, 43, 18, 20]])
+    asked = []
     monkeypatch.setattr(scene_ad, "rendered_text_bounds", lambda *_: {})
 
     class Agent:
         def ask(self, step, images, prompt, *, model):
-            box = next(placements)
+            asked.append(step)
             assert step == "ad_companion_insertion" and len(images) == 2 and images[0].shape == (120, 100, 3)
             assert not np.array_equal(images[0], images[1])
             data = json.loads(prompt.split("Input JSON follows:\n", 1)[1])
             assert data["insertion_feedback"] == "소품이 큽니다"
             assert data["product_bounds"] == [53, 29, 88, 67]
-            if box != companion["box"]:
-                assert "실루엣" in data["layout_error"] and data["previous_box"] == companion["box"]
-            return json.dumps({"box": box, "instruction": "Rest it on the existing surface.",
+            return json.dumps({"box": companion["box"], "instruction": "Rest it on the existing surface.",
                                "no_nearby_reason": "The nearby right crops would be past the edge of the surface."})
 
     bounds, instruction, placed = scene_ad.plan_companion_insertion(
         Agent(), scene, companion, foreground, layout, tmp_path, "소품이 큽니다", rejected=Image.new("RGB", scene.size))
-    assert bounds == (10, 52, 28, 76) and placed["box"] == [10, 43, 18, 20]
+    # 상품 위에 제안된 소품은 다시 묻지 않고 같은 크기로 가장 가까운 빈 자리로 옮깁니다.
+    left, top, right, bottom = bounds
+    assert asked == ["ad_companion_insertion"] and placed["box"][2:] == [18, 20]
+    assert not foreground[top:bottom, left:right].any()
     assert instruction == "Rest it on the existing surface. Required visible detail: The full lid and side are visible"
 
 

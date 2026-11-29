@@ -925,8 +925,6 @@ def planned_companion(direction, artwork, subject, canvas_size, lettering):
         raise ValueError("촬영 소품을 알아볼 수 있도록 가장자리에서 띄울 공간이 필요합니다")
     box = [max(inset_x, min(x, 100 - w - inset_x)), max(inset_y, min(y, 100 - h - inset_y)), w, h]
     left, top, width, height = pixel_box(box, size)
-    if subject is not None and subject.getchannel("A").crop((left, top, left + width, top + height)).getbbox():
-        raise ValueError("촬영 소품과 상품의 실루엣이 겹칩니다")
 
     def clashes(left, top):
         x, y = left + artwork["x"], top + artwork["y"]
@@ -934,18 +932,20 @@ def planned_companion(direction, artwork, subject, canvas_size, lettering):
                    and max(y * 100, text_top * canvas_size[1]) < min((y + height) * 100, text_bottom * canvas_size[1])
                    for text_left, text_top, text_right, text_bottom in lettering.values())
 
-    if clashes(left, top):
-        # 크기는 그대로 두고 글자와 겹치지 않는 가장 가까운 자리로 옮깁니다.
+    def overlaps(left, top):
+        return subject is not None and subject.getchannel("A").crop((left, top, left + width, top + height)).getbbox()
+
+    if clashes(left, top) or overlaps(left, top):
+        # 크기는 그대로 두고 상품 실루엣과 글자 모두에서 비켜난 가장 가까운 자리로 옮깁니다.
         spots = [(px, py) for px in range(inset_x, 101 - w - inset_x) for py in range(inset_y, 101 - h - inset_y)]
         spots.sort(key=lambda spot: (spot[0] - box[0]) ** 2 + (spot[1] - box[1]) ** 2)
         for px, py in spots:
             left, top, _, _ = pixel_box([px, py, w, h], size)
-            if not clashes(left, top) and not (subject is not None and subject.getchannel("A").crop(
-                    (left, top, left + width, top + height)).getbbox()):
+            if not clashes(left, top) and not overlaps(left, top):
                 box = [px, py, w, h]
                 break
         else:
-            raise ValueError("촬영 소품의 위치가 실제 글자와 겹칩니다")
+            raise ValueError("촬영 소품을 상품과 글자에 겹치지 않게 놓을 자리가 없습니다")
     return item | {"box": box}
 
 
