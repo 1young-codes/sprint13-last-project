@@ -507,6 +507,7 @@ def test_source_framing_keeps_whole_when_detail_loses_the_subject(monkeypatch, f
 def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkeypatch):
     # 최종 글자 배치는 test_typeset.py에서 확인합니다. 여기서는 사진 흐름만 봅니다.
     monkeypatch.setattr(typeset, "apply_typeset", lambda layout, folder, ai, choice=None: layout)
+    monkeypatch.setattr(scene_ad, "subject_drift", lambda mask, box: 0.0)  # 가짜 마스크는 상품 자리와 무관합니다
     calls = []
     photo = Image.new("RGB", (70, 60), "orange")
     reference = Image.new("RGB", (70, 60), "white")
@@ -1441,3 +1442,12 @@ def test_companion_grown_to_its_target_keeps_the_margin_the_fit_requires():
     box = Image.fromarray(fitted[1]).getbbox()
     width, height = box[2] - box[0], box[3] - box[1]
     assert 0.8 * 358 <= width <= 1.25 * 358 and 0.8 * 256 <= height <= 1.25 * 256
+
+
+def test_subject_drift_measures_product_spread_outside_its_planned_box():
+    mask = np.zeros((100, 100), bool)
+    mask[35:83, 26:74] = True  # 계획대로
+    assert scene_ad.subject_drift(mask, [16, 35, 68, 48]) == 0
+    mask[:] = False
+    mask[21:80, 22:81] = True  # 치킨 12차처럼 크게, 위로 번짐
+    assert scene_ad.subject_drift(mask, [16, 35, 68, 48]) > 0.15

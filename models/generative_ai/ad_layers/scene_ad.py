@@ -716,6 +716,17 @@ def photo_review_details(scene):
             for y in (0, height - crop_height) for x in (0, width - crop_width)]
 
 
+def subject_drift(mask, box, tolerance=3):
+    """상품 픽셀 중 계획한 상품 자리(사진 기준 %, 여유 tolerance%) 밖으로 나간 비율."""
+    mask = np.asarray(mask, bool)
+    height, width = mask.shape
+    x, y, w, h = box
+    inside = mask[max(0, floor((y - tolerance) * height / 100)):ceil((y + h + tolerance) * height / 100),
+                  max(0, floor((x - tolerance) * width / 100)):ceil((x + w + tolerance) * width / 100)].sum()
+    total = mask.sum()
+    return float(1 - inside / total) if total else 0.0
+
+
 def remove_photo_writing(scene, foreground, mark):
     from ..photo_retouch.cleanup import load_inpaint_model, remove_distractions
     from ..photo_retouch.settings import load_settings as retouch_settings
@@ -3258,6 +3269,19 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                         scene = fixed
                         check, message, finding = review_photo(scene)
                         matches = finding["visible"] and finding["identity_matches"] and finding["message_supported"]
+                if (matches and not finding["stray_writing"] and not attempt and not companion and patch_bounds is None
+                        and subject_box and staged_view is None and moved_view is None):
+                    drift = subject_drift(find_foreground(scene, models["mask"], threshold), subject_box)
+                    if drift > 0.15:
+                        # 사진 모델이 상품을 계획보다 크게 그려 글자 자리를 덮으면(치킨·버블티 12차) 한 번 다시 찍습니다.
+                        # 두 번째 사진은 그대로 받아들이고, 서체 체계가 남은 빈 자리에 글자를 맞춥니다.
+                        x, y, w, h = subject_box
+                        finding["subject_drift"] = round(drift, 2)
+                        check = check | {"reposition": False, "correction": (
+                            f"The product was drawn larger than planned and spread into the copy area. Keep the whole "
+                            f"product inside {x}% to {x + w}% across and {y}% to {y + h}% down, at the reference's "
+                            "scale, and leave the rest of the surface empty.")}
+                        matches = False
                 if matches and not finding["stray_writing"]:
                     if patch_bounds is not None:
                         repair = ask_stage(ai, "ad_photo_patch_check", PHOTO_PATCH_CHECK,
