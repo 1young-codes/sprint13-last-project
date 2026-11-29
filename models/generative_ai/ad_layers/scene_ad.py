@@ -2830,7 +2830,12 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                 approved = prior["design"]
                 answer = answer | {"boxes": approved["boxes"], "styles": approved["styles"], "accent": None}
                 layout = design_layers(answer, copy, size, settings["fonts"], result)
-            effective = check_cut_edges(crop_subject(product, answer), answer)
+            effective = crop_subject(product, answer)
+            if floating_cuts(effective, answer):
+                # 다시 계획해도 잘린 면이 떠 있으면 일부 확대를 포기하고 상품 전체를 씁니다(버거 10차).
+                answer.update(source_crop=None, crop="preserve")
+                effective = product
+                source_framing = {"source_crop": None, "reason": "잘린 면을 화면 가장자리에 붙이지 못해 상품 전체를 씁니다"}
 
         composition_reason = proposal.get("composition_reason") if proposal else None
         offer_scene = None
