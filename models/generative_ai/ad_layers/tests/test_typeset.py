@@ -197,3 +197,21 @@ def test_a_joined_headline_that_fits_nowhere_keeps_the_lead_layout(tmp_path, mon
     choice = {"tone": "bold", "lead": "세안 후", "punch": "가볍게 스며들다"}
     result = typeset.apply_typeset(layout, tmp_path, choice=choice)["typeset"]
     assert result["lead"] == "세안 후" and result["lines"] == ["가볍게", "스며들다"]
+
+
+def test_a_designed_spot_below_the_target_gives_way_to_a_free_placement(tmp_path, monkeypatch):
+    # 치킨 23차: 디자인이 고른 젓가락 왼쪽 자리에서는 제목 폭이 45%에 못 미쳤지만, 접시 위 넓은 띠가 비어 있었습니다.
+    monkeypatch.setattr(typeset, "measure", fake_measure)
+    monkeypatch.setattr(typeset, "render_texts", lambda texts, size, folder: None)
+    Image.new("RGB", (1000, 1000), (40, 30, 25)).save(tmp_path / "scene.png")
+    mask = np.full((1000, 1000), 255, np.uint8)
+    mask[:300, :] = 0       # 위쪽 넓은 띠
+    mask[560:, :500] = 0    # 왼쪽 아래 좁은 자리: 여기서는 제목 폭이 45%에 못 미칩니다
+    Image.fromarray(mask).save(tmp_path / "foreground.png")
+    layout = {"size": [1000, 1000], "background": {"file": "scene.png"}, "texts": [],
+              "artwork": {"file": "scene.png", "x": 0, "y": 0, "w": 1000, "h": 1000},
+              "fields": {"headline": "주말 저녁엔 달콤매콤하게", "product_name": "양념치킨", "price_krw": 21000},
+              "design": {"boxes": {"headline": [5, 72, 30, 20]}, "styles": {"headline": {"align": "left"}}}}
+    choice = {"tone": "bold", "lead": "주말 저녁엔", "punch": "달콤매콤하게"}
+    result = typeset.apply_typeset(layout, tmp_path, choice=choice)["typeset"]
+    assert result["zone"][1] < 300

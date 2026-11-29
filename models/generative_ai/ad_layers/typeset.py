@@ -620,6 +620,21 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
                                          or whole_placed["headline_px"] > placed["headline_px"]):
             texts, placed = whole_texts, whole_placed
             choice = choice | {"lead": "", "punch": headline, "break_after": whole["break_after"]}
+    if intent is not None and not strong(texts, placed):
+        # 디자인이 고른 자리에서 기준에 못 미치면(치킨 23차: 젓가락 왼쪽 좁은 자리, 폭 45% 미만) 자리를 정하지 않고
+        # 다시 앉혀 봅니다. 기준을 넘거나 제목이 더 크면 그 배치를 씁니다.
+        tries = [{key: choice[key] for key in ("lead", "punch", "break_after")}]
+        if choice["lead"]:
+            tries.append({"lead": "", "punch": headline, "break_after": len(choice["lead"].split())})
+        for option in tries:
+            try:
+                free_texts, free_placed = typeset(base, subject, copy | option, choice["tone"])
+            except ValueError:
+                continue
+            if strong(free_texts, free_placed) or free_placed["headline_px"] > placed["headline_px"]:
+                texts, placed, choice = free_texts, free_placed, choice | option
+                if strong(texts, placed):
+                    break
     for old in folder.glob("text_*.png"):
         old.unlink()
     render_texts(texts, tuple(layout["size"]), folder)
