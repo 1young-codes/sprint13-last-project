@@ -26,7 +26,8 @@ DESIGN = """Art-direct one complete Korean campaign poster before any artwork is
 shows the actual product. Remaining images, if present, are references for hierarchy, rhythm, and the relationship
 between photo, type, and color. Borrow design principles only. Never copy their text, brands, or artwork.
 Use the real product details and campaign message to make one visible creative choice that ties together the
-photography, graphic color and typography. Decide what wins the first glance. Give supporting copy distinct
+photography, graphic color and typography. Describe as many product pieces as the first image shows; a sales unit
+such as 2마리 or 6개입 is a selling fact, not a count to show. Decide what wins the first glance. Give supporting copy distinct
 scale and grouping. Use deliberately shaped negative space and allow type beside or over quiet photo areas when
 it supports the concept. Avoid the catalog pattern of a centered rectangular image with a heading above and a
 name/price footer. Use one visual decision that still reads at thumbnail size, such as a close-up of a real selling
@@ -258,6 +259,8 @@ Describe the camera framing, the exact visible effect, and how its light, materi
 planned type. Translate the selected lighting into visible highlights and shadows on named parts of the product.
 Keep the product prominent and recognizable, with its visible details, packaging and labels.
 Describe the actual foreground item and its visible contents concretely. Preserve the visible kinds of items.
+Show the same number of product pieces as the source photograph. A sales unit or pack size in product_facts (such
+as 2마리 or 6개입) is a selling fact, not a count to show, so never state a different count in scene or photo_cue.
 If the product name is broader than the photograph, do not fill in other items, varieties or components.
 When there is a product demonstration, describe exactly what supports each object and the physical relationship
 of the moving parts. Use surroundings and props only where they serve this particular image or the owner's
