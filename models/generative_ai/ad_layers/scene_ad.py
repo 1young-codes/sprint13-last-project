@@ -28,23 +28,20 @@ photography, graphic color and typography. Decide what wins the first glance. Gi
 scale and grouping. Use deliberately shaped negative space and allow type beside or over quiet photo areas when
 it supports the concept. Avoid the catalog pattern of a centered rectangular image with a heading above and a
 name/price footer. Use one visual decision that still reads at thumbnail size, such as a close-up of a real selling
-detail or a strong axis linking photo and copy. Start with a shared photographic field where light or shape can
-lead from the product into the copy. Use a separate graphic panel only when its edge or color plays an intentional
-part in that direction. Place the two supporting text elements close enough to read as a group. Use a solid color accent only
-if it continues a line or a color from the photograph, or gives supporting type an intentional shared field.
-An accent can cross from the edge or sit in quiet space over the photo. Give the main line room to lead."""
+detail or a strong axis linking photo and copy. The photograph always fills the entire poster edge to edge, and
+light or shape leads from the product into the copy. Never use a solid band or strip that holds the copy, a framed or
+boxed photo panel, a split layout of photo and flat color, or a colored box, bar or shape behind or beside the text.
+Create the quiet space for the copy inside the photograph itself, such as a wall, sky, tabletop, fabric or soft
+out-of-focus background. Place the two supporting text elements close enough to read as a group. Give the main
+line room to lead."""
 
 DESIGN_SCHEMA = """A design object has "concept" (the visual idea and why it serves the message), "focus" (product, headline,
 product_name, or price), "background" (#RRGGBB), "accent" (null, or an object with "shape" rectangle or ellipse,
 "box", "color" #RRGGBB, and "layer" background, overlay or behind_subject), "artwork_box", "subject_box", "edge" (blend or framed),
 "crop" (preserve or intentional), and "art_direction" (English
 photographic framing, lighting, materials and background for the artwork region; no text or graphic overlays).
-Use a background accent outside the artwork, or an overlay accent over quiet space without covering the product.
-Use behind_subject when a shape should tuck behind the real silhouette. Give it a clear visible role linking the
-feature and headline. The compositor hides only the part behind the subject and keeps the product visible.
-Use the blended edge for a calm photo perimeter that can merge into a plain graphic field. A framed edge can
-align a deliberate, distinct image panel with the type or cover the whole canvas. When the background above
-or below the photo should read as the same continuous surface, prefer blend.
+Always return accent as null and artwork_box as [0, 0, 100, 100]: the photograph covers the whole canvas and no
+graphic shapes are drawn. Use edge framed.
 Use preserve for a complete product by default. Choose intentional only when a motivated crop emphasizes a real
 detail and the shopper can still identify the product and any important label.
 For an intentional detail shot include source_crop as [left, top, width, height] in whole percentages of the
@@ -58,10 +55,10 @@ which is relative to the photograph itself. Put the product inside subject_box w
 around the edges. In the shared photo area, reserve space for the headline and the other copy outside the product.
 The final lettering is set afterwards by a fixed type system at about type_space.headline_size percent of the
 canvas width, so plan that real size, not a smaller one. Keep one quiet, evenly lit area free of product and props
-for it, either a top or bottom band across the canvas at least type_space.band.height percent tall, or a side
-column at least type_space.column.width percent wide and type_space.column.height percent tall. A graphic panel
-meant for type must be at least that column size. The product name and price need one more quiet line of
-type_space.info_line size, directly under the headline or in another quiet band at the bottom.
+for it inside the photograph, either along the top or bottom edge at least type_space.band.height percent tall,
+or beside the product at least type_space.column.width percent wide and type_space.column.height percent tall.
+The product name and price need one more quiet line of type_space.info_line size, directly under the headline or
+in another quiet part of the photo near the bottom.
 Keep text boxes
 inside the canvas, off one another, and large enough for the supplied copy. Text may overlap the artwork box
 only where you plan quiet background. Group related text by alignment and use sufficient contrast.
@@ -615,14 +612,14 @@ def layout_texts(answer, copy, canvas_size, fonts):
 
 
 def design_layers(answer, copy, size, fonts, folder):
+    # 띠지형(글자를 담는 색 띠)과 박스형(액자 사진, 색 상자)은 쓰지 않습니다. 사진이 화면 전체를 덮고
+    # 글자는 사진 속 빈 자리에 놓입니다. 언어모델이 다르게 답해도 여기서 바로잡습니다.
+    answer.update(artwork_box=[0, 0, 100, 100], accent=None, edge="framed")
     required_text(answer, "concept", "포스터 구도")
     required_text(answer, "art_direction", "포스터 구도")
-    accent = answer.get("accent")
     if (answer.get("focus") not in LAYOUT_ROLES or answer.get("crop") not in ("preserve", "intentional")
-            or answer.get("edge") not in ("blend", "framed")
             or not is_color(answer.get("background"))):
         raise ValueError("포스터 구도에 강조점, 제품 잘림 정책과 배경색이 필요합니다")
-    validate_boxes({"artwork": answer.get("artwork_box")}, ("artwork",))
     if "subject_box" in answer:
         validate_boxes({"subject": answer["subject_box"]}, ("subject",))
     if answer.get("source_crop") is not None:
@@ -630,38 +627,12 @@ def design_layers(answer, copy, size, fonts, folder):
             raise ValueError("원본 일부를 확대하려면 의도한 잘림으로 지정하세요")
         validate_boxes({"source_crop": answer["source_crop"]}, ("source_crop",))
     x, y, w, h = pixel_box(answer["artwork_box"], size)
-    if min(answer["artwork_box"][2:]) < 35:
-        raise ValueError("상품 사진을 보여 줄 영역이 너무 작습니다")
     background = Image.new("RGB", size, answer["background"])
-    graphic = None
-    if accent is not None:
-        if (not isinstance(accent, dict) or accent.get("shape") not in ("rectangle", "ellipse")
-                or accent.get("layer", "background") not in ("background", "overlay", "behind_subject")
-                or not is_color(accent.get("color"))):
-            raise ValueError("색면의 형태와 색이 올바르지 않습니다")
-        validate_boxes({"accent": accent.get("box")}, ("accent",))
-        ax, ay, aw, ah = pixel_box(accent["box"], size)
-        overlay = accent.get("layer") in ("overlay", "behind_subject")
-        if not overlay and (accent["color"].lower() == answer["background"].lower()
-                            or (x <= ax and y <= ay and x + w >= ax + aw and y + h >= ay + ah)):
-            raise ValueError("배경 색면은 바탕과 구분되고 사진 밖에서 보여야 합니다")
-        target = Image.new("RGBA", (aw, ah)) if overlay else background
-        left, top = (0, 0) if overlay else (ax, ay)
-        draw = ImageDraw.Draw(target)
-        shape = draw.rectangle if accent["shape"] == "rectangle" else draw.ellipse
-        shape((left, top, left + aw - 1, top + ah - 1), fill=accent["color"])
-        if overlay:
-            graphic = {"file": "graphic.png", "x": ax, "y": ay, "w": aw, "h": ah}
-            if accent["layer"] == "behind_subject":
-                graphic["depth"] = "behind_subject"
-            target.save(folder / graphic["file"])
     texts = layout_texts(answer, copy, size, fonts)
     render_texts(texts, size, folder)
     background.save(folder / "background.png")
     layout = {"size": list(size), "background": {"file": "background.png"}, "texts": texts,
               "artwork": {"file": "scene.png", "x": x, "y": y, "w": w, "h": h}}
-    if graphic:
-        layout["graphic"] = graphic
     return layout
 
 

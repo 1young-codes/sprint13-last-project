@@ -550,10 +550,10 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
                 assert size == reference.size and max(size) == 576
                 assert reference.getpixel((0, 0)) == (0, 0, 255)
                 assert scene_correction in prompt and scene_cue in prompt and "Visible destination" not in prompt
-                assert "silhouette inside (29, 5, 71, 77) percent" in prompt and "Intended object: a small lamp" in prompt
+                assert "silhouette inside (29, 9, 71, 61) percent" in prompt and "Intended object: a small lamp" in prompt
                 calls.append("qwen-retouch")
                 return Image.new("RGB", size, "magenta")
-            assert size == (512, 1024)
+            assert size == (1024, 1024)
             if bad_background_shots and "ad_photo_cue_check" in calls:
                 assert prompt.startswith("Priority reshoot correction.")
                 assert cleaner_scene in prompt and "Use only the named scene elements" in prompt
@@ -572,7 +572,7 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
                 return Image.new("RGB", size, "blue")
             assert reference.size == size
             assert reference.getpixel((0, 0)) == (128, 128, 128)
-            assert reference.getpixel((243, 460)) == photo.getpixel((30, 28))
+            assert photo.getpixel((30, 28)) in set(reference.get_flattened_data())  # 회색 기준 위에 실제 상품 화소
             is_revision = "ad_cycle_critique" in calls
             assert ("Narrow studio beam" if is_revision else "Amber reflections") in prompt
             assert "Shoot near the subject's height" in prompt
@@ -599,7 +599,7 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
                 return '{"observation":"유리 가장자리에 호박색 빛이 있습니다"}'
             if step == "ad_photo_message":
                 data = json.loads(prompt.split("Input JSON follows:\n", 1)[1])
-                assert len(images) == 1 and images[0].shape == (1024, 512, 3)
+                assert len(images) == 1 and images[0].shape == (1024, 1024, 3)
                 assert data.pop("product_facts") == fields
                 assert isinstance(data.pop("owner_idea"), str) and data.pop("photo_cue")
                 assert data == {"headline": "부드러운 아침", "message": "아침에 쓰는 세럼",
@@ -620,9 +620,9 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
                 data = json.loads(prompt.split("Input JSON follows:\n", 1)[1])
                 assert data["secondary_object"] == "a small lamp"
                 before, after, close = images
-                assert np.array_equal(before[307:], after[307:])
-                assert np.array_equal(before[:, :256], after[:, :256])
-                assert np.array_equal(before[:, 410:], after[:, 410:])
+                changed = np.argwhere((before != after).any(axis=2))  # 요청한 오른쪽 위 영역만 바뀜
+                assert changed.size and changed[:, 0].max() < 0.3 * before.shape[0]
+                assert changed[:, 1].min() >= 0.45 * before.shape[1]
                 assert np.array_equal(close[0, 60], [1, 0, 1])
                 return '{"accepted":true,"observation":"새 조명이 주변과 자연스럽게 이어집니다"}'
             if step == "ad_plan":
@@ -663,7 +663,7 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
             if step == "ad_scene_direction":
                 data = json.loads(prompt.split("Input JSON follows:\n", 1)[1])
                 assert data["headline"] == "부드러운 아침"
-                assert data["design"]["artwork_box"] == [0, 0, 50, 100]
+                assert data["design"]["artwork_box"] == [0, 0, 100, 100]  # 사진은 항상 화면 전체
                 assert "vertical layers" in data["angle_guide"] and data["art_direction_plan"]["angle"] == "level"
                 assert (actual_light if expect_correction else "diffused light behind") in data["lighting_guide"]
                 assert len(images) == 2 and images[1].shape == (1024, 1024, 3) and "previous_art_direction" not in data
@@ -685,9 +685,9 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
                 if repair_scene_message and calls.count(step) == 2:
                     expected_cue = scene_cue
                 assert data["photo_cue"] == (None if legacy_photo else expected_cue)
-                assert images[1].shape == (1024, 512, 3)
+                assert images[1].shape == (1024, 1024, 3)
                 assert data["has_approved_detail"] is expect_correction and len(images) == (7 if expect_correction else 6)
-                assert [image.shape for image in images[-4:]] == [(640, 320, 3)] * 4
+                assert [image.shape for image in images[-4:]] == [(640, 640, 3)] * 4
                 identity = {"identity_matches": not reject_identity,
                             "identity_observation": "병이 검정색입니다" if reject_identity else "같은 앰버색 병입니다",
                             "stray_writing": None}
@@ -783,7 +783,7 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     models = {"ai": Interpreter(), "generation": Model(), "mask": "mask"}
     layout = scene_ad.make_scene_ad(photo, fields, "", models, folder, references=[reference])
     expected = ["ad_plan", "ad_direction", "ad_headline", "ad_art_direction", "ad_source_framing", "ad_layout",
-                "ad_layout", "render", "ad_composition", "render", "ad_composition_compare", "ad_scene_direction", "qwen",
+                "ad_layout", "render", "ad_composition", "render", "ad_composition", "render", "ad_scene_direction", "qwen",
                 "ad_photo_cue_check", "qwen", "ad_photo_cue_check", "ad_photo_regions", "ad_final_layout", "render"]
     assert calls[:len(expected)] == expected
     assert set(calls[len(expected):]) <= {"render", "ad_photo_type_placement"}
@@ -832,7 +832,11 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     assert calls == ["render", "qwen", "ad_photo_cue_check", "qwen-retouch", "ad_photo_cue_check",
                      "ad_photo_patch_check", "ad_photo_regions"]
     assert [check["message_supported"] for check in corrected_scene["photo_cue_checks"]] == [False, True]
-    assert corrected_scene["photo_cue"] == scene_cue and corrected_scene["texts"] == layout["texts"]
+    # 사진이 화면 전체를 덮으므로 글자색은 새 사진에 맞춰 다시 고를 수 있습니다. 문구와 자리는 그대로입니다.
+    def uncolored(texts):
+        return [{key: value for key, value in text.items() if key != "color"} for text in texts]
+
+    assert corrected_scene["photo_cue"] == scene_cue and uncolored(corrected_scene["texts"]) == uncolored(layout["texts"])
     repair_scene_message = False
     reject_cue = True
     calls.clear()
@@ -896,7 +900,7 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     revision = scene_ad.make_scene_ad(photo, fields, "가벼운 아침 연출", models, tmp_path / "revision", references=[reference],
                                       previous=folder, rejected=rejected)
     expected = ["ad_cycle_critique", "ad_art_direction", "ad_source_framing", "ad_layout", "ad_layout", "render",
-                "ad_composition", "render", "ad_composition_compare", "ad_scene_direction", "qwen", "ad_photo_cue_check",
+                "ad_composition", "render", "ad_composition", "render", "ad_scene_direction", "qwen", "ad_photo_cue_check",
                 "ad_photo_regions", "ad_final_layout", "render"]
     assert calls[:len(expected)] == expected
     assert set(calls[len(expected):]) <= {"render", "ad_photo_type_placement"}
@@ -923,10 +927,7 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     assert targeted["design"]["source_crop"] == targeted["source_framing"]["source_crop"] == [33, 10, 40, 80]
     headline = next(text for text in targeted["texts"] if text["role"] == "headline")
     assert headline["max_font_size"] == 65 and "depth" not in headline
-    assert targeted["design"]["edge"] == "blend"
-    with Image.open(tmp_path / "targeted" / "scene.png") as scene:
-        assert scene.getpixel((15, 20)) == (0, 0, 255, 255)
-        assert scene.getpixel((511, 20)) == (0, 0, 255, 0)
+    assert targeted["design"]["edge"] == "framed"  # 사진이 화면 전체를 덮어 가장자리를 흐리지 않음
 
     calls.clear()
     delegated_framing = True
@@ -1044,49 +1045,6 @@ def test_foreground_can_include_a_hand_touching_the_frame(monkeypatch):
     mask[12:25, 14:20] = 1  # 화면 안쪽에 있는 제품
     monkeypatch.setattr(product_mask, "product_mask", lambda *_: mask)
     assert np.array_equal(scene_ad.find_foreground(Image.new("RGB", (30, 30)), None, 0.5), mask > 0.5)
-
-
-def test_graphic_goes_between_full_bleed_photo_and_type(tmp_path, monkeypatch):
-    def render(texts, size, folder):
-        for text in texts:
-            Image.new("RGBA", (text["w"], text["h"]), "white").save(folder / text["file"])
-
-    monkeypatch.setattr(scene_ad, "render_texts", render)
-    boxes = {"headline": [20, 20, 10, 10], "product_name": [50, 40, 10, 10], "price": [50, 60, 10, 10]}
-    style = {"font": "noto_sans_kr", "align": "left", "color": "#ffffff", "size": 5, "max_lines": 1}
-    answer = {"concept": "Extend a color from the photo", "art_direction": "Warm window light",
-              "focus": "product", "crop": "preserve", "edge": "framed", "background": "#ffffff",
-              "artwork_box": [0, 0, 100, 100], "accent": {"shape": "rectangle", "layer": "overlay",
-              "box": [10, 10, 25, 25], "color": "#ff0000"}, "boxes": boxes,
-              "styles": dict.fromkeys(boxes, style)}
-    layout = scene_ad.design_layers(answer, dict.fromkeys(boxes, "광고"), (100, 100), ["noto_sans_kr"], tmp_path)
-    Image.new("RGB", (100, 100), "blue").save(tmp_path / "scene.png")
-    poster = scene_ad.compose(layout, tmp_path)
-    assert poster.getpixel((5, 5)) == (0, 0, 255)
-    assert poster.getpixel((15, 15)) == (255, 0, 0)
-    assert poster.getpixel((25, 25)) == (255, 255, 255)
-    foreground = np.zeros((100, 100), dtype=bool)
-    scene_ad.check_text_overlap(foreground, layout, tmp_path)
-    foreground[15, 15] = True
-    with pytest.raises(ValueError, match="색면 레이어가 실제 제품을 가립니다"):
-        scene_ad.check_text_overlap(foreground, layout, tmp_path)
-
-    answer["accent"]["layer"] = "behind_subject"
-    layout = scene_ad.design_layers(answer, dict.fromkeys(boxes, "광고"), (100, 100), ["noto_sans_kr"], tmp_path)
-    Image.fromarray(foreground).save(tmp_path / "foreground.png")
-    scene_ad.check_text_overlap(foreground, layout, tmp_path)
-    poster = scene_ad.compose(layout, tmp_path)
-    assert poster.getpixel((15, 15)) == (0, 0, 255)
-    assert poster.getpixel((16, 15)) == (255, 0, 0)
-    assert poster.getpixel((25, 25)) == (255, 255, 255)
-    photo = Image.new("RGB", (100, 100), "white")
-    photo.putpixel((16, 15), (128, 128, 128))
-    photo.save(tmp_path / "scene.png")
-    poster = scene_ad.compose(layout, tmp_path)
-    assert poster.getpixel((16, 15)) == (128, 0, 0)
-    assert poster.getpixel((17, 15)) == (255, 0, 0)
-    with pytest.raises(ValueError, match="바깥에서도 보여야"):
-        scene_ad.check_text_overlap(np.zeros_like(foreground), layout, tmp_path)
 
 
 def test_designed_line_break_reaches_html_renderer():
