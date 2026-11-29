@@ -93,7 +93,8 @@ def free_grid(base: Image.Image, subject: np.ndarray, rule: dict) -> tuple[np.nd
     gy, gx = np.gradient(light ** (1 / 3))
     edges = binary_dilation(np.hypot(gx, gy).reshape(gh, 2, gw, 2).max(axis=(1, 3)) > rule["edge"])
     short = min(width, height)
-    taken = np.asarray(Image.fromarray(subject).resize((gw, gh), Image.Resampling.BOX)) > 0
+    # 참/거짓 그림은 PIL이 줄일 때 가장 가까운 화소만 골라 가는 선이 사라지므로 0~255로 바꿔 평균을 냅니다.
+    taken = np.asarray(Image.fromarray(subject.astype(np.uint8) * 255).resize((gw, gh), Image.Resampling.BOX)) > 0
     taken = binary_dilation(taken, iterations=max(1, round(rule["gap"] * short / cell)))
     return taken | edges | (texture > rule["busy"]), texture, cell
 
@@ -307,6 +308,22 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
                                              alone["info"] * 1.3 * layout["rows"], zone["align"])
                             if edge is not None and edge[0] > y0 + alone["head_height"]:
                                 placements.append((edge, layout, alone))
+                    if zone["anchor"] == "bottom" and zone["align"] != "center":
+                        # 낮은 아래 띠: 제목은 한쪽, 판매 정보는 같은 띠의 반대쪽 끝에 바닥을 맞춥니다.
+                        # 화면 너비 띠가 이만큼 높으면 판매 정보는 화면 반대쪽 끝까지 갑니다.
+                        full = next((z["box"] for z in candidates if z["anchor"] == "bottom" and z["align"] == "center"
+                                     and z["box"][1] * cell <= y0), None)
+                        sx0, sx1 = (full[0] * cell, full[2] * cell) if full else (x0, x1)
+                        aside = layout["info"] * rule["info_max"] * short + rule["gap"] * short
+                        beside = fit(min(x1 - x0, sx1 - sx0 - aside), y1 - y0, layout, option, tone, rule, short,
+                                     has_lead, False)
+                        if beside:
+                            used = max(max(widths["head"][line] for line in option) * beside["size"],
+                                       widths["lead"] * beside["lead"])
+                            if used + layout["info"] * beside["info"] + rule["gap"] * short <= sx1 - sx0:
+                                other = "right" if zone["align"] == "left" else "left"
+                                placements.append(((y1 - beside["info"] * 1.3 * layout["rows"], sx0, sx1, other),
+                                                   layout, beside))
                 line_widths = [widths["head"][line] for line in option]
                 balance = 1.0 if min(line_widths) >= 0.45 * max(line_widths) else 0.88
                 for info_at, layout, fitted in placements:
@@ -480,7 +497,17 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
     width, height = layout["size"]
     intent = ({"align": align, "center": ((box[0] + box[2] / 2) * width / 100, (box[1] + box[3] / 2) * height / 100)}
               if box and align else None)
-    texts, placed = typeset(base, subject_mask(folder, layout), copy, choice["tone"], intent)
+    subject = subject_mask(folder, layout)
+    art = layout.get("artwork")
+    if art:
+        # 액자처럼 놓인 사진의 테두리는 밝기 차이가 없어도 글자가 넘지 않게 상품처럼 막습니다.
+        x0, y0 = max(0, art["x"]), max(0, art["y"])
+        x1, y1 = min(width, art["x"] + art["w"]), min(height, art["y"] + art["h"])
+        for edge, inside in (((slice(y0, y1), x0), x0 > 0), ((slice(y0, y1), x1 - 1), x1 < width),
+                             ((y0, slice(x0, x1)), y0 > 0), ((y1 - 1, slice(x0, x1)), y1 < height)):
+            if inside:
+                subject[edge] = True
+    texts, placed = typeset(base, subject, copy, choice["tone"], intent)
     for old in folder.glob("text_*.png"):
         old.unlink()
     render_texts(texts, tuple(layout["size"]), folder)
