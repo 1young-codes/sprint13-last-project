@@ -36,9 +36,9 @@ boxed photo panel, a split layout of photo and flat color, or a colored box, bar
 Create the quiet space for the copy inside the photograph itself. Behind the copy use one uniform, untextured
 surface: a seamless studio backdrop, a plain painted wall, clear sky, or a smooth dark falloff. Keep furniture,
 patterned fabric, shelves, windows and bright highlights out of that area. Make the product the clear hero,
-large and well lit, centered or on one side, with the copy area kept entirely open above, below or beside it.
-When the product is intentionally cut at a frame edge, put the copy area beside it or on the opposite side,
-never between the cut and that edge. Place the two supporting text elements close enough to read as a group. Give the main
+large and well lit, with the copy area kept entirely open above or below it across most of the poster width.
+When the product is intentionally cut at the top or bottom frame edge, put the copy area along the opposite edge;
+when it is cut at a side edge, put the copy area above or below it. Never put copy between the cut and that edge. Place the two supporting text elements close enough to read as a group. Give the main
 line room to lead."""
 
 DESIGN_SCHEMA = """A design object has "concept" (the visual idea and why it serves the message), "focus" (product, headline,
@@ -61,8 +61,9 @@ which is relative to the photograph itself. Put the product inside subject_box w
 around the edges. In the shared photo area, reserve space for the headline and the other copy outside the product.
 The final lettering is set afterwards by a fixed type system at about type_space.headline_size percent of the
 canvas width, so plan that real size, not a smaller one. Keep one quiet, evenly lit, untextured area free of
-product and props for it inside the photograph, either along the top or bottom edge at least type_space.band.height percent tall,
-or beside the product at least type_space.column.width percent wide and type_space.column.height percent tall.
+product and props for it inside the photograph along the top or bottom edge, across the full width and at least
+type_space.band.height percent tall. Strong posters set the headline across 55 to 85 percent of the width, so never
+plan it as a narrow column beside the product.
 The product name and price need one more quiet line of type_space.info_line size, directly under the headline or
 in another quiet part of the photo near the bottom.
 Keep text boxes
