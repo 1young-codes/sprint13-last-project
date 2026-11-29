@@ -372,6 +372,9 @@ A setting, table spread or place is established by the overall scene. Do not rej
 side element is partly hidden, overlapped or cropped, unless the headline or message names that element.
 A suggested time, mood, scent or subjective feeling need not be literally visible. Recognizable photographic
 signals may convey the occasion or atmosphere without asserting a fact the camera cannot prove.
+A claimed effect or texture of the product, such as absorbing, spreading, melting or moisturizing, is supported
+by a clear view of its texture: a drop, smear, sheen or the liquid on its applicator or a neutral surface.
+Do not require a person, hand or body part for it unless the headline or message names one.
 Return message_supported (boolean) and message_observation (one Korean sentence). If false, return repair_kind
 (action or scene), corrected_photo_cue (one visible requirement), correction (a complete corrected scene), and
 reposition (boolean). Set reposition to true only if the main product itself must change its framing or pose.
