@@ -846,11 +846,10 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     repair_scene_message = False
     reject_cue = True
     calls.clear()
-    unapproved = tmp_path / "unapproved"
-    with pytest.raises(ValueError, match="사진에 의도한 연출이 보이지 않습니다"):
-        scene_ad.make_scene_ad(photo, fields, "", models, unapproved, proposal=layout)
-    assert calls == ["render", "qwen", "ad_photo_cue_check", "qwen", "ad_photo_cue_check"]
-    assert not unapproved.exists()
+    # 다시 찍어도 연출만 빠지고 상품과 문구가 맞으면, 광고를 버리지 않고 그 사진을 씁니다(과일 12차).
+    missed = scene_ad.make_scene_ad(photo, fields, "", models, tmp_path / "unapproved", proposal=layout)
+    assert calls[:5] == ["render", "qwen", "ad_photo_cue_check", "qwen", "ad_photo_cue_check"]
+    assert missed["photo_cue_checks"][-1]["cue_missed"]
     reject_cue = False
     reject_identity = True
     calls.clear()

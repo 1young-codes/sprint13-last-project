@@ -377,6 +377,9 @@ signals may convey the occasion or atmosphere without asserting a fact the camer
 A claimed effect or texture of the product, such as absorbing, spreading, melting or moisturizing, is supported
 by a clear view of its texture: a drop, smear, sheen or the liquid on its applicator or a neutral surface.
 Do not require a person, hand or body part for it unless the headline or message names one.
+The product itself, including how many pieces of it appear, comes from the original photo and must not change.
+A sales unit or pack size in product_facts (such as 2마리 or 6개입) is a selling fact, not a count to show.
+Never require a different number of product pieces than the photograph shows.
 Return message_supported (boolean) and message_observation (one Korean sentence). If false, return repair_kind
 (action or scene), corrected_photo_cue (one visible requirement), correction (a complete corrected scene), and
 reposition (boolean). Set reposition to true only if the main product itself must change its framing or pose.
@@ -3336,7 +3339,10 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                         raise ValueError(f"사진이 광고 문구를 뒷받침하지 않습니다. {finding['message_observation']}")
                     if finding["stray_writing"]:
                         raise ValueError(f"촬영한 사진에 의도하지 않은 글자가 남았습니다. {finding['stray_writing']}")
-                    raise ValueError(f"사진에 의도한 연출이 보이지 않습니다. {finding['observation']}")
+                    # 상품이 원본과 같고 문구도 뒷받침되면, 소품 개수 같은 연출 차이(과일 12차: 딸기 셋 대신 둘)로
+                    # 광고를 버리지 않고 이 사진을 씁니다.
+                    finding["cue_missed"] = finding["observation"]
+                    break
                 wrong_message = not finding["message_supported"]
                 instructions = message if wrong_message else check
                 correction = required_text(instructions, "correction", "촬영 결과 검토")
