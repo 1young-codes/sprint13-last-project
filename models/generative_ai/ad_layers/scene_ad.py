@@ -450,7 +450,9 @@ and bottom right. Independently check product identity in the second image. Comp
 materials, visible layers, genuine packaging marks and product variants. With the whole product requested,
 check that all sold pieces or visible variants are still represented, without duplicates or substitutions.
 Use the approved detail when provided to decide what can be outside the frame. Allow the expected effects of
-lighting, angle and an agreed close crop. Allow ordinary scene props that do not look like other sold products.
+lighting, angle and an agreed close crop. Light may change brightness, highlights and reflections, but a product
+part that reads as a different color than in the original (black pearls turning blue, white cream turning green)
+is a changed product: mark identity_matches false and name the part and both colors. Allow ordinary scene props that do not look like other sold products.
 Report a concrete visible difference before marking identity_matches false.
 Count product pieces against the original photo only. A sales unit or pack size in product_facts (such as
 2마리 or 6개입) is a selling fact, not the number of pieces the photograph must show.
