@@ -3093,11 +3093,13 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
 
             foreground = None
             companion_feedback = None
+            sized_only = None  # 크기만 조금 어긋난 첫 소품 삽입(사진, 영역, 소품, 검토 문장)
             if companion:
                 base_scene = ImageOps.fit(photograph(prompt).convert("RGB"), picture_size, Image.Resampling.LANCZOS)
                 protected = find_foreground(base_scene, models["mask"], threshold)
                 companion_scale = plan_companion_scale(ai, base_scene, protected, companion, pairing_intent)
             for attempt in range(2):
+                fell_back = False
                 if companion:
                     rejected = scene if companion_feedback and scene is not None else None
                     try:
@@ -3105,50 +3107,61 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                             ai, base_scene, companion, protected, layout, result, companion_feedback,
                             rejected=rejected, pairing_intent=pairing_intent, scale=companion_scale)
                     except CompanionPlacementError as error:
-                        if reframed_for_companion:
+                        if reframed_for_companion and sized_only is None:
                             raise
-                        subject, reserve = companion_reframe(base_scene, protected, companion, companion_scale, layout, result)
-                        companion = companion | {"box": reserve}
-                        reframed_for_companion = {"subject_box": subject, "reserved_box": reserve, "reason": str(error)}
-                        product_only = cutout_product(base_scene, protected, threshold)
-                        guide = product_reference(base_scene, product_only, render_size, subject)
-                        x, y, w, h = reserve
-                        prompt = ("Make one real commercial photograph. The gray reference defines the products, their "
-                                  "view, arrangement, size and placement in the new frame. Preserve every visible product "
-                                  "exactly once and keep its shape and recognizable details. Keep the products and the "
-                                  "reserved foreground on the same physically continuous supporting surface. Leave the "
-                                  f"surface entirely empty between {x}% and {x+w}% across and {y}% and {y+h}% down. "
-                                  f"No {companion['object']}, extra object, writing or overlay. Use this original description "
-                                  f"for lighting, materials and mood only: {answer['art_direction']}")
-                        generated = model.edit(guide, prompt, generation["seed"], generation["steps"], size=render_size)
-                        base_scene = ImageOps.fit(generated.convert("RGB"), picture_size, Image.Resampling.LANCZOS)
-                        new_foreground = find_foreground(base_scene, models["mask"], threshold)
-                        companion_scale = scale_companion_for_reframe(companion_scale, protected, new_foreground)
-                        protected = new_foreground
-                        patch_bounds, instruction, companion = plan_companion_insertion(
-                            ai, base_scene, companion, protected, layout, result, companion_feedback,
-                            pairing_intent=pairing_intent, scale=companion_scale)
-                    original_scene = base_scene
-                    secondary_object = companion["object"]
-                    target_size = pixel_box((0, 0, *companion_scale["size"]), base_scene.size)[2:]
-                    try:
-                        scene = repair_scene_patch(model, original_scene, patch_bounds, instruction, generation,
-                                                   secondary_object=secondary_object, foreground=protected,
-                                                   companion_mask=lambda patch: product_mask(
-                                                       models["mask"], to_float(patch)) > threshold,
-                                                   target_size=target_size)
-                    except ValueError as error:
-                        if attempt:
-                            raise
-                        scene, companion_feedback = None, str(error)
-                        continue
-                    natural, geometry, companion_scale = review_companion_geometry(
-                        ai, scene, protected, patch_bounds, companion, pairing_intent, companion_scale)
-                    if not natural:
-                        if attempt:
-                            raise ValueError(f"소품 크기나 놓인 면이 여전히 자연스럽지 않습니다. {geometry}")
-                        companion_feedback = geometry
-                        continue
+                        if not reframed_for_companion:
+                            subject, reserve = companion_reframe(base_scene, protected, companion, companion_scale, layout, result)
+                            companion = companion | {"box": reserve}
+                            reframed_for_companion = {"subject_box": subject, "reserved_box": reserve, "reason": str(error)}
+                            product_only = cutout_product(base_scene, protected, threshold)
+                            guide = product_reference(base_scene, product_only, render_size, subject)
+                            x, y, w, h = reserve
+                            prompt = ("Make one real commercial photograph. The gray reference defines the products, their "
+                                      "view, arrangement, size and placement in the new frame. Preserve every visible product "
+                                      "exactly once and keep its shape and recognizable details. Keep the products and the "
+                                      "reserved foreground on the same physically continuous supporting surface. Leave the "
+                                      f"surface entirely empty between {x}% and {x+w}% across and {y}% and {y+h}% down. "
+                                      f"No {companion['object']}, extra object, writing or overlay. Use this original description "
+                                      f"for lighting, materials and mood only: {answer['art_direction']}")
+                            generated = model.edit(guide, prompt, generation["seed"], generation["steps"], size=render_size)
+                            base_scene = ImageOps.fit(generated.convert("RGB"), picture_size, Image.Resampling.LANCZOS)
+                            new_foreground = find_foreground(base_scene, models["mask"], threshold)
+                            companion_scale = scale_companion_for_reframe(companion_scale, protected, new_foreground)
+                            protected = new_foreground
+                            patch_bounds, instruction, companion = plan_companion_insertion(
+                                ai, base_scene, companion, protected, layout, result, companion_feedback,
+                                pairing_intent=pairing_intent, scale=companion_scale)
+                        else:
+                            # 크기를 맞출 자리가 없으면 크기만 조금 어긋난 첫 삽입 사진을 씁니다.
+                            scene, patch_bounds, companion, geometry = sized_only
+                            fell_back = True
+                    if not fell_back:
+                        original_scene = base_scene
+                        secondary_object = companion["object"]
+                        target_size = pixel_box((0, 0, *companion_scale["size"]), base_scene.size)[2:]
+                        try:
+                            scene = repair_scene_patch(model, original_scene, patch_bounds, instruction, generation,
+                                                       secondary_object=secondary_object, foreground=protected,
+                                                       companion_mask=lambda patch: product_mask(
+                                                           models["mask"], to_float(patch)) > threshold,
+                                                       target_size=target_size)
+                        except ValueError as error:
+                            if attempt:
+                                raise
+                            scene, companion_feedback = None, str(error)
+                            continue
+                        reviewed_scale = companion_scale
+                        natural, geometry, companion_scale = review_companion_geometry(
+                            ai, scene, protected, patch_bounds, companion, pairing_intent, companion_scale)
+                        if not natural and attempt and sized_only is not None:
+                            scene, patch_bounds, companion, geometry = sized_only
+                        elif not natural:
+                            if attempt:
+                                raise ValueError(f"소품 크기나 놓인 면이 여전히 자연스럽지 않습니다. {geometry}")
+                            if companion_scale is not reviewed_scale:  # 놓인 면이 아니라 크기만 어긋남
+                                sized_only = (scene, patch_bounds, companion, geometry)
+                            companion_feedback = geometry
+                            continue
                 elif patch_bounds is None:
                     generated = photograph(prompt)
                     scene = ImageOps.fit(generated.convert("RGB"), picture_size, Image.Resampling.LANCZOS)
