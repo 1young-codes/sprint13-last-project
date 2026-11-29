@@ -860,14 +860,14 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
         return [{key: value for key, value in text.items() if key != "color"} for text in texts]
 
     assert corrected_scene["photo_cue"] == scene_cue and uncolored(corrected_scene["texts"]) == uncolored(layout["texts"])
-    # 부분 수정이 거절되면 광고를 버리지 않고 수정 전 사진을 한 번 더 검토합니다(비빔밥 15차).
+    # 부분 수정이 거절되면 수정 전 사진으로 돌아가되, 같은 사진을 다시 묻지 않고 첫 검토를 씁니다(고등어 17차).
+    # 승인된 시안은 문구를 바꿀 수 없으므로, 문구를 뒷받침하지 못하는 그 사진으로는 광고를 만들지 않습니다.
     reject_patch = True
     calls.clear()
-    unpatched = scene_ad.make_scene_ad(photo, fields, "", models, tmp_path / "scene-unpatched", proposal=layout)
-    assert calls[:7] == ["render", "qwen", "ad_photo_cue_check", "qwen-retouch", "ad_photo_cue_check",
-                         "ad_photo_patch_check", "ad_photo_cue_check"]
-    assert "qwen-retouch" not in calls[4:]
-    assert len(unpatched["photo_cue_checks"]) == 3
+    with pytest.raises(ValueError, match="사진이 광고 문구를 뒷받침하지 않습니다. 램프가 보이지 않습니다"):
+        scene_ad.make_scene_ad(photo, fields, "", models, tmp_path / "scene-unpatched", proposal=layout)
+    assert calls == ["render", "qwen", "ad_photo_cue_check", "qwen-retouch", "ad_photo_cue_check",
+                     "ad_photo_patch_check"]
     reject_patch = False
     # 고칠 자리가 상품과 겹치면 광고를 버리지 않고 사진 전체를 다시 찍습니다(비빔밥 17차).
     scene_box = [0, 0, 100, 100]

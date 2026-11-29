@@ -3149,6 +3149,8 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
             first_photo = None  # 상품이 원본과 맞았던 첫 사진(사진, 검토, 문구 검토, 판정)
             reuse_scene = False  # 소품을 뺀 상품 사진으로 한 번 더 검토하는지
             cue_before_patch = None  # 문구를 위한 부분 수정을 계획하기 전의 사진 단서
+            review_before_patch = None  # 그 수정 전 사진의 검토(검토, 문구 검토, 판정)
+            reused_review = None  # 다시 묻지 않고 쓸, 이미 검토한 같은 사진의 결과
             roomy_retry = None  # 제목 자리만 좁아 다시 찍기 전, 모든 검사를 통과한 첫 사진
             if companion:
                 base_scene = ImageOps.fit(photograph(prompt).convert("RGB"), picture_size, Image.Resampling.LANCZOS)
@@ -3250,7 +3252,10 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                     original_scene = scene
                     scene = repair_scene_patch(model, original_scene, patch_bounds, prompt, generation,
                                                secondary_object=secondary_object, foreground=protected)
-                check, message, finding = review_photo(scene)
+                if reused_review is not None:
+                    (check, message, finding), reused_review = reused_review, None
+                else:
+                    check, message, finding = review_photo(scene)
                 if attempt and not finding["identity_matches"] and first_photo is not None:
                     # 다시 찍은 사진이 상품을 바꿨으면(고등어 세 마리가 네 마리로), 상품이 맞았던 첫 사진으로 돌아가
                     # 아래 문구 조정 단계가 제목을 그 사진에 맞추게 합니다.
@@ -3358,6 +3363,9 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                                 companion, geometry, dropped_companion, reuse_scene = None, None, True, True
                                 if cue_before_patch is not None:  # 수정 전 사진에 맞는 단서로 되돌립니다
                                     photo_cue = cue_before_patch
+                                    # 같은 사진을 다시 물으면 판정이 엇갈립니다(고등어 17차: 세 번째 검토에서만 상품
+                                    # 불일치). 그 사진의 첫 검토를 그대로 씁니다.
+                                    reused_review = review_before_patch
                                 continue
                             raise ValueError(f"사진 부분 수정이 자연스럽지 않습니다. {finding['scene_patch_review']}")
                     obstruction = blocking_distraction(check)
@@ -3411,7 +3419,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                 if wrong_message:
                     if not finding["identity_matches"]:
                         correction += " " + required_text(check, "correction", "상품 원형 보존")
-                    cue_before_patch = photo_cue
+                    cue_before_patch, review_before_patch = photo_cue, (check, message, finding)
                     photo_cue = required_text(message, "corrected_photo_cue", "광고 문구에 맞춘 촬영 수정")
                     repair_kind = message.get("repair_kind", "action")
                     if repair_kind == "action":
