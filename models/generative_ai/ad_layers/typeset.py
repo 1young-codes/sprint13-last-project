@@ -281,7 +281,7 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
     # 판매 정보는 한 줄(상품명 가격)이 기본이고, 좁은 기둥에서는 상품명 아래 가격을 두 줄로 쌓습니다.
     info_layouts = [widths | {"info": name_w + space + price_w, "rows": 1}, widths | {"info": max(name_w, price_w), "rows": 2}]
 
-    best = None
+    best = in_plan = None
     preference = {"top": 1.0, "middle": 0.94, "bottom": 0.9}
     for relax in (1, 1.6, 2.5, 1000):  # 빈 자리가 없으면 결이 센 곳 기준을 단계적으로 완화합니다
         # 사진과 색면의 경계는 마지막 단계에서만 넘을 수 있습니다.
@@ -310,10 +310,11 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
                                 placements.append((edge, layout, alone))
                     if zone["anchor"] == "bottom" and zone["align"] != "center":
                         # 낮은 아래 띠: 제목은 한쪽, 판매 정보는 같은 띠의 반대쪽 끝에 바닥을 맞춥니다.
-                        # 화면 너비 띠가 이만큼 높으면 판매 정보는 화면 반대쪽 끝까지 갑니다.
-                        full = next((z["box"] for z in candidates if z["anchor"] == "bottom" and z["align"] == "center"
-                                     and z["box"][1] * cell <= y0), None)
-                        sx0, sx1 = (full[0] * cell, full[2] * cell) if full else (x0, x1)
+                        # 이 띠와 겹쳐 이어지는, 이만큼 높은 아래 빈 띠들을 합쳐 판매 정보를 반대쪽 끝까지 보냅니다.
+                        reach = [z["box"] for z in candidates if z["anchor"] == "bottom" and z["box"][1] * cell <= y0
+                                 and z["box"][0] * cell <= x1 and z["box"][2] * cell >= x0]
+                        sx0 = x0 if zone["align"] == "left" else min([x0] + [b[0] * cell for b in reach])
+                        sx1 = x1 if zone["align"] == "right" else max([x1] + [b[2] * cell for b in reach])
                         aside = layout["info"] * rule["info_max"] * short + rule["gap"] * short
                         beside = fit(min(x1 - x0, sx1 - sx0 - aside), y1 - y0, layout, option, tone, rule, short,
                                      has_lead, False)
@@ -330,18 +331,21 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
                     if not fitted:
                         continue
                     # 같은 크기면 줄 수가 적은 쪽, 위쪽 자리를 고릅니다.
-                    planned = 1.0
-                    if intent:
-                        planned *= 1.08 if zone["align"] == intent["align"] else 1.0
-                        cx, cy = intent["center"]
-                        planned *= 1.08 if x0 <= cx <= x1 and y0 <= cy <= y1 else 1.0
-                    score = (fitted["size"] * planned * preference[zone["anchor"]] * (0.85 + 0.15 * calm)
+                    aligned = 1.08 if intent and zone["align"] == intent["align"] else 1.0
+                    score = (fitted["size"] * aligned * preference[zone["anchor"]] * (0.85 + 0.15 * calm)
                              * (1 - 0.04 * (len(option) - 1)) * (1 - 0.04 * (layout["rows"] - 1)) * balance)
+                    found = {"score": score, "zone": zone, "lines": option, "box": (x0, y0, x1, y1),
+                             "info_at": info_at, "rows": layout["rows"], "info_w": layout["info"]} | fitted
                     if best is None or score > best["score"]:
-                        best = {"score": score, "zone": zone, "lines": option, "box": (x0, y0, x1, y1),
-                                "info_at": info_at, "rows": layout["rows"], "info_w": layout["info"]} | fitted
+                        best = found
+                    if intent and x0 <= intent["center"][0] <= x1 and y0 <= intent["center"][1] <= y1 and (
+                            in_plan is None or score > in_plan["score"]):
+                        in_plan = found
         if best:
             break
+    # 디자인이 계획한 자리(장식 막대·색면이 맞춰진 곳)에 제목이 충분히 크게 들어가면 그 자리를 씁니다.
+    if in_plan and in_plan["size"] >= 0.6 * best["size"]:
+        best = in_plan
     if best is None:
         raise ValueError("사진에 제목을 읽히게 놓을 빈 자리가 없습니다")
 
