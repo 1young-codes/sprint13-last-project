@@ -869,6 +869,13 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     assert calls == ["render", "qwen", "ad_photo_cue_check", "qwen-retouch", "ad_photo_cue_check",
                      "ad_photo_patch_check"]
     reject_patch = False
+    # 부분 수정 사진이 일반 검토에서 떨어져도 수정 전 사진과 첫 검토로 돌아갑니다(치킨 19차).
+    reject_reshoot = True
+    calls.clear()
+    with pytest.raises(ValueError, match="사진이 광고 문구를 뒷받침하지 않습니다. 램프가 보이지 않습니다"):
+        scene_ad.make_scene_ad(photo, fields, "", models, tmp_path / "scene-failed-patch", proposal=layout)
+    assert calls == ["render", "qwen", "ad_photo_cue_check", "qwen-retouch", "ad_photo_cue_check"]
+    reject_reshoot = False
     # 고칠 자리가 상품과 겹치면 광고를 버리지 않고 사진 전체를 다시 찍습니다(비빔밥 17차).
     scene_box = [0, 0, 100, 100]
     calls.clear()

@@ -3283,6 +3283,15 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                     # 모든 검사를 통과했던 첫 사진을 씁니다. 서체 체계가 그 사진의 빈 자리에 맞춥니다.
                     scene, check, message, finding = roomy_retry
                     patch_bounds = None
+                if (attempt == 1 and patch_bounds is not None and not companion and review_before_patch is not None
+                        and not (finding["visible"] and finding["identity_matches"] and finding["message_supported"]
+                                 and not blocking_distraction(check))):
+                    # 문구를 위한 부분 수정 사진이 검토에서 떨어지면(치킨 19차: 덧붙인 접시가 패치 안에 고립) 수정 전
+                    # 사진과 그 첫 검토로 돌아가, 문구 조정 단계가 제목을 그 사진에 맞추게 합니다.
+                    scene, patch_bounds, secondary_object = original_scene, None, None
+                    photo_cue, reused_review = cue_before_patch, review_before_patch
+                    dropped_companion = reuse_scene = True
+                    continue
                 if (not attempt and not companion and finding["visible"] and finding["identity_matches"]
                         and not finding["stray_writing"] and not blocking_distraction(check)):
                     first_photo = (scene, check, message, finding)
