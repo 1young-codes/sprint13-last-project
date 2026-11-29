@@ -288,14 +288,14 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
     lum = relative_luminance(pixels[::step, ::step].astype(np.float32))
     ink_lum = {name: relative_luminance(np.array(rgb, np.float32)) for name, rgb in inks.items()}
 
-    def legibility(bx0, by0, bx1, by1):
-        """한 가지 글자색으로 묶음의 모든 줄이 읽히는 정도(0.3~1). 대비 4.5 이상이면 1입니다. 줄(가로 띠)마다 밑 밝기의 중앙값과 대비를 재고,
-        가장 나쁜 줄 근처(10%)를 봅니다. 위는 어둡고 아래는 밝은 자리처럼 어느 색도 다 읽히지 않으면 낮아집니다."""
-        region = lum[max(0, round(by0 / step)):round(by1 / step), max(0, round(bx0 / step)):round(bx1 / step)]
-        if not region.size:
-            return 1.0
-        rows = np.median(region, axis=1)
-        worst = max(np.percentile(contrast(value, rows), 10) for value in ink_lum.values())
+    def legibility(rects):
+        """한 가지 글자색으로 묶음의 모든 줄이 읽히는 정도(0.3~1). 대비 4.5 이상이면 1입니다.
+        줄마다 그 줄이 실제로 덮는 폭에서 밝기의 중앙값과 대비를 재고, 가장 나쁜 줄을 봅니다.
+        위는 어둡고 아래는 밝은 자리처럼 어느 색도 모든 줄에서 읽히지 않으면 낮아집니다."""
+        def line(value, bx0, by0, bx1, by1):
+            region = lum[max(0, round(by0 / step)):round(by1 / step) + 1, max(0, round(bx0 / step)):round(bx1 / step) + 1]
+            return float(np.median(contrast(value, region))) if region.size else 21.0
+        worst = max(min(line(value, *rect) for rect in rects) for value in ink_lum.values())
         return float(np.clip(worst / 4.5, 0.3, 1.0))
 
     best = in_plan = None
@@ -350,13 +350,24 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
                     # 같은 크기면 줄 수가 적은 쪽, 위쪽 자리를 고릅니다.
                     aligned = 1.08 if intent and zone["align"] == intent["align"] else 1.0
                     together = info_at == "stacked"
-                    used = max(max(line_widths) * fitted["size"], widths["lead"] * fitted["lead"],
-                               layout["info"] * fitted["info"] if together else 0)
                     tall = fitted["height"] if together else fitted["head_height"]
                     ty = {"top": y0, "bottom": y1 - tall, "middle": (y0 + y1 - tall) / 2}[zone["anchor"]]
-                    tx = {"left": x0, "right": x1 - used, "center": (x0 + x1 - used) / 2}[zone["align"]]
+                    spans = []  # 글자 레이어를 실제로 놓는 순서와 같게 줄마다 (폭, 높이, 다음 줄까지)
+                    if has_lead:
+                        spans.append((widths["lead"] * fitted["lead"], fitted["lead"] * 1.3,
+                                      fitted["lead"] * 1.3 + fitted["size"] * rule["lead_gap"]))
+                    spans += [(widths["head"][line] * fitted["size"], fitted["size"] * head["line_height"],
+                               fitted["size"] * head["line_height"]) for line in option]
+                    if together:
+                        spans[-1] = (*spans[-1][:2], spans[-1][2] + fitted["size"] * rule["info_gap"])
+                        spans.append((layout["info"] * fitted["info"], fitted["info"] * 1.3 * layout["rows"], 0))
+                    rects, cursor = [], ty
+                    for span_w, span_h, advance in spans:
+                        left = {"left": x0, "right": x1 - span_w, "center": (x0 + x1 - span_w) / 2}[zone["align"]]
+                        rects.append((left, cursor, left + span_w, cursor + span_h))
+                        cursor += advance
                     score = (fitted["size"] * aligned * preference[zone["anchor"]] * (0.85 + 0.15 * calm)
-                             * legibility(tx, ty, tx + used, ty + tall)
+                             * legibility(rects)
                              * (1 - 0.04 * (len(option) - 1)) * (1 - 0.04 * (layout["rows"] - 1)) * balance)
                     found = {"score": score, "zone": zone, "lines": option, "box": (x0, y0, x1, y1),
                              "info_at": info_at, "rows": layout["rows"], "info_w": layout["info"]} | fitted
