@@ -1560,3 +1560,16 @@ def test_only_a_clearly_miniature_added_object_is_rejected():
     assert scene_ad.scale_far_off({"finding": "wrong_surface"}, mask, bounds)
     assert scene_ad.scale_far_off({"finding": "too_large", "target_size": [3, 3]}, mask, bounds)
     assert scene_ad.scale_far_off({"finding": "too_small", "target_size": [10, 12]}, mask, (0, 0, 500, 500))  # 소품 없음
+
+
+@pytest.mark.parametrize("dropped, patched, attempt, box, expected", [
+    (True, False, 1, [68, 27, 30, 34], True),   # 비빔밥 21차: 소품을 포기한 뒤 제안된 빈 자리 수정을 해 봅니다
+    (False, False, 1, [68, 27, 30, 34], False),
+    (True, True, 1, [68, 27, 30, 34], False),   # 이미 한 번 고쳐 봤으면 다시 하지 않습니다
+    (True, False, 2, [68, 27, 30, 34], False),  # 마지막 시도에서는 검토할 기회가 없습니다
+    (True, False, 1, None, False),
+])
+def test_a_proposed_patch_is_tried_once_after_the_companion_is_given_up(dropped, patched, attempt, box, expected):
+    finding = {"identity_matches": True, "message_supported": False, "stray_writing": None}
+    message = {"repair_kind": "scene", "repair_box": box}
+    assert scene_ad.patch_after_dropped_companion(finding, message, attempt, dropped, patched) is expected

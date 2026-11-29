@@ -1006,6 +1006,15 @@ def copy_can_follow_photo(finding, attempt, dropped_companion, repair_kind):
             and not finding["stray_writing"] and bool(attempt or dropped_companion or repair_kind == "scene"))
 
 
+def patch_after_dropped_companion(finding, message, attempt, dropped_companion, patched):
+    """소품을 끝내 못 놓았고 문구도 그 소품을 빼고 고칠 수 없을 때, 문구 검토가 제안한 부분 수정을 한 번 해 볼지.
+    비빔밥 21차: 반찬 그릇 삽입이 네 번 실패하고 '반찬 곁들인' 제목은 바꿀 수 없어, 제안된 빈 자리 수정을
+    해 보지도 않고 광고가 실패했습니다."""
+    return (dropped_companion and not patched and attempt < 2 and finding["identity_matches"]
+            and not finding["message_supported"] and not finding["stray_writing"]
+            and message.get("repair_kind") == "scene" and message.get("repair_box") is not None)
+
+
 def reconcile_draft_headline(ai, fields, idea, brief, original, picture, finding):
     context = {"product_facts": fields, "owner_idea": idea}
     draft = {key: brief[key] for key in ("headline", "message")}
@@ -3200,8 +3209,8 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                     scene, companion, dropped_companion, reuse_scene = base_scene, None, True, True
             # 세 번째 시도는 소품 삽입이 끝내 거절되어 소품 없이 다시 검토할 때만 씁니다.
             for attempt in range(3):
-                if attempt == 2 and not reuse_scene:
-                    break
+                if attempt == 2 and not reuse_scene and (patch_bounds is None or companion):
+                    break  # 소품을 포기한 뒤 계획한 부분 수정(비빔밥 21차)은 세 번째 시도에서 고치고 검토합니다
                 fell_back = False
                 if companion:
                     rejected = scene if companion_feedback and scene is not None else None
@@ -3464,7 +3473,8 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                     continue
                 if companion and not finding["identity_matches"]:
                     raise ValueError(f"촬영한 사진의 상품이 원본과 다릅니다. {finding['identity_observation']}")
-                if attempt:
+                if attempt and not patch_after_dropped_companion(finding, message, attempt, dropped_companion,
+                                                                 cue_before_patch is not None):
                     if not finding["identity_matches"]:
                         raise ValueError(f"촬영한 사진의 상품이 원본과 다릅니다. {finding['identity_observation']}")
                     if not finding["message_supported"]:
