@@ -1,6 +1,7 @@
 """포스터의 구도를 먼저 정하고 그림과 글자를 별도 레이어로 만듭니다."""
 
 import argparse
+import itertools
 import json
 import re
 from math import ceil, floor, sqrt
@@ -3033,16 +3034,20 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                 placement_box = pixel_box(subject_box or [0, 0, 100, 100], picture_size)
                 guide = place_camera_view(moved_view, source_mask.getbbox(), photo.size, picture_size, placement_box)
                 guide.save(result / "viewpoint.png")
+            # 다시 찍을 때마다 시드를 바꿉니다. 같은 시드는 고친 지시문에도 같은 얼룩을 같은 자리에 다시 그립니다(버블티 11차).
+            shots = itertools.count()
             if staged_view is not None or moved_view is not None:
                 original = ImageOps.contain(photo, (640, 640), Image.Resampling.LANCZOS)
 
                 def photograph(instruction):
-                    return model.edit_with_reference(original, guide, instruction, generation["seed"], generation["steps"])
+                    return model.edit_with_reference(original, guide, instruction, generation["seed"] + next(shots),
+                                                     generation["steps"])
             else:
                 reference = product_reference(photo, effective, render_size, subject_box, answer.get("source_crop"))
 
                 def photograph(instruction):
-                    return model.edit(reference, instruction, generation["seed"], generation["steps"], size=render_size)
+                    return model.edit(reference, instruction, generation["seed"] + next(shots), generation["steps"],
+                                      size=render_size)
 
             approved_detail = on_gray(effective) if detail_shot and effective is not None else None
             reshot_action = False

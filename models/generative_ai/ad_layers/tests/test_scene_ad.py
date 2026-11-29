@@ -588,6 +588,7 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
             assert "부드러운 아침" not in prompt
             if exercise_cue_retry and "ad_photo_cue_check" in calls:
                 assert prompt.startswith(f"Priority reshoot correction, replacing any conflicting placement instruction: {cue_correction}")
+                assert seed == scene_ad.load_settings()["generation"]["seed"] + 1  # 같은 얼룩이 다시 나오지 않게 시드를 바꿉니다
             if reject_identity and "ad_photo_cue_check" in calls:
                 assert "Restore the original amber glass bottle." in prompt
             assert (cue in prompt) is not legacy_photo
