@@ -526,7 +526,7 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     legacy_photo = False
     repair_message = False
     repair_scene_message = False
-    reject_patch = False
+    reject_patch = miniature_secondary = False
     reject_reshoot = False
     scene_box = [50, 0, 30, 30]
     scene_cue = "A small lamp sits fully in frame beside the bottle."
@@ -648,6 +648,12 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
                 if reject_patch:
                     return '{"accepted":false,"observation":"조명이 미니어처처럼 작습니다"}'
                 return '{"accepted":true,"observation":"새 조명이 주변과 자연스럽게 이어집니다"}'
+            if step == "ad_companion_geometry":
+                data = json.loads(prompt.split("Input JSON follows:\n", 1)[1])
+                assert data["companion"]["object"] == "a small lamp" and len(images) == 2
+                if miniature_secondary:
+                    return '{"finding":"too_small","observation":"조명이 병보다 훨씬 작은 미니어처입니다"}'
+                return '{"finding":"natural","observation":"조명이 병 옆에서 자연스러운 크기입니다"}'
             if step == "ad_plan":
                 return '{"message":"아침에 쓰는 세럼", "evidence":"입력 상품 정보"}'
             if step == "ad_direction":
@@ -853,7 +859,7 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     calls.clear()
     corrected_scene = scene_ad.make_scene_ad(photo, fields, "", models, tmp_path / "scene-corrected", proposal=layout)
     assert calls == ["render", "qwen", "ad_photo_cue_check", "qwen-retouch", "ad_photo_cue_check",
-                     "ad_photo_patch_check", "ad_photo_regions"]
+                     "ad_photo_patch_check", "ad_companion_geometry", "ad_photo_regions"]
     assert [check["message_supported"] for check in corrected_scene["photo_cue_checks"]] == [False, True]
     # 사진이 화면 전체를 덮으므로 글자색은 새 사진에 맞춰 다시 고를 수 있습니다. 문구와 자리는 그대로입니다.
     def uncolored(texts):
@@ -869,6 +875,13 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     assert calls == ["render", "qwen", "ad_photo_cue_check", "qwen-retouch", "ad_photo_cue_check",
                      "ad_photo_patch_check"]
     reject_patch = False
+    # 부분 수정 검토를 통과해도 덧붙인 소품이 미니어처면 거절합니다(케이크 21차: 케이크 옆 작은 커피 잔).
+    miniature_secondary = True
+    calls.clear()
+    with pytest.raises(ValueError, match="사진이 광고 문구를 뒷받침하지 않습니다. 램프가 보이지 않습니다"):
+        scene_ad.make_scene_ad(photo, fields, "", models, tmp_path / "scene-miniature", proposal=layout)
+    assert calls[-2:] == ["ad_photo_patch_check", "ad_companion_geometry"]
+    miniature_secondary = False
     # 부분 수정 사진이 일반 검토에서 떨어져도 수정 전 사진과 첫 검토로 돌아갑니다(치킨 19차).
     reject_reshoot = True
     calls.clear()

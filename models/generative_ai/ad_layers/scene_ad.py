@@ -3387,7 +3387,19 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                                             "planned_scale": companion_scale if companion else None},
                                            [to_float(original_scene), to_float(scene), to_float(scene.crop(patch_bounds))])
                         finding["scene_patch_review"] = required_text(repair, "observation", "사진 부분 수정 검토")
-                        if repair.get("accepted") is not True:
+                        accepted = repair.get("accepted") is True
+                        if accepted and secondary_object and not companion:
+                            # 문구를 위해 덧붙인 소품도 삽입 소품처럼 실제 크기를 따로 봅니다(케이크 21차: 부분 수정
+                            # 검토는 통과했지만 커피 잔이 케이크 옆 미니어처였습니다).
+                            sized = ask_stage(ai, "ad_companion_geometry", COMPANION_GEOMETRY,
+                                              {"companion": {"object": secondary_object, "cue": photo_cue},
+                                               "pairing_intent": {"headline": copy["headline"]}},
+                                              [to_float(scene), to_float(scene.crop(patch_bounds))])
+                            finding["secondary_scale"] = required_text(sized, "observation", "덧붙인 소품의 크기 검토")
+                            if sized.get("finding") != "natural":
+                                accepted = False
+                                finding["scene_patch_review"] = finding["secondary_scale"]
+                        if not accepted:
                             if companion and not attempt:
                                 companion_feedback = finding["scene_patch_review"]
                                 continue
