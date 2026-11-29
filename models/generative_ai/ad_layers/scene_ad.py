@@ -622,7 +622,7 @@ def layout_texts(answer, copy, canvas_size, fonts):
 
 
 def clear_copy_from_subject(subject, boxes, gap=3, tolerance=0.1):
-    """상품 자리가 글자 상자들을 크게 덮으면, 상품 면적이 가장 많이 남는 쪽(위·아래·왼쪽·오른쪽)으로 잘라
+    """상품 자리가 글자(또는 소품) 상자들을 크게 덮으면, 상품 면적이 가장 많이 남는 쪽(위·아래·왼쪽·오른쪽)으로 잘라
     글자 자리를 비웁니다. 사진은 상품 자리대로 그려지므로, 겹친 채로 두면 글자 놓을 빈 자리가 사라집니다."""
     texts = [box for box in boxes.values() if isinstance(box, list) and len(box) == 4]
     if not texts:
@@ -2933,6 +2933,10 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                 try:
                     lettering = rendered_text_bounds(layout, result)
                     companion = planned_companion(direction, artwork, None, size, lettering)
+                    if answer.get("subject_box"):
+                        # 사진은 상품 자리대로 그려지므로, 소품 자리와 겹치면 상품 자리를 줄여 미리 비워 둡니다.
+                        answer["subject_box"] = clear_copy_from_subject(answer["subject_box"],
+                                                                        {"companion": companion["box"]})
                     break
                 except ValueError as error:
                     if direction_attempt:

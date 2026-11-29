@@ -1411,3 +1411,8 @@ def test_an_intentional_cut_must_touch_the_frame_edge_instead_of_floating():
     assert scene_ad.floating_cuts(detail, design | {"source_crop": None}) == []
     with pytest.raises(ValueError, match="잘린 면"):
         scene_ad.check_cut_edges(detail, design)
+
+
+def test_subject_box_also_gives_way_to_a_planned_companion():
+    # 비빔밥: 그릇 자리(위 13~78%)가 반찬 자리(63~83%)를 덮으면 그릇 자리를 반찬 위까지로 줄입니다.
+    assert scene_ad.clear_copy_from_subject([0, 13, 100, 65], {"companion": [5, 63, 52, 20]}) == [0, 13, 100, 47]
