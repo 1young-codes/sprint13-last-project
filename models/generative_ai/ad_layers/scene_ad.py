@@ -3243,7 +3243,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
             # 글자 크기·위치·색은 완성 사진의 빈 자리에서 서체 체계로 다시 계산합니다(typeset.py).
             from .typeset import apply_typeset
 
-            layout = apply_typeset(layout | {"fields": fields}, result, ai)
+            layout = apply_typeset(layout | {"fields": fields, "design": answer}, result, ai)
         layout.update(fields=fields, brief=brief, design=answer, scene_prompt=prompt, preview=preview,
                       final_review_reason=final_review_reason)
         if art_plan:

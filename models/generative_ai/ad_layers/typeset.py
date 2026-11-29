@@ -216,13 +216,14 @@ def palette_inks(base: np.ndarray) -> dict:
     return {"light": tuple(int(v) for v in tinted_light.round()), "dark": tuple(int(v) for v in tinted_dark.round())}
 
 
-def ink(base: np.ndarray, box, inks: dict, fixed: str | None = None) -> tuple[str, bool]:
-    """글자 밑 사진에서 더 잘 읽히는 쪽(밝은 글자/어두운 글자)과 그림자가 필요한지."""
+def ink(base: np.ndarray, box, inks: dict, fixed: str | None = None, prefer: str | None = None) -> tuple[str, bool]:
+    """글자 밑 사진에서 더 잘 읽히는 쪽(밝은 글자/어두운 글자)과 그림자가 필요한지.
+    prefer 색도 충분히 읽히면(대비 3 이상) 그 색을 써서 묶음끼리 글자색이 갈라지지 않게 합니다."""
     x0, y0, x1, y1 = (round(v) for v in box)
     under = relative_luminance(base[max(0, y0):y1, max(0, x0):x1].reshape(-1, 3).astype(np.float32))
     scores = {name: np.median(contrast(relative_luminance(np.array(rgb, np.float32)), under))
               for name, rgb in inks.items()}
-    name = fixed or max(scores, key=scores.get)
+    name = fixed or (prefer if prefer and scores[prefer] >= 3.0 else max(scores, key=scores.get))
     weak = np.percentile(contrast(relative_luminance(np.array(inks[name], np.float32)), under), 10) < 3.0
     return name, bool(weak)
 
@@ -381,7 +382,7 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
     info_y, info_x0, info_x1, info_align = ((top + best["head_height"] + best["size"] * rule["info_gap"], x0, x1, align)
                                             if stacked else best["info_at"])
     head_tone, head_weak = ink(pixels, (x0, top, x1, top + best["head_height"]), inks)
-    info_tone, info_weak = ink(pixels, (info_x0, info_y, info_x1, info_y + info_h), inks)
+    info_tone, info_weak = ink(pixels, (info_x0, info_y, info_x1, info_y + info_h), inks, prefer=head_tone)
 
     def layer(role, text, size, style, line_height, y, weight=None, alpha=1.0):
         font_weight = weight or style.get("weight", fonts[style["font"]]["weight"])
