@@ -23,3 +23,11 @@ def test_evaluation_flags_a_narrow_headline_and_type_over_the_product(tmp_path):
     result = evaluate_ads.evaluate(tmp_path)
     assert result["head_width"] == 0.3 and result["worst_contrast"] > 3
     assert result["covered_px"] > 0 and set(result["failed"]) == {"head_width", "clear_of_product"}
+
+
+def test_a_narrow_but_very_large_headline_still_passes(tmp_path):
+    test_evaluation_flags_a_narrow_headline_and_type_over_the_product(tmp_path)
+    layout = evaluate_ads.load_layout(tmp_path)
+    layout["texts"][0]["lines"][0]["max_font_size"] = 30  # 높이 200의 15%
+    save_layout(layout, tmp_path)
+    assert evaluate_ads.evaluate(tmp_path)["failed"] == ["clear_of_product"]

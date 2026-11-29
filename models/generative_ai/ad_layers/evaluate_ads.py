@@ -1,6 +1,7 @@
 """완성 광고 폴더를 목표 광고에서 뽑은 기준으로 잽니다.
 
-목표 광고 8장(제목 폭 55~85%, 글자 뒤 균일한 면, 사진이 화면 전체)을 분해해 얻은 기준입니다.
+목표 광고 8장(제목 폭 55~85%, 또는 은행 광고처럼 폭은 좁아도 글자가 아주 큼, 글자 뒤 균일한 면,
+사진이 화면 전체)을 분해해 얻은 기준입니다.
     python -m models.generative_ai.ad_layers.evaluate_ads <광고 폴더>...
 """
 
@@ -14,6 +15,7 @@ from .layers import compose, load_layout
 from .typeset import contrast, relative_luminance, subject_mask
 
 HEADLINE_WIDTH = 0.45   # 광고 하나의 제목 폭 하한(목표 광고 최솟값 근처)
+HEADLINE_SIZE = 0.11    # 폭이 좁아도 이만큼(캔버스 높이 대비) 큰 글자면 제목이 충분히 셉니다
 MEDIAN_WIDTH = 0.55     # 여러 광고 제목 폭 중앙값의 하한
 LINE_CONTRAST = 3.0     # 줄마다 글자색과 바로 밑 배경의 대비 중앙값 하한
 
@@ -49,10 +51,11 @@ def evaluate(folder: Path) -> dict:
                                        relative_luminance(under.reshape(-1, 3).astype(np.float32))))
             worst = min(worst, float(value))
     full_bleed = art["x"] <= 0 and art["y"] <= 0 and art["x"] + art["w"] >= width and art["y"] + art["h"] >= height
-    checks = {"head_width": head_width >= HEADLINE_WIDTH, "contrast": worst >= LINE_CONTRAST,
+    head_size = max(line.get("max_font_size", 0) for line in heads) / height
+    checks = {"head_width": head_width >= HEADLINE_WIDTH or head_size >= HEADLINE_SIZE, "contrast": worst >= LINE_CONTRAST,
               "clear_of_product": covered == 0, "full_bleed": full_bleed and not layout.get("graphic")}
     return {"name": folder.name, "head_width": round(head_width, 2),
-            "head_size": round(max(line.get("max_font_size", 0) for line in heads) / height, 3),
+            "head_size": round(head_size, 3),
             "worst_contrast": round(worst, 2), "covered_px": covered, "passed": all(checks.values()),
             "failed": [key for key, ok in checks.items() if not ok]}
 
