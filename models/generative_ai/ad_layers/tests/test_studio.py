@@ -161,7 +161,7 @@ def test_observe_search_edit_and_select_the_best_version(tmp_path, draft, monkey
 def test_native_format_reuses_approved_copy_and_publishes_only_after_review(
         tmp_path, draft, monkeypatch, staged, ready, same_piece):
     folder, fields = draft
-    monkeypatch.setattr(scene_ad, "subject_drift", lambda mask, box: 0.0)  # 가짜 마스크는 상품 자리와 무관합니다
+    monkeypatch.setattr(scene_ad, "room_for_headline", lambda *args: True)  # 제목 자리 측정은 test_typeset.py에서 봅니다
 
     def render_native(texts, size, output):
         for text in texts:

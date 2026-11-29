@@ -3293,18 +3293,26 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                         check, message, finding = review_photo(scene)
                         matches = finding["visible"] and finding["identity_matches"] and finding["message_supported"]
                 drift_note = None
-                if (not attempt and not companion and patch_bounds is None and subject_box
-                        and staged_view is None and moved_view is None):
+                if not attempt and not companion and patch_bounds is None and staged_view is None and moved_view is None:
                     mask = find_foreground(scene, models["mask"], threshold)
-                    drift = subject_drift(mask, subject_box)
-                    if drift > 6 and not room_for_headline(scene, mask, copy, fields):
-                        # 사진 모델이 상품을 계획보다 크게 그려 글자 자리를 덮으면(치킨·버블티 12차) 다시 찍을 때 자리를
-                        # 알려 줍니다. 다른 이유로 다시 찍을 때도 함께 넣습니다(버블티 13차). 두 번째 사진은 그대로 받습니다.
-                        x, y, w, h = subject_box
-                        finding["subject_drift"] = round(drift, 1)
-                        drift_note = (f"The product was drawn larger than planned and spread into the copy area. Keep the "
-                                      f"whole product inside {x}% to {x + w}% across and {y}% to {y + h}% down, at the "
-                                      "reference's scale, and leave the rest of the surface empty.")
+                    if not room_for_headline(scene, mask, copy, fields):
+                        # 이 사진에 제목을 앉혀도 목표 광고 기준(폭 45% 또는 글자 11%)에 못 미치면 다시 찍습니다.
+                        # 상품이 계획보다 커졌으면(치킨·버블티 12차) 상품 자리를, 아니면 소품이 글자 자리를 채운 것이므로
+                        # (세럼 13차: 수건·비누 접시) 그 자리를 비우라고 알려 줍니다. 두 번째 사진은 그대로 받습니다.
+                        drift = subject_drift(mask, subject_box) if subject_box else 0.0
+                        finding["headline_room"] = False
+                        if drift > 6:
+                            x, y, w, h = subject_box
+                            finding["subject_drift"] = round(drift, 1)
+                            drift_note = (f"The product was drawn larger than planned and spread into the copy area. Keep "
+                                          f"the whole product inside {x}% to {x + w}% across and {y}% to {y + h}% down, at "
+                                          "the reference's scale, and leave the rest of the surface empty.")
+                        else:
+                            head = answer["boxes"]["headline"]
+                            edge = "top" if head[1] + head[3] / 2 < 50 else "bottom"
+                            drift_note = (f"Keep a full-width area along the {edge} edge, about a third of the frame "
+                                          "tall, as one plain, evenly lit, untextured surface with no props, so the "
+                                          "headline can be set large there.")
                 if matches and not finding["stray_writing"] and drift_note:
                     check = check | {"reposition": False, "correction": drift_note}
                     matches = False

@@ -507,7 +507,7 @@ def test_source_framing_keeps_whole_when_detail_loses_the_subject(monkeypatch, f
 def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkeypatch):
     # 최종 글자 배치는 test_typeset.py에서 확인합니다. 여기서는 사진 흐름만 봅니다.
     monkeypatch.setattr(typeset, "apply_typeset", lambda layout, folder, ai, choice=None: layout)
-    monkeypatch.setattr(scene_ad, "subject_drift", lambda mask, box: 0.0)  # 가짜 마스크는 상품 자리와 무관합니다
+    monkeypatch.setattr(scene_ad, "room_for_headline", lambda *args: True)  # 제목 자리 측정은 test_typeset.py에서 봅니다
     calls = []
     photo = Image.new("RGB", (70, 60), "orange")
     reference = Image.new("RGB", (70, 60), "white")
