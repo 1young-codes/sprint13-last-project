@@ -741,7 +741,8 @@ def fit_companion_patch(patch, mask, target_size=None):
     if x == 0 or y == 0 or right == width or bottom == height:
         return None
     object_width, object_height = right - x, bottom - y
-    scale_limit = min(2, 0.80 * width / object_width, 0.80 * height / object_height)
+    # 아래 여백 검사(사방 1/8 이상)는 영역의 75%까지만 허용하므로, 반올림 여유를 두고 72%까지만 키웁니다(케이크 12차).
+    scale_limit = min(2, 0.72 * width / object_width, 0.72 * height / object_height)
     if target_size:
         horizontal = target_size[0] / object_width
         vertical = target_size[1] / object_height
@@ -3171,10 +3172,17 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                                                            models["mask"], to_float(patch)) > threshold,
                                                        target_size=target_size)
                         except ValueError as error:
-                            if attempt:
-                                raise
-                            scene, companion_feedback = None, str(error)
-                            continue
+                            if not attempt:
+                                scene, companion_feedback = None, str(error)
+                                continue
+                            # 두 번째 삽입도 크기를 못 맞추면 광고를 버리지 않고 소품 자리가 없을 때처럼 진행합니다(케이크 12차).
+                            if sized_only is not None:
+                                scene, patch_bounds, companion, geometry = sized_only
+                            else:
+                                scene, patch_bounds, secondary_object = base_scene, None, None
+                                companion, geometry, dropped_companion = None, None, True
+                            fell_back = True
+                    if not fell_back:
                         reviewed_scale = companion_scale
                         natural, geometry, companion_scale = review_companion_geometry(
                             ai, scene, protected, patch_bounds, companion, pairing_intent, companion_scale)

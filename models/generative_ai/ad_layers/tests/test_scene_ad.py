@@ -1429,3 +1429,15 @@ def test_invalid_per_line_headline_boxes_fall_back_to_one_headline_box():
     layer = scene_ad.layout_texts({"boxes": boxes, "styles": {"headline": style, "product_name": support,
                                                              "price": support}}, copy, (1024, 1024), ["noto_sans_kr"])
     assert "lines" not in layer[0] and layer[0]["file"] == "text_headline.png"
+
+
+def test_companion_grown_to_its_target_keeps_the_margin_the_fit_requires():
+    # 케이크 12차: 목표 크기까지 키우면 여백 검사에 걸려 크기 맞춤을 포기했습니다.
+    patch = Image.new("RGB", (501, 359), "white")
+    mask = np.zeros((359, 501), bool)
+    mask[86:263, 112:334] = True
+    fitted = scene_ad.fit_companion_patch(patch, mask, (358, 256))
+    assert fitted is not None
+    box = Image.fromarray(fitted[1]).getbbox()
+    width, height = box[2] - box[0], box[3] - box[1]
+    assert 0.8 * 358 <= width <= 1.25 * 358 and 0.8 * 256 <= height <= 1.25 * 256
