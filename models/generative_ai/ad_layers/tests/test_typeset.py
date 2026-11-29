@@ -87,3 +87,4 @@ def test_small_info_type_leaves_the_headline_ink_when_it_reads_below_small_text_
     inks = {"light": (250, 246, 240), "dark": (32, 20, 12)}
     assert typeset.ink(base, (0, 0, 40, 40), inks)[0] == "light"
     assert typeset.ink(base, (0, 0, 40, 40), inks, prefer="dark")[0] == "light"
+

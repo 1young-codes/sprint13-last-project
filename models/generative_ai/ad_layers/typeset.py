@@ -288,14 +288,17 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
     lum = relative_luminance(pixels[::step, ::step].astype(np.float32))
     ink_lum = {name: relative_luminance(np.array(rgb, np.float32)) for name, rgb in inks.items()}
 
-    def legibility(rects):
-        """한 가지 글자색으로 묶음의 모든 줄이 읽히는 정도(0.3~1). 대비 4.5 이상이면 1입니다.
-        줄마다 그 줄이 실제로 덮는 폭에서 밝기의 중앙값과 대비를 재고, 가장 나쁜 줄을 봅니다.
-        위는 어둡고 아래는 밝은 자리처럼 어느 색도 모든 줄에서 읽히지 않으면 낮아집니다."""
-        def line(value, bx0, by0, bx1, by1):
+    def worst_line(value, rects):
+        """한 글자색으로 줄마다 그 줄이 실제로 덮는 폭의 대비(중앙값)를 재서 가장 나쁜 줄의 값."""
+        def line(bx0, by0, bx1, by1):
             region = lum[max(0, round(by0 / step)):round(by1 / step) + 1, max(0, round(bx0 / step)):round(bx1 / step) + 1]
             return float(np.median(contrast(value, region))) if region.size else 21.0
-        worst = max(min(line(value, *rect) for rect in rects) for value in ink_lum.values())
+        return min(line(*rect) for rect in rects)
+
+    def legibility(rects):
+        """한 가지 글자색으로 묶음의 모든 줄이 읽히는 정도(0.3~1). 대비 4.5 이상이면 1입니다.
+        위는 어둡고 아래는 밝은 자리처럼 어느 색도 모든 줄에서 읽히지 않으면 낮아집니다."""
+        worst = max(worst_line(value, rects) for value in ink_lum.values())
         return float(np.clip(worst / 4.5, 0.3, 1.0))
 
     best = in_plan = None
@@ -373,6 +376,7 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
                              * legibility(rects)
                              * (1 - 0.04 * (len(option) - 1)) * (1 - 0.04 * (layout["rows"] - 1)) * balance)
                     found = {"score": score, "zone": zone, "lines": option, "box": (x0, y0, x1, y1),
+                             "head_rects": rects[:-1] if together else rects,
                              "info_at": info_at, "rows": layout["rows"], "info_w": layout["info"]} | fitted
                     if best is None or score > best["score"]:
                         best = found
@@ -395,7 +399,10 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
     info_h = info * 1.3 * rows
     info_y, info_x0, info_x1, info_align = ((top + best["head_height"] + best["size"] * rule["info_gap"], x0, x1, align)
                                             if stacked else best["info_at"])
-    head_tone, head_weak = ink(pixels, (x0, top, x1, top + best["head_height"]), inks)
+    # 제목 색은 영역 전체가 아니라 줄마다 실제로 덮는 폭에서 가장 나쁜 줄이 가장 잘 읽히는 색입니다
+    # (향초: 왼쪽 정렬 제목인데 영역 오른쪽의 밝은 벽까지 섞여 어두운 글자가 대비 3으로 찍혔습니다).
+    head_tone = max(inks, key=lambda name: worst_line(ink_lum[name], best["head_rects"]))
+    _, head_weak = ink(pixels, (x0, top, x1, top + best["head_height"]), inks, head_tone)
     info_tone, info_weak = ink(pixels, (info_x0, info_y, info_x1, info_y + info_h), inks, prefer=head_tone)
 
     def layer(role, text, size, style, line_height, y, weight=None, alpha=1.0):
