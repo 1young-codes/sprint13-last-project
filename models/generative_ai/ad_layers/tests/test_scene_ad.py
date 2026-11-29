@@ -1443,10 +1443,12 @@ def test_companion_grown_to_its_target_keeps_the_margin_the_fit_requires():
     assert 0.8 * 358 <= width <= 1.25 * 358 and 0.8 * 256 <= height <= 1.25 * 256
 
 
-def test_subject_drift_measures_product_spread_outside_its_planned_box():
-    mask = np.zeros((100, 100), bool)
-    mask[35:83, 26:74] = True  # 계획대로
+def test_subject_drift_measures_how_far_the_product_pushes_past_its_planned_box():
+    mask = np.zeros((200, 200), bool)
+    mask[70:166, 52:148] = True  # 계획대로
     assert scene_ad.subject_drift(mask, [16, 35, 68, 48]) == 0
     mask[:] = False
-    mask[21:80, 22:81] = True  # 치킨 12차처럼 크게, 위로 번짐
-    assert scene_ad.subject_drift(mask, [16, 35, 68, 48]) > 0.15
+    mask[50:168, 42:160] = True  # 치킨 13차: 그릇 위 끝이 37%에서 25%로 올라와 글자 자리를 줄임
+    assert scene_ad.subject_drift(mask, [17, 37, 66, 48]) == 12
+    mask[10, 10] = True  # 작은 얼룩은 세지 않습니다
+    assert scene_ad.subject_drift(mask, [17, 37, 66, 48]) == 12

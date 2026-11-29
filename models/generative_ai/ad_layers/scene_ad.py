@@ -380,6 +380,8 @@ Do not require a person, hand or body part for it unless the headline or message
 The product itself, including how many pieces of it appear, comes from the original photo and must not change.
 A sales unit or pack size in product_facts (such as 2마리 or 6개입) is a selling fact, not a count to show.
 Never require a different number of product pieces than the photograph shows.
+A usage example or serving suggestion in product_facts (such as 소금구이로 저녁 반찬) tells how buyers use the
+product later. Do not require the photo to show that later preparation unless the headline itself names it.
 Return message_supported (boolean) and message_observation (one Korean sentence). If false, return repair_kind
 (action or scene), corrected_photo_cue (one visible requirement), correction (a complete corrected scene), and
 reposition (boolean). Set reposition to true only if the main product itself must change its framing or pose.
@@ -719,15 +721,28 @@ def photo_review_details(scene):
             for y in (0, height - crop_height) for x in (0, width - crop_width)]
 
 
-def subject_drift(mask, box, tolerance=3):
-    """상품 픽셀 중 계획한 상품 자리(사진 기준 %, 여유 tolerance%) 밖으로 나간 비율."""
+def subject_drift(mask, box):
+    """상품이 계획한 상품 자리(사진 기준 %) 밖으로 가장 멀리 나간 거리(%). 작은 얼룩은 세지 않습니다."""
     mask = np.asarray(mask, bool)
     height, width = mask.shape
+    cols = np.nonzero(mask.sum(0) > 0.005 * height)[0]
+    rows = np.nonzero(mask.sum(1) > 0.005 * width)[0]
+    if not len(rows) or not len(cols):
+        return 0.0
     x, y, w, h = box
-    inside = mask[max(0, floor((y - tolerance) * height / 100)):ceil((y + h + tolerance) * height / 100),
-                  max(0, floor((x - tolerance) * width / 100)):ceil((x + w + tolerance) * width / 100)].sum()
-    total = mask.sum()
-    return float(1 - inside / total) if total else 0.0
+    left, right = 100 * cols[0] / width, 100 * (cols[-1] + 1) / width
+    top, bottom = 100 * rows[0] / height, 100 * (rows[-1] + 1) / height
+    return float(max(x - left, y - top, right - (x + w), bottom - (y + h), 0))
+
+
+def room_for_headline(scene, mask, copy, fields):
+    """번진 상품을 피해 제목을 앉혀도 목표 광고 기준(폭 45% 또는 글자 11%)에 닿는지. 닿으면 다시 찍지 않습니다."""
+    from .evaluate_ads import HEADLINE_SIZE, HEADLINE_WIDTH
+    from .typeset import headline_room
+
+    width, size = headline_room(scene, np.asarray(mask, bool), copy["headline"], fields["product_name"],
+                                f"{fields['price_krw']:,}원")
+    return width >= HEADLINE_WIDTH or size >= HEADLINE_SIZE
 
 
 def remove_photo_writing(scene, foreground, mark):
@@ -3280,12 +3295,13 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                 drift_note = None
                 if (not attempt and not companion and patch_bounds is None and subject_box
                         and staged_view is None and moved_view is None):
-                    drift = subject_drift(find_foreground(scene, models["mask"], threshold), subject_box)
-                    if drift > 0.15:
+                    mask = find_foreground(scene, models["mask"], threshold)
+                    drift = subject_drift(mask, subject_box)
+                    if drift > 6 and not room_for_headline(scene, mask, copy, fields):
                         # 사진 모델이 상품을 계획보다 크게 그려 글자 자리를 덮으면(치킨·버블티 12차) 다시 찍을 때 자리를
                         # 알려 줍니다. 다른 이유로 다시 찍을 때도 함께 넣습니다(버블티 13차). 두 번째 사진은 그대로 받습니다.
                         x, y, w, h = subject_box
-                        finding["subject_drift"] = round(drift, 2)
+                        finding["subject_drift"] = round(drift, 1)
                         drift_note = (f"The product was drawn larger than planned and spread into the copy area. Keep the "
                                       f"whole product inside {x}% to {x + w}% across and {y}% to {y + h}% down, at the "
                                       "reference's scale, and leave the rest of the surface empty.")

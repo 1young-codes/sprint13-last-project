@@ -516,6 +516,17 @@ def type_space(headline: str, product_name: str, price: str, size: tuple[int, in
             "info_line": {"height": pct(info * 1.3 + edge, height), "width": pct((name_w + 0.6 + price_w) * info, width)}}
 
 
+
+def headline_room(base: Image.Image, subject: np.ndarray, headline: str, product_name: str, price: str) -> tuple[float, float]:
+    """이 사진에 제목을 도입 문구 없이 앉혔을 때의 (제목 폭, 글자 크기)를 캔버스 폭·높이 대비로 돌려줍니다."""
+    copy = {"lead": "", "punch": headline, "product_name": product_name, "price": price}
+    try:
+        texts, chosen = typeset(base, subject, copy, "bold")
+    except ValueError:
+        return 0.0, 0.0
+    heads = [text for text in texts if text["role"].startswith("headline_")]
+    width, height = base.size
+    return max(text["w"] - 2 * text.get("pad", 0) for text in heads) / width, chosen["headline_px"] / height
 def choose_tone(ai, base: Image.Image, headline: str, product: str) -> dict:
     """언어모델이 서체 분위기와 제목 나누기를 고릅니다. 나눈 문구가 원문과 다르면 나누지 않습니다."""
     from ..photo_retouch.interpret import parse_json
@@ -577,6 +588,16 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
             if inside:
                 subject[edge] = True
     texts, placed = typeset(base, subject, copy, choice["tone"], intent)
+    from .evaluate_ads import HEADLINE_SIZE
+
+    if copy["lead"] and placed["headline_px"] < HEADLINE_SIZE * height:
+        # 작은 도입 문구 때문에 제목이 기준보다 작아지면(치킨 13차 8.1%), 도입 문구를 제목 첫 줄로 올려 봅니다.
+        # 도입 문구와 제목의 경계는 언어모델이 고른 의미 단위라 그 자리에서 줄을 바꿉니다.
+        whole = copy | {"lead": "", "punch": headline, "break_after": len(copy["lead"].split())}
+        whole_texts, whole_placed = typeset(base, subject, whole, choice["tone"], intent)
+        if whole_placed["headline_px"] > placed["headline_px"]:
+            texts, placed = whole_texts, whole_placed
+            choice = choice | {"lead": "", "punch": headline, "break_after": whole["break_after"]}
     for old in folder.glob("text_*.png"):
         old.unlink()
     render_texts(texts, tuple(layout["size"]), folder)

@@ -117,3 +117,35 @@ def test_tone_choice_keeps_only_a_valid_break():
     answer = {"tone": "elegant", "lead": "", "punch": "은은한 우디 향의 저녁", "reason": "."}
     assert typeset.choose_tone(ToneAI(answer | {"break_after": 1}), base, "은은한 우디 향의 저녁", "향초")["break_after"] == 1
     assert typeset.choose_tone(ToneAI(answer | {"break_after": 4}), base, "은은한 우디 향의 저녁", "향초")["break_after"] is None
+
+
+def test_headline_room_shrinks_when_the_product_fills_the_frame(monkeypatch):
+    # 치킨 13차처럼 상품이 위 25%까지 올라오면 제목이 작아집니다. 사진 단계는 이 값으로 다시 찍을지 정합니다.
+    monkeypatch.setattr(typeset, "measure", fake_measure)
+    base = Image.new("RGB", (1000, 1000), (40, 30, 25))
+    planned, grown = np.zeros((1000, 1000), bool), np.zeros((1000, 1000), bool)
+    planned[370:850, 170:830] = True
+    grown[250:850, 210:800] = True
+    roomy = typeset.headline_room(base, planned, "양념 듬뿍 치킨", "양념치킨", "21,000원")
+    tight = typeset.headline_room(base, grown, "양념 듬뿍 치킨", "양념치킨", "21,000원")
+    assert tight[1] < roomy[1]
+
+
+def test_a_lead_that_shrinks_the_headline_below_the_bar_joins_the_headline(tmp_path, monkeypatch):
+    # 치킨 13차: "달콤매콤"을 작은 도입 문구로 떼자 제목이 8.1%였고, 한 제목으로 올리면 기준을 넘습니다.
+    monkeypatch.setattr(typeset, "measure", fake_measure)
+    monkeypatch.setattr(typeset, "render_texts", lambda texts, size, folder: None)
+    Image.new("RGB", (1000, 1000), (40, 30, 25)).save(tmp_path / "scene.png")
+    mask = np.zeros((1000, 1000), np.uint8)
+    mask[250:850, 210:800] = 255
+    Image.fromarray(mask).save(tmp_path / "foreground.png")
+    layout = {"size": [1000, 1000], "background": {"file": "scene.png"}, "texts": [],
+              "artwork": {"file": "scene.png", "x": 0, "y": 0, "w": 1000, "h": 1000},
+              "fields": {"headline": "달콤매콤 양념 듬뿍", "product_name": "양념치킨", "price_krw": 21000}}
+    choice = {"tone": "bold", "lead": "달콤매콤", "punch": "양념 듬뿍"}
+    copy = {"lead": "달콤매콤", "punch": "양념 듬뿍", "product_name": "양념치킨", "price": "21,000원"}
+    _, with_lead = typeset.typeset(Image.new("RGB", (1000, 1000), (40, 30, 25)), mask > 0, copy, "bold")
+    assert with_lead["headline_px"] < 110  # 도입 문구를 떼면 기준(11%)보다 작습니다
+    result = typeset.apply_typeset(layout, tmp_path, choice=choice)["typeset"]
+    assert result["lead"] == "" and result["lines"] in (["달콤매콤", "양념 듬뿍"], ["달콤매콤 양념 듬뿍"])
+    assert result["headline_px"] > with_lead["headline_px"]
