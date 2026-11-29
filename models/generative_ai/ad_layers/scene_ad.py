@@ -3094,6 +3094,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
             companion_feedback = None
             sized_only = None  # 크기만 조금 어긋난 첫 소품 삽입(사진, 영역, 소품, 검토 문장)
             dropped_companion = False  # 소품을 끝내 놓지 못해 상품 사진만 쓰는지
+            first_photo = None  # 상품이 원본과 맞았던 첫 사진(사진, 검토, 문구 검토, 판정)
             if companion:
                 base_scene = ImageOps.fit(photograph(prompt).convert("RGB"), picture_size, Image.Resampling.LANCZOS)
                 protected = find_foreground(base_scene, models["mask"], threshold)
@@ -3178,6 +3179,14 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                     scene = repair_scene_patch(model, original_scene, patch_bounds, prompt, generation,
                                                secondary_object=secondary_object, foreground=protected)
                 check, message, finding = review_photo(scene)
+                if attempt and not finding["identity_matches"] and first_photo is not None:
+                    # 다시 찍은 사진이 상품을 바꿨으면(고등어 세 마리가 네 마리로), 상품이 맞았던 첫 사진으로 돌아가
+                    # 아래 문구 조정 단계가 제목을 그 사진에 맞추게 합니다.
+                    scene, check, message, finding = first_photo
+                    patch_bounds = None
+                if (not attempt and not companion and finding["visible"] and finding["identity_matches"]
+                        and not finding["stray_writing"] and not blocking_distraction(check)):
+                    first_photo = (scene, check, message, finding)
                 if companion:
                     finding["companion_geometry"] = geometry
                 # 마지막 시도에서는 실패하는 대신, 상품이 맞는 사진에 맞춰 문구를 고칩니다.
