@@ -1508,3 +1508,15 @@ def test_subject_drift_measures_how_far_the_product_pushes_past_its_planned_box(
 def test_copy_follows_the_photo_after_the_companion_is_given_up(visible, attempt, dropped, expected):
     finding = {"visible": visible, "identity_matches": True, "message_supported": False, "stray_writing": None}
     assert scene_ad.copy_can_follow_photo(finding, attempt, dropped, None) is expected
+
+
+def test_guide_leak_measures_flat_reference_gray_but_not_a_textured_gray_wall():
+    # 버블티 18차: 크림색 배경을 지시했는데 위쪽 절반에 배치용 회색 기준이 그대로 남았습니다.
+    rng = np.random.default_rng(0)
+    scene = np.full((200, 200, 3), (250, 228, 196), np.uint8)
+    scene[:100] = (133, 132, 130)
+    mask = np.zeros((200, 200), bool)
+    mask[20:180, 80:120] = True  # 상품은 세지 않습니다
+    assert 0.4 < scene_ad.guide_leak(Image.fromarray(scene), mask) < 0.5
+    wall = np.clip(128 + rng.normal(0, 6, (200, 200, 1)), 0, 255).repeat(3, axis=2).astype(np.uint8)
+    assert scene_ad.guide_leak(Image.fromarray(wall), mask) < 0.05

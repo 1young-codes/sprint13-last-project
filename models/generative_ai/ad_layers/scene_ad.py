@@ -721,6 +721,18 @@ def photo_review_details(scene):
             for y in (0, height - crop_height) for x in (0, width - crop_width)]
 
 
+def guide_leak(scene, mask):
+    """상품 배치용 회색 기준(#808080)이 사진에 그대로 남은 넓이(화면 비율).
+    상품 밖에서 128 근처의 무채색이면서 9화소 창 안에서 거의 균일한 화소만 셉니다(버블티 18차: 위쪽 절반이 표준편차 0.6인 회색)."""
+    from scipy.ndimage import uniform_filter
+
+    pixels = np.asarray(scene.convert("RGB"), np.float32)
+    light = pixels.mean(axis=2)
+    flat = uniform_filter(light ** 2, 9) - uniform_filter(light, 9) ** 2 < 2
+    gray = (np.ptp(pixels, axis=2) <= 8) & (np.abs(light - 128) <= 12)
+    return float((gray & flat & ~mask).mean())
+
+
 def subject_drift(mask, box):
     """상품이 계획한 상품 자리(사진 기준 %) 밖으로 가장 멀리 나간 거리(%). 작은 얼룩은 세지 않습니다."""
     mask = np.asarray(mask, bool)
@@ -3323,7 +3335,14 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                 drift_note = None
                 if not attempt and not companion and patch_bounds is None and staged_view is None and moved_view is None:
                     mask = find_foreground(scene, models["mask"], threshold)
-                    if not room_for_headline(scene, mask, copy, fields):
+                    leak = guide_leak(scene, mask)
+                    if leak > 0.2:
+                        # 회색 기준이 배경으로 남으면 연출한 배경 대신 빈 회색 면이 됩니다. 다시 찍습니다.
+                        finding["guide_leak"] = round(leak, 2)
+                        drift_note = ("The flat gray in the reference image is only a placeholder around the product, "
+                                      "not part of the scene. Replace all of it with the described setting and "
+                                      f"background: {answer['art_direction']}")
+                    elif not room_for_headline(scene, mask, copy, fields):
                         # 이 사진에 제목을 앉혀도 목표 광고 기준(폭 45% 또는 글자 11%)에 못 미치면 다시 찍습니다.
                         # 상품이 계획보다 커졌으면(치킨·버블티 12차) 상품 자리를, 아니면 소품이 글자 자리를 채운 것이므로
                         # (세럼 13차: 수건·비누 접시) 그 자리를 비우라고 알려 줍니다. 두 번째 사진은 그대로 받습니다.
