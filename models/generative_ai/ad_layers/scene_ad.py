@@ -3272,19 +3272,21 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                         scene = fixed
                         check, message, finding = review_photo(scene)
                         matches = finding["visible"] and finding["identity_matches"] and finding["message_supported"]
-                if (matches and not finding["stray_writing"] and not attempt and not companion and patch_bounds is None
-                        and subject_box and staged_view is None and moved_view is None):
+                drift_note = None
+                if (not attempt and not companion and patch_bounds is None and subject_box
+                        and staged_view is None and moved_view is None):
                     drift = subject_drift(find_foreground(scene, models["mask"], threshold), subject_box)
                     if drift > 0.15:
-                        # 사진 모델이 상품을 계획보다 크게 그려 글자 자리를 덮으면(치킨·버블티 12차) 한 번 다시 찍습니다.
-                        # 두 번째 사진은 그대로 받아들이고, 서체 체계가 남은 빈 자리에 글자를 맞춥니다.
+                        # 사진 모델이 상품을 계획보다 크게 그려 글자 자리를 덮으면(치킨·버블티 12차) 다시 찍을 때 자리를
+                        # 알려 줍니다. 다른 이유로 다시 찍을 때도 함께 넣습니다(버블티 13차). 두 번째 사진은 그대로 받습니다.
                         x, y, w, h = subject_box
                         finding["subject_drift"] = round(drift, 2)
-                        check = check | {"reposition": False, "correction": (
-                            f"The product was drawn larger than planned and spread into the copy area. Keep the whole "
-                            f"product inside {x}% to {x + w}% across and {y}% to {y + h}% down, at the reference's "
-                            "scale, and leave the rest of the surface empty.")}
-                        matches = False
+                        drift_note = (f"The product was drawn larger than planned and spread into the copy area. Keep the "
+                                      f"whole product inside {x}% to {x + w}% across and {y}% to {y + h}% down, at the "
+                                      "reference's scale, and leave the rest of the surface empty.")
+                if matches and not finding["stray_writing"] and drift_note:
+                    check = check | {"reposition": False, "correction": drift_note}
+                    matches = False
                 if matches and not finding["stray_writing"]:
                     if patch_bounds is not None:
                         repair = ask_stage(ai, "ad_photo_patch_check", PHOTO_PATCH_CHECK,
@@ -3346,6 +3348,8 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                 wrong_message = not finding["message_supported"]
                 instructions = message if wrong_message else check
                 correction = required_text(instructions, "correction", "촬영 결과 검토")
+                if drift_note and drift_note not in correction:
+                    correction += " " + drift_note
                 reposition = instructions.get("reposition")
                 if type(reposition) is not bool:
                     raise ValueError("촬영을 고칠 때 상품 배치를 바꿔야 하는지 확인하지 못했습니다")
