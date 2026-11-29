@@ -3102,11 +3102,15 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
             sized_only = None  # 크기만 조금 어긋난 첫 소품 삽입(사진, 영역, 소품, 검토 문장)
             dropped_companion = False  # 소품을 끝내 놓지 못해 상품 사진만 쓰는지
             first_photo = None  # 상품이 원본과 맞았던 첫 사진(사진, 검토, 문구 검토, 판정)
+            reuse_scene = False  # 소품을 뺀 상품 사진으로 한 번 더 검토하는지
             if companion:
                 base_scene = ImageOps.fit(photograph(prompt).convert("RGB"), picture_size, Image.Resampling.LANCZOS)
                 protected = find_foreground(base_scene, models["mask"], threshold)
                 companion_scale = plan_companion_scale(ai, base_scene, protected, companion, pairing_intent)
-            for attempt in range(2):
+            # 세 번째 시도는 소품 삽입이 끝내 거절되어 소품 없이 다시 검토할 때만 씁니다.
+            for attempt in range(3):
+                if attempt == 2 and not reuse_scene:
+                    break
                 fell_back = False
                 if companion:
                     rejected = scene if companion_feedback and scene is not None else None
@@ -3178,6 +3182,8 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                                 sized_only = (scene, patch_bounds, companion, geometry)
                             companion_feedback = geometry
                             continue
+                elif reuse_scene:
+                    reuse_scene = False  # scene은 이미 소품 없이 찍은 상품 사진입니다
                 elif patch_bounds is None:
                     generated = photograph(prompt)
                     scene = ImageOps.fit(generated.convert("RGB"), picture_size, Image.Resampling.LANCZOS)
@@ -3248,6 +3254,12 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                         if repair.get("accepted") is not True:
                             if companion and not attempt:
                                 companion_feedback = finding["scene_patch_review"]
+                                continue
+                            if companion:
+                                # 소품 삽입이 두 번 다 거절되면(비빔밥 반찬이 미니어처처럼 보임) 소품 없이 찍은
+                                # 상품 사진으로 한 번 더 검토하고, 문구 조정 단계가 제목을 그 사진에 맞춥니다.
+                                scene, patch_bounds, secondary_object = base_scene, None, None
+                                companion, geometry, dropped_companion, reuse_scene = None, None, True, True
                                 continue
                             raise ValueError(f"사진 부분 수정이 자연스럽지 않습니다. {finding['scene_patch_review']}")
                     obstruction = blocking_distraction(check)
