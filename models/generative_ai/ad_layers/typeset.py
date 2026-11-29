@@ -610,8 +610,14 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
         # 작은 도입 문구 때문에 제목이 기준에 못 미치면(치킨 13차 8.1%, 세럼 14차 폭 37%) 도입 문구를 제목 첫 줄로
         # 올려 봅니다. 올린 쪽이 기준을 넘거나 더 크면 씁니다. 줄은 언어모델이 고른 의미 경계에서 바꿉니다.
         whole = copy | {"lead": "", "punch": headline, "break_after": len(copy["lead"].split())}
-        whole_texts, whole_placed = typeset(base, subject, whole, choice["tone"], intent)
-        if placed is None or strong(whole_texts, whole_placed) or whole_placed["headline_px"] > placed["headline_px"]:
+        try:
+            whole_texts, whole_placed = typeset(base, subject, whole, choice["tone"], intent)
+        except ValueError:
+            if placed is None:
+                raise
+            whole_placed = None  # 합친 긴 제목은 좁은 자리에 안 들어갑니다(세럼 20차). 도입 문구를 뗀 배치를 씁니다.
+        if whole_placed is not None and (placed is None or strong(whole_texts, whole_placed)
+                                         or whole_placed["headline_px"] > placed["headline_px"]):
             texts, placed = whole_texts, whole_placed
             choice = choice | {"lead": "", "punch": headline, "break_after": whole["break_after"]}
     for old in folder.glob("text_*.png"):

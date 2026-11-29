@@ -181,3 +181,19 @@ def test_a_small_edge_speck_does_not_block_but_a_long_boundary_does():
     assert not blocked[round(95 / cell), round(705 / cell)]
     assert blocked[round(600 / cell), round(500 / cell)]
 
+
+def test_a_joined_headline_that_fits_nowhere_keeps_the_lead_layout(tmp_path, monkeypatch):
+    # 세럼 20차: 도입 문구를 뗀 두 줄 제목은 좁은 기둥에 들어갔지만, 기준에 못 미쳐 합쳐 본 긴 제목이 들어가지 않아
+    # 광고 전체가 실패했습니다.
+    monkeypatch.setattr(typeset, "measure", fake_measure)
+    monkeypatch.setattr(typeset, "render_texts", lambda texts, size, folder: None)
+    Image.new("RGB", (1000, 1000), (40, 30, 25)).save(tmp_path / "scene.png")
+    mask = np.zeros((1000, 1000), np.uint8)
+    mask[:, 0:600] = 255  # 오른쪽에 좁은 기둥만 남습니다
+    Image.fromarray(mask).save(tmp_path / "foreground.png")
+    layout = {"size": [1000, 1000], "background": {"file": "scene.png"}, "texts": [],
+              "artwork": {"file": "scene.png", "x": 0, "y": 0, "w": 1000, "h": 1000},
+              "fields": {"headline": "세안 후 가볍게 스며들다", "product_name": "수분 세럼", "price_krw": 32000}}
+    choice = {"tone": "bold", "lead": "세안 후", "punch": "가볍게 스며들다"}
+    result = typeset.apply_typeset(layout, tmp_path, choice=choice)["typeset"]
+    assert result["lead"] == "세안 후" and result["lines"] == ["가볍게", "스며들다"]
