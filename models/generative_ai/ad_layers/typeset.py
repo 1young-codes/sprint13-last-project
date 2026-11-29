@@ -352,11 +352,14 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
                         aside = layout["info"] * rule["info_max"] * short + rule["gap"] * short
                         beside = fit(min(x1 - x0, sx1 - sx0 - aside), y1 - y0, layout, option, tone, rule, short,
                                      has_lead, False)
-                        if beside:
+                        other = "right" if zone["align"] == "left" else "left"
+                        # 판매 정보는 화면 여백선에 붙을 때만 반대쪽 끝에 둡니다. 띠가 중간에서 끊기면 정보가 화면
+                        # 가운데에 떠 보입니다(향초 19차: 이불에 막힌 띠 끝에 놓인 가격).
+                        far = sx0 if other == "left" else width - sx1
+                        if beside and far <= rule["margin"] * short + cell:
                             used = max(max(widths["head"][line] for line in option) * beside["size"],
                                        widths["lead"] * beside["lead"])
                             if used + layout["info"] * beside["info"] + rule["gap"] * short <= sx1 - sx0:
-                                other = "right" if zone["align"] == "left" else "left"
                                 floor = y1 if bottom else y0 + beside["head_height"]
                                 placements.append(((floor - beside["info"] * 1.3 * layout["rows"], sx0, sx1, other),
                                                    layout, beside))

@@ -180,3 +180,4 @@ def test_a_small_edge_speck_does_not_block_but_a_long_boundary_does():
     blocked, _, cell = typeset.free_grid(Image.fromarray(pixels), np.zeros((1000, 1000), bool), rule)
     assert not blocked[round(95 / cell), round(705 / cell)]
     assert blocked[round(600 / cell), round(500 / cell)]
+
