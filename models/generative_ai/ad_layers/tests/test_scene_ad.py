@@ -627,6 +627,10 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
                                        "correction": scene_correction, "corrected_photo_cue": scene_cue,
                                        "repair_kind": "scene", "reposition": False, "repair_box": scene_box,
                                        "secondary_object": "a small lamp"})
+                if repair_writing and "ad_photo_cue_check" in calls:  # 글자만 지운 같은 장면인데 판정이 엇갈림
+                    return json.dumps({"message_supported": False, "message_observation": "아침빛이 안 보입니다",
+                                       "correction": scene_correction, "corrected_photo_cue": scene_cue,
+                                       "repair_kind": "scene", "reposition": False})
                 if reject_reshoot and "ad_photo_cue_check" in calls:  # 다시 찍은 사진에서 연출이 사라짐
                     return json.dumps({"message_supported": False, "message_observation": "아침빛이 사라졌습니다",
                                        "correction": scene_correction, "corrected_photo_cue": scene_cue,
@@ -934,6 +938,8 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     cleaned = scene_ad.make_scene_ad(photo, fields, "", models, tmp_path / "cleaned", proposal=layout)
     assert calls == ["render", "qwen", "ad_photo_cue_check", "ad_photo_cue_check", "ad_photo_regions"]
     assert [check["stray_writing"] for check in cleaned["photo_cue_checks"]] == ["배경에 글자가 있습니다", None]
+    assert cleaned["photo_cue_checks"][-1]["message_supported"] is True  # 지우기 전 판정을 유지(치킨 17차)
+    assert cleaned["photo_cue_checks"][-1]["message_recheck"] == "아침빛이 안 보입니다"
     repair_writing = False
     calls.clear()
     rejected = tmp_path / "rejected"

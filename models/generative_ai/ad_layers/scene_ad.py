@@ -3306,7 +3306,14 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                     fixed = remove_photo_writing(scene, foreground, mark)
                     if fixed is not None:
                         scene = fixed
+                        before, before_message = finding, message
                         check, message, finding = review_photo(scene)
+                        if not finding["message_supported"]:
+                            # 글자 지우기는 작은 자국만 지우므로 장면이 문구를 뒷받침하는지는 바뀌지 않습니다.
+                            # 같은 장면의 판정이 엇갈리면(치킨 17차) 지우기 전 판정을 씁니다.
+                            finding.update(message_supported=True, message_observation=before["message_observation"],
+                                           message_recheck=finding["message_observation"])
+                            message = before_message
                         matches = finding["visible"] and finding["identity_matches"] and finding["message_supported"]
                 drift_note = None
                 if not attempt and not companion and patch_bounds is None and staged_view is None and moved_view is None:
