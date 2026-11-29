@@ -216,13 +216,13 @@ def palette_inks(base: np.ndarray) -> dict:
     return {"light": tuple(int(v) for v in tinted_light.round()), "dark": tuple(int(v) for v in tinted_dark.round())}
 
 
-def ink(base: np.ndarray, box, inks: dict) -> tuple[str, bool]:
+def ink(base: np.ndarray, box, inks: dict, fixed: str | None = None) -> tuple[str, bool]:
     """글자 밑 사진에서 더 잘 읽히는 쪽(밝은 글자/어두운 글자)과 그림자가 필요한지."""
     x0, y0, x1, y1 = (round(v) for v in box)
     under = relative_luminance(base[max(0, y0):y1, max(0, x0):x1].reshape(-1, 3).astype(np.float32))
     scores = {name: np.median(contrast(relative_luminance(np.array(rgb, np.float32)), under))
               for name, rgb in inks.items()}
-    name = max(scores, key=scores.get)
+    name = fixed or max(scores, key=scores.get)
     weak = np.percentile(contrast(relative_luminance(np.array(inks[name], np.float32)), under), 10) < 3.0
     return name, bool(weak)
 
@@ -281,6 +281,22 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
     # 판매 정보는 한 줄(상품명 가격)이 기본이고, 좁은 기둥에서는 상품명 아래 가격을 두 줄로 쌓습니다.
     info_layouts = [widths | {"info": name_w + space + price_w, "rows": 1}, widths | {"info": max(name_w, price_w), "rows": 2}]
 
+    pixels = np.asarray(base.convert("RGB"))
+    inks = palette_inks(pixels)
+    step = 4
+    lum = relative_luminance(pixels[::step, ::step].astype(np.float32))
+    ink_lum = {name: relative_luminance(np.array(rgb, np.float32)) for name, rgb in inks.items()}
+
+    def legibility(bx0, by0, bx1, by1):
+        """한 가지 글자색으로 묶음의 모든 줄이 읽히는 정도(0.3~1). 대비 4.5 이상이면 1입니다. 줄(가로 띠)마다 밑 밝기의 중앙값과 대비를 재고,
+        가장 나쁜 줄 근처(10%)를 봅니다. 위는 어둡고 아래는 밝은 자리처럼 어느 색도 다 읽히지 않으면 낮아집니다."""
+        region = lum[max(0, round(by0 / step)):round(by1 / step), max(0, round(bx0 / step)):round(bx1 / step)]
+        if not region.size:
+            return 1.0
+        rows = np.median(region, axis=1)
+        worst = max(np.percentile(contrast(value, rows), 10) for value in ink_lum.values())
+        return float(np.clip(worst / 4.5, 0.3, 1.0))
+
     best = in_plan = None
     preference = {"top": 1.0, "middle": 0.94, "bottom": 0.9}
     for relax in (1, 1.6, 2.5, 1000):  # 빈 자리가 없으면 결이 센 곳 기준을 단계적으로 완화합니다
@@ -332,7 +348,14 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
                         continue
                     # 같은 크기면 줄 수가 적은 쪽, 위쪽 자리를 고릅니다.
                     aligned = 1.08 if intent and zone["align"] == intent["align"] else 1.0
+                    together = info_at == "stacked"
+                    used = max(max(line_widths) * fitted["size"], widths["lead"] * fitted["lead"],
+                               layout["info"] * fitted["info"] if together else 0)
+                    tall = fitted["height"] if together else fitted["head_height"]
+                    ty = {"top": y0, "bottom": y1 - tall, "middle": (y0 + y1 - tall) / 2}[zone["anchor"]]
+                    tx = {"left": x0, "right": x1 - used, "center": (x0 + x1 - used) / 2}[zone["align"]]
                     score = (fitted["size"] * aligned * preference[zone["anchor"]] * (0.85 + 0.15 * calm)
+                             * legibility(tx, ty, tx + used, ty + tall)
                              * (1 - 0.04 * (len(option) - 1)) * (1 - 0.04 * (layout["rows"] - 1)) * balance)
                     found = {"score": score, "zone": zone, "lines": option, "box": (x0, y0, x1, y1),
                              "info_at": info_at, "rows": layout["rows"], "info_w": layout["info"]} | fitted
@@ -351,14 +374,12 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
 
     x0, y0, x1, y1 = best["box"]
     align, anchor, info = best["zone"]["align"], best["zone"]["anchor"], best["info"]
-    pixels = np.asarray(base.convert("RGB"))
     top = {"top": y0, "bottom": y1 - best["height"], "middle": (y0 + y1 - best["height"]) / 2}[anchor]
     stacked = best["info_at"] == "stacked"
     rows = best["rows"]
     info_h = info * 1.3 * rows
     info_y, info_x0, info_x1, info_align = ((top + best["head_height"] + best["size"] * rule["info_gap"], x0, x1, align)
                                             if stacked else best["info_at"])
-    inks = palette_inks(pixels)
     head_tone, head_weak = ink(pixels, (x0, top, x1, top + best["head_height"]), inks)
     info_tone, info_weak = ink(pixels, (info_x0, info_y, info_x1, info_y + info_h), inks)
 
@@ -369,9 +390,11 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
         box_h = round(max(size * line_height, size / 0.9 + 1)) + 2 * pad
         box_w = round(text_width * size) + 2 * pad + 4
         left = {"left": x0 - pad, "center": (x0 + x1) / 2 - box_w / 2, "right": x1 + pad - box_w}[align]
+        # 색은 묶음 전체로 정하고, 그림자는 줄마다 바로 밑 배경으로 판단합니다.
+        _, weak = ink(pixels, (left + pad, y, left + box_w - pad, y + size * line_height), inks, head_tone)
         return {"role": role, "text": text, "font": style["font"], "weight": font_weight, "tracking": style["tracking"],
                 "line_height": line_height, "color": css(inks[head_tone], alpha),
-                "shadow": SHADOW[head_tone] if head_weak else "none", "align": align, "pad": pad,
+                "shadow": SHADOW[head_tone] if weak else "none", "align": align, "pad": pad,
                 "x": round(left), "y": round(y + size * line_height / 2 - box_h / 2), "w": box_w, "h": box_h,
                 "max_font_size": round(size), "min_font_size": max(6, round(size * 0.9)), "max_lines": 1,
                 "file": f"text_{role}.png"}
