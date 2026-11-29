@@ -452,15 +452,19 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
     return texts, chosen
 
 
-def type_space(headline: str, product_name: str, price: str, size: tuple[int, int], target: float = 0.09) -> dict:
-    """사진을 만들기 전에 알려 줄 글자 공간(캔버스 %). 제목을 짧은 변의 target 크기로 앉힐 때 필요한
-    위·아래 띠 높이(도입 문구+제목)와 옆 기둥 폭·높이(판매 정보 포함). 분위기는 나중에 고르므로 서체 폭은 중앙값입니다."""
+def type_space(headline: str, product_name: str, price: str, size: tuple[int, int], target: float = 0.09,
+               span: float = 0.7, largest: float = 0.16, band_limit: float = 0.35) -> dict:
+    """사진을 만들기 전에 알려 줄 글자 공간(캔버스 %). 분위기는 나중에 고르므로 서체 폭은 중앙값입니다.
+
+    목표 광고들처럼 제목 한 줄이 캔버스 폭의 span만큼 차도록 크기를 정합니다(짧은 변의 target~largest).
+    짧은 제목은 크게 한 줄, 긴 제목은 더 크게 들어가는 쪽으로 두 줄에 나눕니다. 위·아래 글자 띠는 사진을
+    너무 많이 덮지 않게 캔버스 높이의 band_limit 안에 들어가는 크기까지만 씁니다. 그 크기로 앉힐 때 필요한
+    위·아래 띠 높이(도입 문구+제목)와 옆 기둥 폭·높이(판매 정보 포함)를 돌려줍니다."""
     settings = load_settings()
     rule, fonts = settings["type"], settings["fonts"]
     tones = list(rule["tones"].values())
     width, height = size
     short = min(size)
-    edge = (rule["margin"] + rule["gap"]) * short  # 캔버스 가장자리 여백 + 사진 속 물건과의 간격
     options = headline_options(headline)
     lines = sorted({line for option in options for line in option})
     keys = [(line, t["headline"]["font"], t["headline"].get("weight", fonts[t["headline"]["font"]]["weight"]),
@@ -473,12 +477,19 @@ def type_space(headline: str, product_name: str, price: str, size: tuple[int, in
         measured[i * len(lines) + j] * tone["headline"]["scale"] for i, tone in enumerate(tones) for j in range(len(lines))]
     per_line = {line: float(np.median(scaled[j::len(lines)])) for j, line in enumerate(lines)}
     name_w, price_w = measured[-2:]
-    s = target * short
+    edge = (rule["margin"] + rule["gap"]) * short  # 캔버스 가장자리 여백 + 사진 속 물건과의 간격
+    lead_block = rule["lead_ratio"] * 1.3 + rule["lead_gap"]  # 제목 크기에 대한 도입 문구 한 줄의 높이
+
+    def planned(option):
+        wide = span * width / max(per_line[line] for line in option)
+        tall = (band_limit * height - edge) / (lead_block + 1.15 * len(option))
+        return float(min(max(wide, target * short), largest * short, tall))
+
+    band = max(options, key=lambda option: (planned(option) * (1 - 0.04 * (len(option) - 1)), -len(option)))
+    s = planned(band)
     info = float(np.clip(s * rule["info_ratio"], rule["info_min"] * short, rule["info_max"] * short))
-    group = s * rule["lead_ratio"] * 1.3 + s * rule["lead_gap"]  # 도입 문구 한 줄
+    group = s * lead_block  # 도입 문구 한 줄
     widest = {tuple(option): max(per_line[line] for line in option) * s for option in options}
-    band = next((option for option in options if widest[tuple(option)] <= width - 2 * rule["margin"] * short),
-                min(options, key=lambda option: widest[tuple(option)]))
     column = min(options, key=lambda option: (widest[tuple(option)], len(option)))
 
     def pct(value, side):

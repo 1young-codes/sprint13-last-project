@@ -68,3 +68,11 @@ def test_low_top_band_puts_the_offer_beside_the_headline():
     head, name = roles["headline_1"], roles["product_name"]
     assert name["x"] > head["x"] + head["w"] - head["pad"]  # 제목 오른쪽
     assert name["y"] + name["h"] <= 210 and abs((name["y"] + name["h"]) - (head["y"] + head["h"])) < head["h"]
+
+
+def test_type_space_plans_a_reference_sized_headline_within_a_band_limit():
+    # 목표 광고처럼 제목 한 줄이 폭의 약 70%를 채우게 계획하되, 위·아래 글자 띠는 화면 높이의 35%를 넘지 않습니다.
+    short = typeset.type_space("든든하게", "더블 치즈버거", "9,800원", (1024, 1024))
+    long = typeset.type_space("반찬 곁들인 한식 한 끼", "돌솥비빔밥", "11,000원", (1024, 1024))
+    assert short["headline_size"] > long["headline_size"] >= 9
+    assert short["band"]["height"] <= 36 and long["band"]["height"] <= 36

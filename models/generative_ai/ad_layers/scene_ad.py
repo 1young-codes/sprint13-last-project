@@ -32,8 +32,10 @@ name/price footer. Use one visual decision that still reads at thumbnail size, s
 detail or a strong axis linking photo and copy. The photograph always fills the entire poster edge to edge, and
 light or shape leads from the product into the copy. Never use a solid band or strip that holds the copy, a framed or
 boxed photo panel, a split layout of photo and flat color, or a colored box, bar or shape behind or beside the text.
-Create the quiet space for the copy inside the photograph itself, such as a wall, sky, tabletop, fabric or soft
-out-of-focus background. Place the two supporting text elements close enough to read as a group. Give the main
+Create the quiet space for the copy inside the photograph itself. Behind the copy use one uniform, untextured
+surface: a seamless studio backdrop, a plain painted wall, clear sky, or a smooth dark falloff. Keep furniture,
+patterned fabric, shelves, windows and bright highlights out of that area. Make the product the clear hero,
+large and well lit, centered or on one side, with the copy area kept entirely open above or below it. Place the two supporting text elements close enough to read as a group. Give the main
 line room to lead."""
 
 DESIGN_SCHEMA = """A design object has "concept" (the visual idea and why it serves the message), "focus" (product, headline,
@@ -55,8 +57,8 @@ All boxes are [left, top, width, height]. Use whole percentages of the poster fr
 which is relative to the photograph itself. Put the product inside subject_box with the intended scale and space
 around the edges. In the shared photo area, reserve space for the headline and the other copy outside the product.
 The final lettering is set afterwards by a fixed type system at about type_space.headline_size percent of the
-canvas width, so plan that real size, not a smaller one. Keep one quiet, evenly lit area free of product and props
-for it inside the photograph, either along the top or bottom edge at least type_space.band.height percent tall,
+canvas width, so plan that real size, not a smaller one. Keep one quiet, evenly lit, untextured area free of
+product and props for it inside the photograph, either along the top or bottom edge at least type_space.band.height percent tall,
 or beside the product at least type_space.column.width percent wide and type_space.column.height percent tall.
 The product name and price need one more quiet line of type_space.info_line size, directly under the headline or
 in another quiet part of the photo near the bottom.
