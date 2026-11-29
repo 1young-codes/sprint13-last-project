@@ -384,7 +384,8 @@ The product itself, including how many pieces of it appear, comes from the origi
 A sales unit or pack size in product_facts (such as 2마리 or 6개입) is a selling fact, not a count to show.
 Never require a different number of product pieces than the photograph shows.
 A usage example or serving suggestion in product_facts (such as 소금구이로 저녁 반찬) tells how buyers use the
-product later. Do not require the photo to show that later preparation unless the headline itself names it.
+product later. Do not require the photo to show that later preparation, even when the headline names it: a clear,
+appetizing view of the product as sold supports a suggested dish or meal.
 Return message_supported (boolean) and message_observation (one Korean sentence). If false, return repair_kind
 (action or scene), corrected_photo_cue (one visible requirement), correction (a complete corrected scene), and
 reposition (boolean). Set reposition to true only if the main product itself must change its framing or pose.
