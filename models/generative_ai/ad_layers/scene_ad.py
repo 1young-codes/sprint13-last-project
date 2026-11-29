@@ -35,7 +35,9 @@ boxed photo panel, a split layout of photo and flat color, or a colored box, bar
 Create the quiet space for the copy inside the photograph itself. Behind the copy use one uniform, untextured
 surface: a seamless studio backdrop, a plain painted wall, clear sky, or a smooth dark falloff. Keep furniture,
 patterned fabric, shelves, windows and bright highlights out of that area. Make the product the clear hero,
-large and well lit, centered or on one side, with the copy area kept entirely open above or below it. Place the two supporting text elements close enough to read as a group. Give the main
+large and well lit, centered or on one side, with the copy area kept entirely open above, below or beside it.
+When the product is intentionally cut at a frame edge, put the copy area beside it or on the opposite side,
+never between the cut and that edge. Place the two supporting text elements close enough to read as a group. Give the main
 line room to lead."""
 
 DESIGN_SCHEMA = """A design object has "concept" (the visual idea and why it serves the message), "focus" (product, headline,
