@@ -1155,7 +1155,8 @@ def companion_reframe(scene, foreground, companion, scale, layout, folder):
     bx, by, bw, bh = companion["box"]
     gap = round(min(scene.size) * 0.04)
     ix, iy = (ceil(100 * gap / dim) for dim in scene.size)
-    for zoom in (1, 0.9, 0.8, 0.7):
+    # 사진이 화면 전체를 덮으므로 계획한 글자 자리도 사진 안에 있습니다. 큰 그릇은 더 줄여야 함께 들어갑니다.
+    for zoom in (1, 0.9, 0.8, 0.7, 0.6, 0.5):
         pw, ph = ceil(subject_w * zoom), ceil(subject_h * zoom)
         sw, sh = (ceil(span * zoom / 0.72) for span in scale["size"])
         target = (bx + (bw - sw) / 2, by + (bh - sh) / 2)
