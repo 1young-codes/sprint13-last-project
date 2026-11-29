@@ -3256,10 +3256,14 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
             Image.fromarray(foreground).save(result / "foreground.png")
             if photo_cue:
                 layout["photo_cue"] = photo_cue
-            answer, layout, final_review_reason = review_finished(ai, answer, layout, scene, foreground, result,
-                                                                  design_input, images[1:],
-                                                                  assess_composition=bool(art_plan and not proposal),
-                                                                  assess_visual_type=bool(art_plan and not proposal))
+            try:
+                answer, layout, final_review_reason = review_finished(
+                    ai, answer, layout, scene, foreground, result, design_input, images[1:],
+                    assess_composition=bool(art_plan and not proposal), assess_visual_type=bool(art_plan and not proposal))
+            except ValueError as error:
+                # 계획 단계 글자 배치를 고치지 못한 경우입니다. 바로 아래 서체 체계가 글자를 모두
+                # 완성 사진의 빈 자리에 제품을 피해 다시 놓으므로, 여기서 멈추지 않습니다.
+                final_review_reason = f"계획 글자 배치 대신 서체 체계 배치를 씁니다: {error}"
             # 글자 크기·위치·색은 완성 사진의 빈 자리에서 서체 체계로 다시 계산합니다(typeset.py).
             from .typeset import apply_typeset
 
