@@ -61,6 +61,8 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
   "status": "ready",
   "message": "",
   "queue_position": null,
+  "stage": null,
+  "usage_photo": true,
   "product_photo": {
     "image_url": "/jobs/20261124-153012-a1b2c3/files/product_photo.png",
     "angle_images": [
@@ -85,6 +87,8 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 | `status` | `queued`(순서 기다림), `running`(만드는 중), `ready`(완료), `failed`(실패) |
 | `message` | `failed`일 때 화면에 보여줄 이유. 그 외에는 빈 문자열 |
 | `queue_position` | `queued`일 때 내 앞에 남은 작업 수. 그 외에는 `null` |
+| `stage` | `running`일 때 지금 하는 단계. `retouch`(대표 사진 보정), `angles`(각도 사진), `usage_photo`(활용 예시 사진, 약 5분), `texts`(문구와 해시태그). 그 외에는 `null` |
+| `usage_photo` | 이 작업이 활용 예시 사진을 만드는지. `true`면 예상 시간에 약 5분(304.7초, 11/30 실측, 각도 없음)을 더합니다. 서버를 `--no-models`나 `--no-usage-photo`로 켰으면 `false` |
 | `product_photo` | `running`부터 들어 있습니다. `queued`일 때는 `null` |
 | `usage_example` | `ready`일 때만 들어 있고, 그 전에는 `null` |
 | `product_photo.image_url` | 대표 사진. 각도를 바꾸지 않은 **원본(보정) 사진**입니다. 화면의 캐러셀 첫 장입니다 |
