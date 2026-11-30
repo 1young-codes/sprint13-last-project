@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -27,6 +27,8 @@ sys.path.insert(0, str(ROOT))
 from models.generative_ai.llm.hashtags import generate_hashtags  # noqa: E402
 from models.generative_ai.llm.product_captions import generate_product_captions  # noqa: E402
 from models.generative_ai.llm.usage_suggestions import generate_usage_suggestions  # noqa: E402
+from instagram_photo import delete_from_instagram_bucket, upload_for_instagram  # noqa: E402
+from instagram_publish import InstagramError, publish_photo  # noqa: E402
 
 PRESETS_FILE = ROOT / "models/generative_ai/camera_angle_presets/angle_presets.toml"
 OUTPUT_DIR = Path(os.environ.get("API_OUTPUT_DIR", "/data/outputs/jobs"))
@@ -36,6 +38,8 @@ FORMATS = {"JPEG", "PNG", "WEBP"}
 ANGLE_FAILED = "이 각도는 만들지 못했습니다."
 JOB_FAILED = "게시글을 만들지 못했습니다. 다시 시도해 주세요."
 CAPTION_FAILED = "문구를 만들지 못했습니다. 다시 시도해 주세요."
+PUBLISH_FAILED = "인스타그램에 올리지 못했습니다. 다시 시도해 주세요."
+POSTS = ("product_photo", "usage_example")
 
 log = logging.getLogger("api")
 
@@ -236,7 +240,7 @@ def create_app() -> FastAPI:
                   "usage_example": usage_example.strip(), "notes": notes.strip()}
         with lock:
             jobs[job_id] = {"job_id": job_id, "status": "queued", "message": "", "product_photo": None,
-                            "usage_example": None, "fields": fields, "angles": list(angles)}
+                            "usage_example": None, "fields": fields, "angles": list(angles), "published": {}}
             waiting.append(job_id)
         work.put(job_id)
         return {"job_id": job_id}
@@ -265,6 +269,51 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="없는 파일입니다.")
         return FileResponse(path, media_type="image/png")
 
+    @app.post("/jobs/{job_id}/publish")
+    def publish(job_id: str, post: str = Body("", embed=True)):
+        """게시글 하나를 인스타그램에 올린다. 첫 버전은 그 게시글의 대표 사진 한 장만 올린다."""
+        if post not in POSTS:
+            bad("어느 게시글을 올릴지 알 수 없습니다.")
+
+        def refuse(message: str):
+            raise HTTPException(status_code=409, detail=message)
+
+        with lock:
+            job = jobs.get(job_id)
+            if job is None:
+                raise HTTPException(status_code=404, detail="없는 작업 번호입니다.")
+            if job["status"] != "ready":
+                refuse("게시글이 다 만들어진 뒤에 올릴 수 있습니다.")
+            item = job[post]
+            if item["error"] or not item["image_url"] or not item["caption"]:
+                refuse("사진이나 문구가 없는 게시글은 올릴 수 없습니다.")
+            if post in job["published"]:  # 버튼을 두 번 눌러도 같은 글이 두 번 올라가지 않게 한다
+                refuse("이미 인스타그램에 올렸거나 올리는 중인 게시글입니다.")
+            job["published"][post] = None  # 올리는 중
+            photo = OUTPUT_DIR / job_id / item["image_url"].rsplit("/", 1)[-1]
+            caption = "\n\n".join(part for part in (item["caption"], " ".join(item["hashtags"])) if part)
+
+        url = None
+        try:
+            url = upload_for_instagram(photo)
+            result = publish_photo(url, caption)
+        except Exception as e:
+            log.exception("%s %s 게시 실패", job_id, post)
+            with lock:
+                del job["published"][post]  # 다시 시도할 수 있게 한다
+            detail = str(e) if isinstance(e, InstagramError) else PUBLISH_FAILED
+            raise HTTPException(status_code=502, detail=detail) from None
+        finally:
+            if url:  # Meta가 사진을 가져간 뒤라 버킷에서 바로 지운다. 못 지워도 주소는 1시간 뒤에 닫힌다
+                try:
+                    delete_from_instagram_bucket(url)
+                except Exception:
+                    log.exception("%s 버킷 사진을 지우지 못했습니다", job_id)
+        with lock:
+            job["published"][post] = result
+        log.info("%s %s 게시 %s", job_id, post, result["permalink"])
+        return {"post": post, **result}
+
     @app.get("/presets")
     def presets():
         return PRESETS
@@ -290,6 +339,9 @@ if __name__ == "__main__":
     for key in ("OPENAI_API_KEY", "GEMINI_API_KEY"):
         if not os.environ.get(key):
             log.warning("%s가 없습니다. README의 켜기 순서대로 키 파일을 불러와야 문구와 해시태그가 나옵니다.", key)
+    for key in ("INSTAGRAM_ACCESS_TOKEN", "INSTAGRAM_USER_ID"):
+        if not os.environ.get(key):
+            log.warning("%s가 없습니다. 인스타그램 게시는 502로 거절합니다.", key)
     if not args.no_models:
         # 요청을 받기 전에 불러온다. 실패하면 여기서 멈춰서, 모든 각도가 조용히 실패하는 서버가 뜨지 않는다.
         make_angle = load_angle_model()

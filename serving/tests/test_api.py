@@ -191,3 +191,91 @@ def test_usage_suggestions_failure_is_empty_list(client, monkeypatch):
     monkeypatch.setattr(api, "generate_usage_suggestions", lambda name: [])
     res = client.get("/usage-suggestions", params={"product_name": "참도미"})
     assert res.status_code == 200 and res.json() == {"suggestions": []}
+
+
+def ready_job(client):
+    return wait_done(client, post(client).json()["job_id"])["job_id"]
+
+
+@pytest.fixture
+def instagram(monkeypatch):
+    """버킷과 인스타그램을 실제로 부르지 않게 가짜로 바꾸고, 부른 내용을 모은다. error를 넣으면 게시가 그 이유로 실패한다."""
+    calls = {"upload": [], "publish": [], "delete": [], "error": None}
+
+    def upload(path):
+        calls["upload"].append(Path(path))
+        return "https://h.example/x.jpg"
+
+    def publish(url, caption):
+        if calls["error"]:
+            raise calls["error"]
+        calls["publish"].append((url, caption))
+        return {"media_id": "m1", "permalink": "https://www.instagram.com/p/abc/"}
+
+    monkeypatch.setattr(api, "upload_for_instagram", upload)
+    monkeypatch.setattr(api, "publish_photo", publish)
+    monkeypatch.setattr(api, "delete_from_instagram_bucket", lambda url: calls["delete"].append(url))
+    return calls
+
+
+def test_publish_uploads_main_photo_with_caption_and_hashtags(client, instagram):
+    job_id = ready_job(client)
+    r = client.post(f"/jobs/{job_id}/publish", json={"post": "product_photo"})
+    assert r.status_code == 200
+    assert r.json() == {"post": "product_photo", "media_id": "m1", "permalink": "https://www.instagram.com/p/abc/"}
+    assert instagram["upload"] == [api.OUTPUT_DIR / job_id / "product_photo.png"]
+    assert instagram["publish"] == [("https://h.example/x.jpg", "참도미 소개\n\n#참도미")]
+    assert instagram["delete"] == ["https://h.example/x.jpg"]  # 게시 뒤 버킷에서 지운다
+
+
+def test_publish_twice_is_refused(client, instagram):
+    job_id = ready_job(client)
+    assert client.post(f"/jobs/{job_id}/publish", json={"post": "product_photo"}).status_code == 200
+    r = client.post(f"/jobs/{job_id}/publish", json={"post": "product_photo"})
+    assert r.status_code == 409 and len(instagram["publish"]) == 1
+
+
+def test_publish_without_permalink_still_blocks_second_publish(client, instagram, monkeypatch):
+    # 게시는 됐는데 주소를 못 받은 경우에도 "올렸음"으로 기억해서 다시 올리지 않는다
+    monkeypatch.setattr(api, "publish_photo", lambda url, caption: {"media_id": "m1", "permalink": None})
+    job_id = ready_job(client)
+    r = client.post(f"/jobs/{job_id}/publish", json={"post": "product_photo"})
+    assert r.status_code == 200 and r.json() == {"post": "product_photo", "media_id": "m1", "permalink": None}
+    assert client.post(f"/jobs/{job_id}/publish", json={"post": "product_photo"}).status_code == 409
+
+
+def test_publish_post_without_photo_is_refused(client, instagram):
+    # 활용 예시 사진은 아직 서버에 연결되어 있지 않다
+    r = client.post(f"/jobs/{ready_job(client)}/publish", json={"post": "usage_example"})
+    assert r.status_code == 409 and r.json() == {"detail": "사진이나 문구가 없는 게시글은 올릴 수 없습니다."}
+    assert instagram["upload"] == []
+
+
+@pytest.mark.parametrize("body", [{"post": "other"}, {}])
+def test_publish_unknown_post_is_422(client, instagram, body):
+    r = client.post(f"/jobs/{ready_job(client)}/publish", json=body)
+    assert r.status_code == 422 and instagram["upload"] == []
+
+
+def test_publish_unknown_job_is_404(client, instagram):
+    assert client.post("/jobs/nope/publish", json={"post": "product_photo"}).status_code == 404
+
+
+def test_publish_failure_shows_reason_cleans_bucket_and_allows_retry(client, instagram):
+    job_id = ready_job(client)
+    instagram["error"] = api.InstagramError("인스타그램이 게시를 받지 않았습니다. (오류 번호 36003)")
+    r = client.post(f"/jobs/{job_id}/publish", json={"post": "product_photo"})
+    assert r.status_code == 502 and r.json() == {"detail": "인스타그램이 게시를 받지 않았습니다. (오류 번호 36003)"}
+    assert instagram["delete"] == ["https://h.example/x.jpg"]  # 실패해도 버킷 사진은 지운다
+    instagram["error"] = None
+    assert client.post(f"/jobs/{job_id}/publish", json={"post": "product_photo"}).status_code == 200
+
+
+def test_publish_other_failure_hides_details(client, instagram, monkeypatch):
+    def broken(path):
+        raise RuntimeError("gcloud 내부 오류")
+
+    monkeypatch.setattr(api, "upload_for_instagram", broken)
+    r = client.post(f"/jobs/{ready_job(client)}/publish", json={"post": "product_photo"})
+    assert r.status_code == 502 and r.json() == {"detail": api.PUBLISH_FAILED}
+    assert instagram["delete"] == []  # 올라간 사진이 없으면 지우지 않는다

@@ -14,12 +14,13 @@
 ```bash
 cd ~/sprint13-last-project
 export HF_HOME=/data/models/hf_cache CAMERA_ANGLE_CODE_DIR=/data/models/vendor
-set -a; . ~/.openai.env; . ~/.gemini.env; set +a
+set -a; . ~/.openai.env; . ~/.gemini.env; . ~/.instagram.env; set +a
 nohup /data/venv/bin/python serving/api.py > /data/outputs/na_sanghun/api.log 2>&1 < /dev/null &
 ```
 
 - `CAMERA_ANGLE_CODE_DIR`: 깊이 모델(MoGe) 코드 위치. 빠지면 모델을 못 불러와 서버가 켜지지 않습니다.
 - `set -a` 줄: 서빙 담당 홈의 키 파일(본인만 읽기)을 환경 변수로 불러옵니다. 키는 저장소와 `/data`에 두지 않습니다. 빠지면 서버는 켜지지만 로그에 경고가 남고, 문구는 모두 "문구를 만들지 못했습니다."로, 해시태그는 빈 목록으로 나갑니다.
+- `~/.instagram.env`: 인스타그램 게시용입니다. `INSTAGRAM_ACCESS_TOKEN`(토큰)과 `INSTAGRAM_USER_ID`(시연 계정 번호) 두 줄이 있어야 합니다. 토큰은 만료가 없고 권한이 넓어서 이 파일(본인만 읽기) 밖에 적지 않습니다. 빠지면 서버는 켜지지만 게시(`POST /jobs/{job_id}/publish`)만 `502`로 거절합니다.
 - 각도 모델과 보정 모델을 다 불러온 뒤에 요청을 받습니다. 각도 모델 불러오기는 약 1분(11/25 측정, 11/27에는 53.7초), 보정 모델은 3.2초입니다(11/27 측정). 실패하면 서버가 켜지지 않고 로그에 이유가 남습니다.
 - 켜졌는지 확인: `curl -s localhost:8003/presets` 가 각도 목록을 돌려주면 됩니다.
 
