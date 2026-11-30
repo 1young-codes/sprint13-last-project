@@ -20,7 +20,7 @@ Categories:
 1. Pick exactly one category key.
 2. Propose {options} different usage-example photos for an advertisement, best first, following that category's scene direction.
 For each, write an image-generation prompt in English, 60-110 words, in plain natural sentences:
-- start with the item itself and keep every identifying detail from the description (species, variety, cut, colors, container shape),
+- start with what is served or used in the scene. For a finished dish made from a raw ingredient, keep the ingredient's species or variety and describe its cut, shape, color and doneness as prepared in the dish. If the scene calls for several dishes, describe each in its prepared form. Omit the original raw item as a separate subject or prop. For other scenes, keep the item's identifying details from the description (species, variety, cut, colors, container shape),
 - then where it is, what surface, tableware and props are around it, and what is in the background,
 - name the light: its kind and the side it comes from,
 - write "plain unbranded" for any packaging or container,
