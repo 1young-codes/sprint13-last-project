@@ -23,13 +23,12 @@ export const ANGLE_LABELS = Object.fromEntries(ANGLE_PRESETS.map((preset) => [pr
 //   11/30 (#38): 활용 예시 사진이 붙은 뒤 각도 없음 304.7초
 // 각도 없이 대표 사진 보정, 문구, 해시태그, 활용 예시 사진까지 걸리는 대략적인 시간(초). "약 5분"으로 보인다.
 export const BASE_SECONDS = 300
-// 첫 각도는 오래 걸린다 (105.1초 - 18.3초 = 약 87초). 활용 예시 사진과 같이 돌 때 다시 재야 한다.
-export const FIRST_ANGLE_SECONDS = 87
-// 두 번째 각도부터 한 장에 걸리는 시간(초). 서버 측정(PR #16) 29~44초 중 큰 값. 여러 장은 아직 다시 재지 않았다.
-export const SECONDS_PER_ANGLE = 44
+// 각도 한 장에 더해지는 시간(초). 상훈님 계산(11/30): 모델을 내렸다 올리는 시간(약 47초)은 요청마다 한 번이라
+// 위 304.7초에 이미 들어 있고, 각도를 고르면 각도 시간(한 장 약 85초)만 더해진다. 1개 약 6분 30초, 2개 약 8분.
+// 계산값이라 실제로 재면 다시 맞춘다.
+export const SECONDS_PER_ANGLE = 85
 
 // 고른 각도 수로 예상 시간을 "약 N분"으로 알려준다. 짧게 말하는 것보다 길게 말하는 편이 낫다.
 export function estimateMinutes(angleCount) {
-  const angleSeconds = angleCount > 0 ? FIRST_ANGLE_SECONDS + (angleCount - 1) * SECONDS_PER_ANGLE : 0
-  return Math.max(1, Math.ceil((BASE_SECONDS + angleSeconds) / 60))
+  return Math.max(1, Math.ceil((BASE_SECONDS + angleCount * SECONDS_PER_ANGLE) / 60))
 }
