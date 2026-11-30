@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { createPostJob, getPostJob, getUsageSuggestions, POLL_MS } from '../api/postApi.js'
+import { createPostJob, getPostJob, getUsageSuggestions, POLL_MS, publishPost } from '../api/postApi.js'
 import { publishPosts } from '../api/feedApi.js'
 import { EMPTY_FORM, missingFields, parsePrice, toggleUsage } from '../postForm.js'
 import { postProgress } from '../postProgress.js'
@@ -13,6 +13,9 @@ import { postProgress } from '../postProgress.js'
 // 품목 입력이 멈추고 이만큼 지나면 추천을 묻는다 (글자마다 묻지 않게)
 const SUGGEST_DELAY_MS = 700
 
+// 인스타그램 게시 첫 버전은 대표 사진 한 장만 올린다(#37). 그래서 대표 사진은 체크를 꺼서 뺄 수 없다.
+export const LOCKED_SLIDES = ['original']
+
 export function useCreatePost({ onPublished } = {}) {
   const [step, setStep] = useState(0) // 0 입력, 1 결과, 2 게시
   const [photo, setPhoto] = useState(null)
@@ -24,6 +27,8 @@ export function useCreatePost({ onPublished } = {}) {
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('') // 서버가 돌려준 한국어 문장
   const [publishing, setPublishing] = useState(false)
+  const [publishError, setPublishError] = useState('') // 인스타그램에 올리지 못했을 때 서버가 준 한국어 문장
+  const [published, setPublished] = useState(null) // { product, usage } 각 게시글을 인스타그램에 올린 결과
   const [found, setFound] = useState({ name: '', list: [] }) // 어떤 품목으로 받은 활용 예시 후보인지
 
   // 사진이 바뀌면 미리보기 주소를 새로 만들고, 이전 주소는 정리한다.
@@ -99,21 +104,38 @@ export function useCreatePost({ onPublished } = {}) {
   }
 
   function toggleSlide(key) {
+    if (LOCKED_SLIDES.includes(key)) return
     setExcluded((prev) => (prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key]))
   }
 
-  // 고른 사진과 문구를 피드에 올리고 ③ 게시로 넘어간다.
+  // 인스타그램에 제품 소개, 활용 예시 순서로 올리고, 내 피드에 저장한 뒤 ③ 게시로 넘어간다.
+  // 제품 소개를 못 올리면 결과 화면에 남아서 다시 누를 수 있게 한다.
+  // 활용 예시는 사진이 없으면(서버 409) 인스타그램에는 건너뛰고 내 피드에만 저장한다.
   async function publish() {
     setPublishing(true)
+    setPublishError('')
     try {
+      const product = await publishPost(job.jobId, 'product_photo')
+      if (!product.ok) {
+        setPublishError(product.message)
+        return
+      }
+      const usageReady = Boolean(job.usage_example?.image_url && job.usage_example?.caption)
+      let usage = usageReady ? await publishPost(job.jobId, 'usage_example') : { ok: false, status: 409 }
+      if (!usage.ok && usage.status === 409 && !usageReady) {
+        usage = { ...usage, skipped: true, message: '활용 예시 사진이 아직 없어서 인스타그램에는 올리지 않았습니다.' }
+      }
+
       const { chosen } = postProgress(job, excluded)
       const feed = await publishPosts({
         productName: form.productName.trim(),
         productImages: chosen.map((slide) => slide.url),
         product: job.product_photo,
         usage: job.usage_example,
+        permalinks: { product: product.permalink, usage: usage.ok ? usage.permalink : null },
       })
       onPublished?.(feed)
+      setPublished({ product, usage })
       // 올리는 동안 다른 단계로 갔다면 그 화면을 덮지 않는다 (게시글은 피드에 저장된다)
       setStep((current) => (current === 1 ? 2 : current))
     } finally {
@@ -127,6 +149,8 @@ export function useCreatePost({ onPublished } = {}) {
     setAngles([])
     setJob(null)
     setExcluded([])
+    setPublishError('')
+    setPublished(null)
     setStep(0)
   }
 
@@ -155,7 +179,10 @@ export function useCreatePost({ onPublished } = {}) {
     toggleSlide,
     backToInput: () => setStep(0),
     publishing,
+    publishError,
     publish,
+    lockedSlides: LOCKED_SLIDES,
+    published,
     // ③ 게시
     restart,
   }

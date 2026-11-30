@@ -6,12 +6,13 @@ import { postSlides } from '../postSlides.js'
 // result: 서버 응답의 product_photo 또는 usage_example
 // 제품 소개는 사진 여러 장을 옆으로 넘겨 보고(캐러셀), 어색한 사진은 체크를 꺼서 뺀다.
 //   pendingAngles: 아직 만드는 중인 각도 id 목록, excluded: 뺀 사진 key 목록, onToggle(key)
+//   locked: 뺄 수 없는 사진 key 목록 (인스타그램에 올라가는 대표 사진)
 const LABELS = {
   product: { badge: '제품 소개', empty: '[보정된 제품 사진]' },
   usage: { badge: '활용 예시', empty: '[제품 활용 예시 사진]' },
 }
 
-export default function PostCard({ kind, storeName, result, pendingAngles = [], excluded = [], onToggle }) {
+export default function PostCard({ kind, storeName, result, pendingAngles = [], excluded = [], locked = [], onToggle }) {
   const label = LABELS[kind]
   const slides = postSlides(result, pendingAngles)
   const [index, setIndex] = useState(0)
@@ -65,7 +66,9 @@ export default function PostCard({ kind, storeName, result, pendingAngles = [], 
         {many && (
           <div className="slide-check">
             <span className="slide-name">{slide.label}</span>
-            {slide.url ? (
+            {slide.url && locked.includes(slide.key) ? (
+              <span className="hint">인스타그램에 올라가는 사진</span>
+            ) : slide.url ? (
               <label>
                 <input type="checkbox" checked={included} onChange={() => onToggle?.(slide.key)} />
                 이 사진 넣기
