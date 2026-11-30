@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { EMPTY_FORM, missingFields, parsePrice } from './postForm.js'
+import { EMPTY_FORM, missingFields, parsePrice, toggleUsage, usageItems } from './postForm.js'
 
 test('가격: 쉼표, 빈칸, "원"을 붙여 써도 숫자만 읽는다', () => {
   assert.equal(parsePrice('25000'), 25000)
@@ -27,4 +27,16 @@ test('빠진 칸: 화면에 보이는 이름으로 순서대로 알려 준다', 
 test('빠진 칸: 빈칸만 넣거나 가격이 잘못되면 빠진 것으로 본다', () => {
   const form = { ...FILLED, productName: '   ', price: '0원' }
   assert.deepEqual(missingFields({ name: 'domi.jpg' }, form), ['품목', '가격'])
+})
+
+test('활용 예시 항목: 쉼표로 나누고 빈칸을 정리한다', () => {
+  assert.deepEqual(usageItems(' 회,  소금구이 ,, 맑은탕 '), ['회', '소금구이', '맑은탕'])
+  assert.deepEqual(usageItems(''), [])
+})
+
+test('추천 누르기: 없으면 쉼표로 이어 붙이고, 이미 있으면 뺀다', () => {
+  assert.equal(toggleUsage('', '회'), '회')
+  assert.equal(toggleUsage('회', '소금구이'), '회, 소금구이')
+  assert.equal(toggleUsage('회, 소금구이', '회'), '소금구이')
+  assert.equal(toggleUsage('직접 쓴 말', '회'), '직접 쓴 말, 회')
 })

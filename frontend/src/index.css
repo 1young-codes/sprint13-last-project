@@ -711,6 +711,18 @@ input[type='text'] {
   font-size: 13px;
 }
 
+.suggest {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 0;
+}
+
+.suggest .chips {
+  margin-top: 0;
+}
+
 .chip.on {
   background: var(--accent);
   border-color: var(--accent);

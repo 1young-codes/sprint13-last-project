@@ -21,3 +21,15 @@ export function missingFields(photo, form) {
     !form.usageExample.trim() && '활용 예시',
   ].filter(Boolean)
 }
+
+// 활용 예시 칸에 적힌 항목들 (쉼표로 나눈다)
+export function usageItems(text) {
+  return text.split(/[,，、]/).map((item) => item.trim()).filter(Boolean)
+}
+
+// 추천 후보를 눌렀을 때: 이미 있으면 빼고, 없으면 쉼표로 이어 붙인다.
+export function toggleUsage(text, suggestion) {
+  const items = usageItems(text)
+  const next = items.includes(suggestion) ? items.filter((item) => item !== suggestion) : [...items, suggestion]
+  return next.join(', ')
+}
