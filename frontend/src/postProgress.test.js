@@ -25,9 +25,9 @@ test('만드는 중: 아직 안 끝난 각도와 진행 숫자를 계산한다',
   assert.match(result.statusText, /^각도 사진을 만드는 중입니다 \(1\s\/\s3\)$/)
 })
 
-test('각도가 다 끝나면 문구를 만드는 중이라고 알려 준다', () => {
+test('각도가 다 끝나면 활용 예시 사진과 문구를 만드는 중이라고 알려 준다', () => {
   const job = { status: 'running', angles: ['low_angle', 'wide_angle'], product_photo: PRODUCT }
-  assert.equal(postProgress(job).statusText, '문구와 해시태그를 만드는 중입니다')
+  assert.equal(postProgress(job).statusText, '활용 예시 사진과 문구를 만드는 중입니다')
 })
 
 test('완료: 실패한 각도와 체크를 끈 사진은 게시할 사진에서 빠진다', () => {

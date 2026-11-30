@@ -2,13 +2,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ANGLE_LABELS, ANGLE_PRESETS, estimateMinutes } from './anglePresets.js'
 
-test('예상 시간: 11/27 측정값(각도 없음 18.3초, 각도 1개 105.1초)보다 짧게 말하지 않는다', () => {
-  assert.ok(estimateMinutes(0) * 60 >= 18.3)
-  assert.ok(estimateMinutes(1) * 60 >= 105.1)
+test('예상 시간: 각도 없으면 약 5분 (11/30 활용 예시 사진 포함 304.7초)', () => {
+  assert.equal(estimateMinutes(0), 5)
+  assert.ok(Math.abs(estimateMinutes(0) * 60 - 304.7) < 60)
 })
 
-test('예상 시간: 각도를 더 고르면 줄지 않고, 최소 1분이다', () => {
-  assert.equal(estimateMinutes(0), 1)
+test('예상 시간: 각도를 더 고르면 줄지 않는다', () => {
+  assert.ok(estimateMinutes(0) >= 1)
   for (let count = 1; count <= ANGLE_PRESETS.length; count += 1) {
     assert.ok(estimateMinutes(count) >= estimateMinutes(count - 1), `${count}개`)
   }
