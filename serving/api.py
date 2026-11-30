@@ -8,6 +8,7 @@ import logging
 import os
 import queue
 import secrets
+import subprocess
 import sys
 import threading
 import time
@@ -36,6 +37,8 @@ FORMATS = {"JPEG", "PNG", "WEBP"}
 ANGLE_FAILED = "이 각도는 만들지 못했습니다."
 JOB_FAILED = "게시글을 만들지 못했습니다. 다시 시도해 주세요."
 CAPTION_FAILED = "문구를 만들지 못했습니다. 다시 시도해 주세요."
+USAGE_FAILED = "활용 예시 사진을 만들지 못했습니다."
+USAGE_TIMEOUT = 600  # 모델 불러오기 약 51초 + 한 장 약 66초(민기님 기록) + 문장 인코딩. 넘으면 멈추고 실패로 둔다
 
 log = logging.getLogger("api")
 
@@ -63,6 +66,15 @@ def no_angle_model(photo: Image.Image, angle: str) -> Image.Image:
 
 make_angle = no_angle_model  # 서버를 켤 때 모델을 불러 바꾼다. 테스트는 가짜로 바꾼다.
 retouch_photo = None  # 서버를 켤 때 보정 모델을 불러 채운다. None이면 보정 없이 원본을 쓴다.
+make_usage_photo = None  # 서버를 켤 때 채운다. None이면 활용 예시 사진을 만들지 않는다(image_url은 null).
+
+
+def usage_photo_process(folder: Path, usage: str) -> Image.Image:
+    """해석과 MOSS 생성은 별도 프로세스로 돌린다. 끝나면 그래픽 메모리가 돌아가고, 죽어도 서버는 남는다."""
+    with open(folder / "usage.log", "w", encoding="utf-8") as out:
+        subprocess.run([sys.executable, str(ROOT / "serving/usage_photo.py"), str(folder), usage], cwd=ROOT,
+                       stdout=out, stderr=subprocess.STDOUT, check=True, timeout=USAGE_TIMEOUT)
+    return Image.open(folder / "usage_raw.png")
 
 
 def load_retouch_model():
@@ -116,6 +128,26 @@ def file_url(job_id: str, name: str) -> str:
     return f"/jobs/{job_id}/files/{name}"
 
 
+def make_usage_example(job_id: str, folder: Path, usage: str) -> tuple[str | None, str | None]:
+    """활용 예시 사진을 만들고 보정한다. 실패하면 이유만 돌려주고, 대표 사진과 문구는 그대로 둔다."""
+    if make_usage_photo is None:
+        return None, None
+    started = time.perf_counter()
+    try:
+        photo = make_usage_photo(folder, usage)
+    except Exception:
+        log.exception("%s 활용 예시 사진 실패", job_id)
+        return None, USAGE_FAILED
+    log.info("%s 활용 예시 생성 %.1f초", job_id, time.perf_counter() - started)
+    if retouch_photo is not None:
+        try:
+            photo = retouch_photo(photo)
+        except Exception:
+            log.exception("%s 활용 예시 보정 실패, 생성 원본을 씁니다", job_id)
+    photo.save(folder / "usage_example.png")
+    return file_url(job_id, "usage_example.png"), None
+
+
 def run_job(job_id: str) -> None:
     job = jobs[job_id]
     folder = OUTPUT_DIR / job_id
@@ -143,8 +175,9 @@ def run_job(job_id: str) -> None:
         with lock:
             post["angle_images"].append(item)
 
+    usage_url, usage_error = make_usage_example(job_id, folder, job["fields"]["usage_example"])
     captions, tags, error = make_texts(job_id, job["fields"])
-    usage = {"image_url": None, "caption": captions["usage_caption"], "error": error,
+    usage = {"image_url": usage_url, "caption": captions["usage_caption"], "error": error or usage_error,
              "hashtags": tags["usage_example"]}
     with lock:
         post["caption"], post["hashtags"], post["error"] = captions["product_caption"], tags["product_photo"], error
@@ -284,6 +317,7 @@ if __name__ == "__main__":
 
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--no-models", action="store_true", help="각도 모델을 불러오지 않는다")
+    p.add_argument("--no-usage-photo", action="store_true", help="활용 예시 사진(MOSS)을 만들지 않는다")
     p.add_argument("--port", type=int, default=8003)
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
@@ -298,4 +332,6 @@ if __name__ == "__main__":
         except Exception:
             # 보정은 없어도 되는 기능이라 실패해도 서버는 켠다. 대표 사진은 원본으로 나간다(단비님 리뷰 반영).
             log.exception("보정 모델을 불러오지 못했습니다. 보정 없이 켭니다.")
+        if not args.no_usage_photo:
+            make_usage_photo = usage_photo_process
     uvicorn.run(create_app(), host="127.0.0.1", port=args.port)

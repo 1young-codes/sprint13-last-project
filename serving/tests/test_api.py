@@ -191,3 +191,35 @@ def test_usage_suggestions_failure_is_empty_list(client, monkeypatch):
     monkeypatch.setattr(api, "generate_usage_suggestions", lambda name: [])
     res = client.get("/usage-suggestions", params={"product_name": "참도미"})
     assert res.status_code == 200 and res.json() == {"suggestions": []}
+
+
+def test_usage_photo_is_made_from_chosen_example(client, monkeypatch):
+    # 고른 활용 예시가 생성 함수로 가고, 결과 사진이 usage_example.image_url로 나온다 (초록색으로 표시)
+    seen = []
+
+    def fake(folder, usage):
+        seen.append(usage)
+        return Image.new("RGB", (1216, 832), (0, 255, 0))
+
+    monkeypatch.setattr(api, "make_usage_photo", fake)
+    body = wait_done(client, post(client).json()["job_id"])
+    usage = body["usage_example"]
+    assert seen == ["회, 구이"] and usage["error"] is None and usage["caption"] == "회, 구이 활용"
+    image = Image.open(io.BytesIO(client.get(usage["image_url"]).content))
+    assert image.getpixel((0, 0)) == (0, 255, 0)
+
+
+def test_usage_photo_failure_keeps_post(client, monkeypatch):
+    def broken(folder, usage):
+        raise RuntimeError("가짜 생성 실패")
+
+    monkeypatch.setattr(api, "make_usage_photo", broken)
+    body = wait_done(client, post(client).json()["job_id"])
+    usage = body["usage_example"]
+    assert body["status"] == "ready" and body["product_photo"]["image_url"]
+    assert usage["image_url"] is None and usage["error"] == api.USAGE_FAILED and usage["caption"]
+
+
+def test_usage_photo_off_by_default_is_null(client):
+    body = wait_done(client, post(client).json()["job_id"])
+    assert body["usage_example"]["image_url"] is None and body["usage_example"]["error"] is None
