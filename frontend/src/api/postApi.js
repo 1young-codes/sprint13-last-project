@@ -1,3 +1,5 @@
+import { cleanSuggestions } from '../postForm.js'
+
 // 게시글 만들기 서버와 주고받는 부분. 주소와 값은 docs/api-spec.md를 따른다.
 //
 // 흐름:
@@ -153,4 +155,38 @@ function getSampleJob(jobId) {
       error: null,
     },
   }
+}
+
+// ---- 활용 예시 추천 (문서의 GET /usage-suggestions) ----
+
+const SUGGEST_TIMEOUT_MS = 15000 // 이보다 늦으면 추천 없이 직접 입력만 보여 준다 (11/30 실제 서버 4~8초)
+const SAMPLE_SUGGEST_MS = 600
+
+// 품목 이름으로 활용 예시 후보(최대 3개)를 받는다. 실패하거나 늦으면 빈 목록. 예외를 내지 않는다.
+//   signal: 품목을 다시 바꿔서 이전 요청이 필요 없어지면 취소할 때 쓴다
+export async function getUsageSuggestions(productName, { signal } = {}) {
+  const name = productName.trim()
+  if (!name) return []
+  if (USE_SAMPLE) return getSampleSuggestions(name, signal)
+
+  const timeout = AbortSignal.timeout(SUGGEST_TIMEOUT_MS)
+  const both = signal ? AbortSignal.any([signal, timeout]) : timeout
+  try {
+    const response = await fetch(`${API_URL}/usage-suggestions?product_name=${encodeURIComponent(name)}`, { signal: both })
+    if (!response.ok) return []
+    const { suggestions } = await response.json()
+    return Array.isArray(suggestions) ? cleanSuggestions(suggestions.filter((item) => typeof item === 'string')) : []
+  } catch {
+    return []
+  }
+}
+
+function getSampleSuggestions(name, signal) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(['[예시] 구이', '[예시] 찜', '[예시] 샐러드']), SAMPLE_SUGGEST_MS)
+    signal?.addEventListener('abort', () => {
+      clearTimeout(timer)
+      resolve([])
+    })
+  })
 }

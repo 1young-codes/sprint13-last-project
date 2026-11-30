@@ -21,3 +21,22 @@ export function missingFields(photo, form) {
     !form.usageExample.trim() && '활용 예시',
   ].filter(Boolean)
 }
+
+// 활용 예시 칸에 적힌 항목들 (쉼표로 나눈다)
+export function usageItems(text) {
+  return text.split(/[,，、]/).map((item) => item.trim()).filter(Boolean)
+}
+
+// 추천 후보를 눌렀을 때: 이미 있으면 빼고, 없으면 쉼표로 이어 붙인다.
+export function toggleUsage(text, suggestion) {
+  const items = usageItems(text)
+  const next = items.includes(suggestion) ? items.filter((item) => item !== suggestion) : [...items, suggestion]
+  return next.join(', ')
+}
+
+// 추천 후보 정리: 후보 안의 쉼표는 가운뎃점으로 바꾼다.
+// 칸은 쉼표로 항목을 나누기 때문에, "회, 초밥" 같은 후보는 눌러도 선택으로 보이지 않고 두 번 들어가게 된다 (#35 상훈님 의견).
+export function cleanSuggestions(list) {
+  const cleaned = list.map((item) => item.replace(/\s*[,，、]\s*/g, '·').trim()).filter(Boolean)
+  return [...new Set(cleaned)]
+}
