@@ -235,6 +235,15 @@ def test_publish_twice_is_refused(client, instagram):
     assert r.status_code == 409 and len(instagram["publish"]) == 1
 
 
+def test_publish_without_permalink_still_blocks_second_publish(client, instagram, monkeypatch):
+    # 게시는 됐는데 주소를 못 받은 경우에도 "올렸음"으로 기억해서 다시 올리지 않는다
+    monkeypatch.setattr(api, "publish_photo", lambda url, caption: {"media_id": "m1", "permalink": None})
+    job_id = ready_job(client)
+    r = client.post(f"/jobs/{job_id}/publish", json={"post": "product_photo"})
+    assert r.status_code == 200 and r.json() == {"post": "product_photo", "media_id": "m1", "permalink": None}
+    assert client.post(f"/jobs/{job_id}/publish", json={"post": "product_photo"}).status_code == 409
+
+
 def test_publish_post_without_photo_is_refused(client, instagram):
     # 활용 예시 사진은 아직 서버에 연결되어 있지 않다
     r = client.post(f"/jobs/{ready_job(client)}/publish", json={"post": "usage_example"})

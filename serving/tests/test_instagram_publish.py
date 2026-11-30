@@ -40,6 +40,22 @@ def test_publish_goes_container_wait_publish_permalink(monkeypatch):
     assert [c[1] for c in calls] == ["111/media", "c1", "c1", "111/media_publish", "m1"]
 
 
+def test_permalink_failure_after_publishing_is_still_success(monkeypatch):
+    # 게시가 된 뒤 주소 조회만 실패하면 성공으로 돌려준다. 실패로 돌리면 다시 눌렀을 때 두 번 올라간다
+    answers = [{"id": "c1"}, {"status_code": "FINISHED"}, {"id": "m1"}]
+    calls = []
+
+    def fake(method, path, **params):
+        calls.append(path)
+        if not answers:
+            raise ig.InstagramError(ig.NO_ANSWER)
+        return answers.pop(0)
+
+    monkeypatch.setattr(ig, "_call", fake)
+    assert ig.publish_photo("https://h.example/x.jpg", "문구") == {"media_id": "m1", "permalink": None}
+    assert calls.count("111/media_publish") == 1
+
+
 def test_container_error_stops_before_publishing(monkeypatch):
     calls = fake_graph(monkeypatch, [{"id": "c1"}, {"status_code": "ERROR"}])
     with pytest.raises(ig.InstagramError, match="ERROR"):

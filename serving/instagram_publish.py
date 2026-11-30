@@ -54,7 +54,10 @@ def _call(method: str, path: str, **params: str) -> dict:
 
 
 def publish_photo(image_url: str, caption: str) -> dict:
-    """사진 주소와 글을 받아 게시하고, 게시물 번호와 주소를 돌려준다. 사진 주소는 Meta 서버가 열 수 있어야 한다."""
+    """사진 주소와 글을 받아 게시하고, 게시물 번호와 주소를 돌려준다. 사진 주소는 Meta 서버가 열 수 있어야 한다.
+
+    게시가 된 뒤에는 예외를 내지 않는다. 게시물 주소만 못 받으면 permalink를 None으로 돌려준다.
+    """
     account = os.environ.get("INSTAGRAM_USER_ID")
     if not account:
         raise InstagramError(NOT_SET)
@@ -69,4 +72,10 @@ def publish_photo(image_url: str, caption: str) -> dict:
     else:
         raise InstagramError(NO_ANSWER)
     media_id = _call("POST", f"{account}/media_publish", creation_id=container)["id"]
-    return {"media_id": media_id, "permalink": _call("GET", media_id, fields="permalink")["permalink"]}
+    try:
+        permalink = _call("GET", media_id, fields="permalink")["permalink"]
+    except (InstagramError, KeyError):
+        # 게시는 이미 됐다. 여기서 실패로 돌리면 다시 눌렀을 때 같은 글이 두 번 올라간다(상훈님 리뷰)
+        log.warning("게시물 %s 의 주소를 받지 못했습니다", media_id)
+        permalink = None
+    return {"media_id": media_id, "permalink": permalink}
