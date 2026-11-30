@@ -192,6 +192,7 @@ def run_job(job_id: str) -> None:
     photo = Image.open(folder / "input.png")
     post = job["product_photo"]
     shown = photo  # 대표 사진만 보정한다. 각도 사진은 보정 전 원본으로 만든다.
+    job["stage"] = "retouch"
     if retouch_photo is not None:
         try:
             shown = retouch_photo(photo)
@@ -200,6 +201,7 @@ def run_job(job_id: str) -> None:
     shown.save(folder / "product_photo.png")
     post["image_url"] = file_url(job_id, "product_photo.png")
 
+    job["stage"] = "angles"
     for angle in job["angles"]:
         started = time.perf_counter()
         try:
@@ -213,13 +215,16 @@ def run_job(job_id: str) -> None:
         with lock:
             post["angle_images"].append(item)
 
+    if job["usage_photo"]:
+        job["stage"] = "usage_photo"
     usage_url, usage_error = make_usage_example(job_id, folder, job["fields"]["usage_example"])
+    job["stage"] = "texts"
     captions, tags, error = make_texts(job_id, job["fields"])
     usage = {"image_url": usage_url, "caption": captions["usage_caption"], "error": error or usage_error,
              "hashtags": tags["usage_example"]}
     with lock:
         post["caption"], post["hashtags"], post["error"] = captions["product_caption"], tags["product_photo"], error
-        job["usage_example"], job["status"] = usage, "ready"
+        job["usage_example"], job["status"], job["stage"] = usage, "ready", None
 
 
 def worker() -> None:
@@ -237,7 +242,7 @@ def worker() -> None:
         except Exception:
             log.exception("%s 실패", job_id)
             with lock:
-                jobs[job_id].update(status="failed", message=JOB_FAILED)
+                jobs[job_id].update(status="failed", message=JOB_FAILED, stage=None)
         finally:
             with lock:
                 running -= 1
@@ -307,7 +312,8 @@ def create_app() -> FastAPI:
                   "usage_example": usage_example.strip(), "notes": notes.strip()}
         with lock:
             jobs[job_id] = {"job_id": job_id, "status": "queued", "message": "", "product_photo": None,
-                            "usage_example": None, "fields": fields, "angles": list(angles), "published": {}}
+                            "usage_example": None, "fields": fields, "angles": list(angles), "published": {},
+                            "stage": None, "usage_photo": make_usage_photo is not None}
             waiting.append(job_id)
         work.put(job_id)
         return {"job_id": job_id}
@@ -324,6 +330,8 @@ def create_app() -> FastAPI:
                 "status": job["status"],
                 "message": job["message"],
                 "queue_position": waiting.index(job_id) + running if job["status"] == "queued" else None,
+                "stage": job["stage"],
+                "usage_photo": job["usage_photo"],
                 "product_photo": post and {**post, "angle_images": list(post["angle_images"]),
                                            "hashtags": list(post["hashtags"])},
                 "usage_example": job["usage_example"],

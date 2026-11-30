@@ -346,3 +346,23 @@ def test_publish_usage_example_after_photo_is_made(client, instagram, monkeypatc
     assert r.status_code == 200
     assert instagram["upload"] == [api.OUTPUT_DIR / job_id / "usage_example.png"]
     assert instagram["publish"] == [("https://h.example/x.jpg", "회, 구이 활용\n\n#도미회")]
+
+
+def test_stage_shows_usage_photo_step(client, monkeypatch):
+    # 화면이 "활용 예시 사진을 만드는 중"을 보여 줄 수 있게, 만드는 동안 stage가 usage_photo다
+    seen = []
+
+    def fake(folder, usage):
+        seen.append(api.jobs[folder.name]["stage"])
+        return Image.new("RGB", (1216, 832))
+
+    monkeypatch.setattr(api, "make_usage_photo", fake)
+    job_id = post(client).json()["job_id"]
+    assert client.get(f"/jobs/{job_id}").json()["usage_photo"] is True
+    body = wait_done(client, job_id)
+    assert seen == ["usage_photo"] and body["stage"] is None
+
+
+def test_usage_photo_flag_is_false_when_off(client):
+    body = wait_done(client, post(client).json()["job_id"])
+    assert body["usage_photo"] is False

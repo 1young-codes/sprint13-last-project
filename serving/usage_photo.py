@@ -10,6 +10,24 @@ API 서버가 작업마다 별도 프로세스로 실행한다. 끝나면 프로
 import sys
 from pathlib import Path
 
+
+def die_with_parent() -> None:
+    """서버가 어떻게 꺼지든(pkill, 오류) 이 프로세스도 같이 끝나게 한다. 남으면 그래픽 메모리를 계속 잡는다(민기님 리뷰).
+    무거운 모듈을 불러오기 전에 부른다. 리눅스에서만 된다."""
+    if sys.platform != "linux":
+        return
+    import ctypes
+    import os
+    import signal
+
+    ctypes.CDLL(None).prctl(1, signal.SIGKILL)  # 1 = PR_SET_PDEATHSIG
+    if os.getppid() == 1:  # 등록하기 전에 서버가 이미 꺼졌으면 바로 끝낸다
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    die_with_parent()
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from PIL import Image  # noqa: E402
