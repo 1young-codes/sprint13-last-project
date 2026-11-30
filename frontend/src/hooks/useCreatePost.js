@@ -87,7 +87,8 @@ export function useCreatePost({ onPublished } = {}) {
         usage: job.usage_example,
       })
       onPublished?.(feed)
-      setStep(2)
+      // 올리는 동안 다른 단계로 갔다면 그 화면을 덮지 않는다 (게시글은 피드에 저장된다)
+      setStep((current) => (current === 1 ? 2 : current))
     } finally {
       setPublishing(false)
     }

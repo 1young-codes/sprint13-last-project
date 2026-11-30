@@ -191,7 +191,8 @@ function ResultStep({ job, storeName, excluded, onToggle, onBack, publishing, on
         <p className="error">제품 소개 사진을 한 장 이상 넣어야 게시할 수 있습니다.</p>
       )}
       <div className="footer">
-        <button type="button" className="secondary" onClick={onBack}>이전</button>
+        {/* 올리는 중에는 이전으로 못 가게 한다: 끝나는 순간 완료 화면이 새 입력을 덮던 문제 */}
+        <button type="button" className="secondary" disabled={publishing} onClick={onBack}>이전</button>
         <button type="button" className="primary" disabled={!ready || chosen.length === 0 || publishing} onClick={onPublish}>
           {publishing ? '올리는 중…' : '게시'}
         </button>
