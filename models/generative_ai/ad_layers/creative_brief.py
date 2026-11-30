@@ -19,6 +19,8 @@ PLANNING = """You handle the ad strategy. Decide on one message for this product
 Use the photo, supplied facts and owner's idea to choose one appeal the ad can demonstrate visually.
 An editor_suggestion, if supplied, is optional creative direction. Check its details against the photo and
 the owner's input. Do not infer visible contents, variants or varieties from a broad product name.
+A sales unit or pack size (such as 2마리 or 6개입) is what a buyer receives, not the number of pieces the photo
+shows. Do not build the message on a piece count.
 Return JSON with "message" (one Korean sentence about what viewers should take away) and "evidence"
 (a Korean sentence identifying the exact supplied or visible fact supporting it). Do not write ad copy yet."""
 
@@ -34,7 +36,8 @@ COPY = f"""You write the headline. Express the agreed message as one short, natu
 of at most {MAX_HEADLINE_LENGTH} characters including spaces. Aim for 7 to 13 characters if the message fits
 naturally. Convey one specific idea that pairs with the photograph. Avoid repeating the product name when it
 has its own line. Leave the full product description, usage instructions and price to the supporting copy.
-Keep claims grounded in the supplied information.
+Do not state a number of pieces or a sales unit (such as 두 마리 or 6개입): the photograph may show a different
+number. Keep claims grounded in the supplied information.
 Return only JSON with "headline"."""
 
 LAYOUT = """You handle layout. Use the supplied scene and exact copy. Decide where and at what scale the product,
