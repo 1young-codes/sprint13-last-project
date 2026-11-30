@@ -46,3 +46,16 @@ test('대표 사진이 아직 없으면 게시할 사진도 없다', () => {
   assert.deepEqual(result.chosen, [])
   assert.equal(result.statusText, '사진과 문구를 만드는 중입니다')
 })
+
+test('서버가 단계(stage)를 알려 주면 그 단계로 안내한다', () => {
+  const base = { status: 'running', angles: ['low_angle', 'wide_angle'], product_photo: { ...PRODUCT, angle_images: PRODUCT.angle_images.slice(0, 1) } }
+  assert.equal(postProgress({ ...base, stage: 'retouch', product_photo: null }).statusText, '대표 사진을 보정하는 중입니다')
+  assert.match(postProgress({ ...base, stage: 'angles' }).statusText, /^각도 사진을 만드는 중입니다 \(1\s\/\s2\)$/)
+  assert.equal(postProgress({ ...base, stage: 'usage_photo' }).statusText, '활용 예시 사진을 만드는 중입니다 (약 5분)')
+  assert.equal(postProgress({ ...base, stage: 'texts' }).statusText, '문구와 해시태그를 만드는 중입니다')
+})
+
+test('활용 예시 사진을 안 만드는 작업이면 각도 뒤에 문구만 만든다고 안내한다', () => {
+  const job = { status: 'running', usage_photo: false, angles: ['low_angle'], product_photo: { ...PRODUCT, angle_images: PRODUCT.angle_images.slice(0, 1) } }
+  assert.equal(postProgress(job).statusText, '문구와 해시태그를 만드는 중입니다')
+})

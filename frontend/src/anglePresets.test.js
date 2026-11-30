@@ -24,3 +24,9 @@ test('각도 이름: 서버 각도 id마다 한국어 이름이 있다', () => {
     assert.match(ANGLE_LABELS[preset.id], /[가-힣]/)
   }
 })
+
+test('예상 시간: 활용 예시 사진을 안 만들면(usage_photo false) 약 5분이 빠진다', () => {
+  assert.equal(estimateMinutes(0, { usagePhoto: false }), 1)
+  assert.equal(estimateMinutes(1, { usagePhoto: false }), 2)
+  assert.ok(estimateMinutes(0) - estimateMinutes(0, { usagePhoto: false }) >= 4)
+})

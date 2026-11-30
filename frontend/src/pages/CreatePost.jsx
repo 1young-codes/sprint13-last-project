@@ -182,7 +182,7 @@ function ResultStep({ job, storeName, excluded, onToggle, onBack, publishing, on
       <p className="lead">
         {ready
           ? '인스타그램에서 게시물을 열었을 때의 모습입니다. 사진을 넘겨 보고, 어색한 사진은 체크를 꺼서 뺀 뒤 게시를 누르세요.'
-          : `약 ${estimateMinutes(requested.length)}분 걸립니다. 다 된 사진부터 아래에 나옵니다. 이 화면을 닫지 말고 기다려 주세요.`}
+          : `약 ${estimateMinutes(requested.length, { usagePhoto: job.usage_photo !== false })}분 걸립니다. 다 된 사진부터 아래에 나옵니다. 이 화면을 닫지 말고 기다려 주세요.`}
       </p>
       {USE_SAMPLE && <p className="hint">지금은 서버 없이 예시 결과를 보여줍니다.</p>}
 
