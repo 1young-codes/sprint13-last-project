@@ -778,9 +778,10 @@ def scale_far_off(review, mask, bounds, limit=2.5):
     return (ratio if finding == "too_small" else 1 / ratio) > limit
 
 
-def room_for_headline(scene, mask, copy, fields, ai=None, cue=None):
+def room_for_headline(scene, mask, copy, fields, ai=None, cue=None, space=None):
     """번진 상품을 피해 제목을 앉혀도 목표 광고 기준(폭 45% 또는 글자 11%)에 닿는지. 닿으면 다시 찍지 않습니다.
-    ai가 있으면 그릇처럼 전경 마스크가 놓치는 부분도 윤곽으로 받아 막습니다(비빔밥 24차: 돌솥이 화면을 채운 사진)."""
+    ai가 있으면 그릇처럼 전경 마스크가 놓치는 부분도 윤곽으로 받아 막습니다(비빔밥 24차: 돌솥이 화면을 채운 사진).
+    space에 dict를 주면 잰 제목 폭과 글자 크기를 적습니다. 둘 다 0이면 제목을 놓을 자리가 아예 없습니다."""
     from .evaluate_ads import HEADLINE_SIZE, HEADLINE_WIDTH
     from .typeset import confirmed_outline, headline_room
 
@@ -790,6 +791,8 @@ def room_for_headline(scene, mask, copy, fields, ai=None, cue=None):
         mask = mask | confirmed_outline(np.asarray(scene.convert("RGB"), float), mask, traced)
     width, size = headline_room(scene, mask, copy["headline"], fields["product_name"],
                                 f"{fields['price_krw']:,}원")
+    if space is not None:
+        space.update(width=width, size=size)
     return width >= HEADLINE_WIDTH or size >= HEADLINE_SIZE
 
 
@@ -3393,6 +3396,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                 # 문구 때문에 다시 찍은 두 번째 사진도 제목 자리를 잽니다(세럼 21차: 손이 위쪽을 채워 제목 글자 6%).
                 # 첫 사진에서 이미 자리 때문에 다시 찍었다면 더 찍지 않습니다.
                 room_check = not attempt or (attempt == 1 and roomy_retry is None and not dropped_companion)
+                space = {}  # 이 사진에서 잰 제목 자리(폭, 글자 크기)
                 if room_check and not companion and patch_bounds is None and staged_view is None and moved_view is None:
                     mask = find_foreground(scene, models["mask"], threshold)
                     leak = guide_leak(scene, mask)
@@ -3402,7 +3406,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                         drift_note = ("The flat gray in the reference image is only a placeholder around the product, "
                                       "not part of the scene. Replace all of it with the described setting and "
                                       f"background: {answer['art_direction']}")
-                        if not room_for_headline(scene, mask, copy, fields, ai, photo_cue):
+                        if not room_for_headline(scene, mask, copy, fields, ai, photo_cue, space):
                             # 회색이 남은 사진은 제목 자리도 재야 합니다. 재지 않고 대체 사진으로 두면, 다시 찍은 사진이
                             # 다른 검사에 떨어질 때 자리 없는 이 사진으로 돌아가 조판이 실패합니다(버블티 25차).
                             finding["headline_room"] = False
@@ -3410,7 +3414,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                             edge = "top" if head[1] + head[3] / 2 < 50 else "bottom"
                             drift_note += (f" Also keep a full-width area along the {edge} edge, about a third of the "
                                            "frame tall, as one plain, evenly lit surface for the headline.")
-                    elif not room_for_headline(scene, mask, copy, fields, ai, photo_cue):
+                    elif not room_for_headline(scene, mask, copy, fields, ai, photo_cue, space):
                         # 이 사진에 제목을 앉혀도 목표 광고 기준(폭 45% 또는 글자 11%)에 못 미치면 다시 찍습니다.
                         # 상품이 계획보다 커졌으면(치킨·버블티 12차) 상품 자리를, 아니면 소품이 글자 자리를 채운 것이므로
                         # (세럼 13차: 수건·비누 접시) 그 자리를 비우라고 알려 줍니다. 두 번째 사진은 그대로 받습니다.
@@ -3431,8 +3435,10 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                     elif finding["identity_matches"] and finding["message_supported"] and not finding["stray_writing"]:
                         roomy_first = (scene, check, message, finding)
                 if matches and not finding["stray_writing"] and drift_note:
-                    if finding.get("guide_leak") and finding.get("headline_room") is False:
-                        # 대체 사진이 없으니 두 번째 사진도 문구 수정을 한 번 받습니다.
+                    if finding.get("headline_room") is False and (
+                            finding.get("guide_leak") or space.get("width") == space.get("size") == 0):
+                        # 회색이 남았거나 제목을 놓을 자리가 아예 없는 사진은 대체 사진으로 두지 않습니다. 돌아가도 조판이
+                        # 실패합니다(세럼 26차: 손과 스포이드가 위를 채운 사진으로 돌아감). 다음 사진도 문구 수정을 한 번 받습니다.
                         room_reshoot = True
                     else:
                         roomy_retry = (scene, check, message, finding)

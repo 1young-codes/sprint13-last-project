@@ -954,6 +954,19 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     first = leaked["photo_cue_checks"][0]
     assert first["guide_leak"] == 0.5 and first["headline_room"] is False and not leaks and not rooms
     assert calls.count("qwen") == 2
+    # 제목을 놓을 자리가 아예 없는 사진(폭·크기 0)도 대체 사진으로 두지 않아, 두 번째 사진의 자리도 잽니다(세럼 26차).
+    leaks = []
+    rooms = [False, True]
+
+    def measured_room(*args):
+        if len(args) > 6 and not rooms[0]:
+            args[6].update(width=0.0, size=0.0)
+        return rooms.pop(0) if rooms else True
+
+    monkeypatch.setattr(scene_ad, "room_for_headline", measured_room)
+    calls.clear()
+    no_room = scene_ad.make_scene_ad(photo, fields, "", models, tmp_path / "no-room-first", proposal=layout)
+    assert no_room["photo_cue_checks"][0]["headline_room"] is False and not rooms
     monkeypatch.setattr(scene_ad, "room_for_headline", lambda *args: True)
     bad_background_shots = 1
     calls.clear()
