@@ -30,3 +30,6 @@ For each, write an image-generation prompt in English, 60-110 words, in plain na
 - at most a hand may appear, never a face.
 Answer with JSON only:
 {{"category": "<category key>", "options": [{{"name_ko": "<short Korean name of this scene or dish>", "prompt": "<English prompt>"}}]}}"""
+# 사장님이 활용 예시를 골랐을 때만 위 지시문 뒤에 붙습니다 (API 서버). {usage}는 한국어 그대로입니다.
+usage_hint = """
+The shop owner chose this usage example (in Korean): "{usage}". Make the first option show the item used exactly that way."""
