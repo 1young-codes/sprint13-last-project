@@ -64,23 +64,56 @@ def contrast(a, b):
 
 
 def subject_mask(folder: Path, layout: dict) -> np.ndarray:
-    """상품(피사체)이 있는 화소. foreground.png가 없으면 기록된 윤곽이나 상자를 씁니다."""
+    """상품(피사체)이 있는 화소. foreground.png에 언어모델이 따라 그린 윤곽(동작, 그릇 같은 사진 영역) 중
+    실제로 물체가 보이는 줄을 더합니다. 전경 마스크는 어두운 배경 위 검은 돌솥을 놓칩니다(비빔밥 24차: 제목이 돌솥 위).
+    둘 다 없으면 디자인의 상자를 씁니다."""
     width, height = layout["size"]
     art = layout.get("artwork") or {"x": 0, "y": 0, "w": width, "h": height}
     mask = Image.new("L", (width, height))
     if (folder / "foreground.png").is_file():
         with Image.open(folder / "foreground.png") as fg:
             mask.paste(fg.convert("L").resize((art["w"], art["h"])), (art["x"], art["y"]))
-    elif layout.get("photo_regions"):
-        draw = ImageDraw.Draw(mask)
-        for region in layout["photo_regions"]:
-            draw.polygon([(art["x"] + px * art["w"] / 100, art["y"] + py * art["h"] / 100)
-                          for px, py in region["points"]], fill=255)
-    elif box := (layout.get("design") or {}).get("subject_box"):
+    found = np.asarray(mask) > 128
+    outline = Image.new("L", (width, height))
+    draw = ImageDraw.Draw(outline)
+    for region in (*layout.get("action_regions", ()), *layout.get("photo_regions", ())):
+        draw.polygon([(art["x"] + px * art["w"] / 100, art["y"] + py * art["h"] / 100)
+                      for px, py in region["points"]], fill=255)
+    traced = np.asarray(outline) > 0
+    if not found.any():
+        found = traced
+    elif traced.any() and art.get("file") and (folder / art["file"]).is_file():
+        photo = Image.new("RGB", (width, height))
+        with Image.open(folder / art["file"]) as image:
+            photo.paste(image.convert("RGB").resize((art["w"], art["h"])), (art["x"], art["y"]))
+        found = found | confirmed_outline(np.asarray(photo, float), found, traced)
+    if not found.any() and (box := (layout.get("design") or {}).get("subject_box")):
         left, top, w, h = box
         ImageDraw.Draw(mask).rectangle((left * width / 100, top * height / 100,
                                         (left + w) * width / 100, (top + h) * height / 100), fill=255)
-    return np.asarray(mask) > 128
+        found = np.asarray(mask) > 128
+    return found
+
+
+def confirmed_outline(photo: np.ndarray, found: np.ndarray, traced: np.ndarray) -> np.ndarray:
+    """언어모델이 따라 그린 윤곽 중 실제로 물체가 있는 줄만. 윤곽은 위아래로 넘치기도 하므로(버블티 24차: 컵이 59%에서
+    끝나는데 바닥까지 그림), 한 줄에서 윤곽 안 화소의 절반 이상이 바로 바깥 배경과 색이 다를 때만 그 줄을 막습니다.
+    어두운 배경 위 검은 돌솥(비빔밥 24차)은 줄마다 64~100%가 달라 막히고, 컵 아래 탁자는 0~44%라 열립니다."""
+    from scipy.ndimage import binary_dilation, uniform_filter
+
+    smooth = np.stack([uniform_filter(photo[..., channel], 15) for channel in range(3)], -1)
+    ring = binary_dilation(traced, iterations=40) & ~binary_dilation(traced, iterations=8) & ~found
+    keep = np.zeros_like(traced)
+    for y in np.nonzero((traced & ~found).any(1))[0]:
+        inside = traced[y] & ~found[y]
+        near = ring[max(0, y - 20):y + 21]
+        if near.sum() < 20:
+            continue
+        background = np.median(smooth[max(0, y - 20):y + 21][near], 0)
+        differs = inside & (np.abs(smooth[y] - background).max(1) > 4)
+        if differs.sum() >= 0.5 * inside.sum():
+            keep[y] = inside
+    return keep
 
 
 def free_grid(base: Image.Image, subject: np.ndarray, rule: dict) -> tuple[np.ndarray, np.ndarray, float]:

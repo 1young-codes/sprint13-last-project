@@ -778,12 +778,17 @@ def scale_far_off(review, mask, bounds, limit=2.5):
     return (ratio if finding == "too_small" else 1 / ratio) > limit
 
 
-def room_for_headline(scene, mask, copy, fields):
-    """번진 상품을 피해 제목을 앉혀도 목표 광고 기준(폭 45% 또는 글자 11%)에 닿는지. 닿으면 다시 찍지 않습니다."""
+def room_for_headline(scene, mask, copy, fields, ai=None, cue=None):
+    """번진 상품을 피해 제목을 앉혀도 목표 광고 기준(폭 45% 또는 글자 11%)에 닿는지. 닿으면 다시 찍지 않습니다.
+    ai가 있으면 그릇처럼 전경 마스크가 놓치는 부분도 윤곽으로 받아 막습니다(비빔밥 24차: 돌솥이 화면을 채운 사진)."""
     from .evaluate_ads import HEADLINE_SIZE, HEADLINE_WIDTH
-    from .typeset import headline_room
+    from .typeset import confirmed_outline, headline_room
 
-    width, size = headline_room(scene, np.asarray(mask, bool), copy["headline"], fields["product_name"],
+    mask = np.asarray(mask, bool)
+    if ai is not None:
+        traced = photo_region_mask(find_photo_regions(ai, scene, cue), scene.size)
+        mask = mask | confirmed_outline(np.asarray(scene.convert("RGB"), float), mask, traced)
+    width, size = headline_room(scene, mask, copy["headline"], fields["product_name"],
                                 f"{fields['price_krw']:,}원")
     return width >= HEADLINE_WIDTH or size >= HEADLINE_SIZE
 
@@ -3318,7 +3323,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                 if attempt and roomy_retry is not None and (not (
                         finding["visible"] and finding["identity_matches"] and finding["message_supported"]
                         and not finding["stray_writing"]) or (room_reshoot and not room_for_headline(
-                            scene, find_foreground(scene, models["mask"], threshold), copy, fields))):
+                            scene, find_foreground(scene, models["mask"], threshold), copy, fields, ai, photo_cue))):
                     # 제목 자리만 좁아 다시 찍었는데 새 사진이 다른 검사에 실패하면(고등어 15차: 얼음이 사라짐)
                     # 모든 검사를 통과했던 첫 사진을 씁니다. 서체 체계가 그 사진의 빈 자리에 맞춥니다.
                     scene, check, message, finding = roomy_retry
@@ -3397,7 +3402,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                         drift_note = ("The flat gray in the reference image is only a placeholder around the product, "
                                       "not part of the scene. Replace all of it with the described setting and "
                                       f"background: {answer['art_direction']}")
-                    elif not room_for_headline(scene, mask, copy, fields):
+                    elif not room_for_headline(scene, mask, copy, fields, ai, photo_cue):
                         # 이 사진에 제목을 앉혀도 목표 광고 기준(폭 45% 또는 글자 11%)에 못 미치면 다시 찍습니다.
                         # 상품이 계획보다 커졌으면(치킨·버블티 12차) 상품 자리를, 아니면 소품이 글자 자리를 채운 것이므로
                         # (세럼 13차: 수건·비누 접시) 그 자리를 비우라고 알려 줍니다. 두 번째 사진은 그대로 받습니다.
@@ -3498,7 +3503,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                     # 광고를 버리지 않고 이 사진을 씁니다. 두 사진 모두 연출이 빠졌다면 제목 자리가 있는 쪽을 씁니다
                     # (세럼 20차: 다시 찍은 사진은 수건과 그릇이 양옆을 채워 제목을 놓을 자리가 없었습니다).
                     if roomy_first is not None and not room_for_headline(
-                            scene, find_foreground(scene, models["mask"], threshold), copy, fields):
+                            scene, find_foreground(scene, models["mask"], threshold), copy, fields, ai, photo_cue):
                         finding["headline_room"] = False
                         scene, check, message, finding = roomy_first
                         patch_bounds = None

@@ -215,3 +215,19 @@ def test_a_designed_spot_below_the_target_gives_way_to_a_free_placement(tmp_path
     choice = {"tone": "bold", "lead": "주말 저녁엔", "punch": "달콤매콤하게"}
     result = typeset.apply_typeset(layout, tmp_path, choice=choice)["typeset"]
     assert result["zone"][1] < 300
+
+
+def test_a_traced_container_counts_only_where_the_photo_shows_it():
+    import numpy as np
+
+    from models.generative_ai.ad_layers.typeset import confirmed_outline
+
+    photo = np.full((200, 200, 3), 20.0)
+    photo[40:120, 40:160] = 60.0  # 배경과 다른 어두운 그릇 (60행~)
+    found = np.zeros((200, 200), bool)
+    found[40:60, 60:140] = True  # 전경 마스크는 그릇 위쪽 음식만 잡음
+    traced = np.zeros((200, 200), bool)
+    traced[40:180, 40:160] = True  # 윤곽은 그릇 아래 빈 바닥까지 넘침
+    kept = confirmed_outline(photo, found, traced)
+    assert kept[60:110].any(1).all()
+    assert not kept[130:].any()
