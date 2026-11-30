@@ -7,6 +7,7 @@ import { USE_SAMPLE } from '../api/postApi.js'
 import { estimateMinutes } from '../anglePresets.js'
 import { useCreatePost } from '../hooks/useCreatePost.js'
 import { postProgress } from '../postProgress.js'
+import { usageItems } from '../postForm.js'
 
 // 게시글 만들기 (매번): ① 입력 → ② 결과 → ③ 게시
 // 이 파일은 컴퓨터 화면의 "모양"만 맡는다. 입력 검사, 상태 묻기, 사진 빼기 같은 동작은
@@ -20,6 +21,9 @@ export default function CreatePost({ storeName, storeBio, feed = [], onPublished
     changePhoto,
     form,
     setField,
+    suggestions,
+    suggesting,
+    pickSuggestion,
     angles,
     setAngles,
     priceError,
@@ -93,6 +97,12 @@ export default function CreatePost({ storeName, storeBio, feed = [], onPublished
               value={form.usageExample}
               onChange={(event) => setField('usageExample', event.target.value)}
             />
+            <UsageSuggestions
+              suggestions={suggestions}
+              suggesting={suggesting}
+              picked={usageItems(form.usageExample)}
+              onPick={pickSuggestion}
+            />
             <p className="hint">손님이 이 상품을 어떻게 먹거나 쓰면 좋은지 적어주세요. 활용 예시 게시글에 쓰입니다.</p>
 
             <label className="field-label" htmlFor="notes">기타 <span className="optional">(선택)</span></label>
@@ -135,6 +145,31 @@ export default function CreatePost({ storeName, storeBio, feed = [], onPublished
         <PublishedStep storeName={storeName} storeBio={storeBio} feed={feed} onMore={restart} onGoTo={onGoTo} />
       )}
     </section>
+  )
+}
+
+// 활용 예시 추천 후보. 누르면 칸에 들어가고, 다시 누르면 빠진다. 후보가 없으면 아무것도 보이지 않는다.
+function UsageSuggestions({ suggestions, suggesting, picked, onPick }) {
+  if (suggesting) return <p className="hint suggest">어울리는 활용 예시를 찾는 중입니다…</p>
+  if (suggestions.length === 0) return null
+  return (
+    <div className="suggest">
+      <span className="hint">추천</span>
+      <div className="chips">
+        {suggestions.map((item) => (
+          <button
+            key={item}
+            type="button"
+            className={picked.includes(item) ? 'chip on' : 'chip'}
+            aria-pressed={picked.includes(item)}
+            onClick={() => onPick(item)}
+          >
+            {picked.includes(item) ? '✓ ' : '+ '}
+            {item}
+          </button>
+        ))}
+      </div>
+    </div>
   )
 }
 

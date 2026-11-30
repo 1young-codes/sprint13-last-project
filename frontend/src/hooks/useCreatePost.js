@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { createPostJob, getPostJob, POLL_MS } from '../api/postApi.js'
+import { createPostJob, getPostJob, getUsageSuggestions, POLL_MS } from '../api/postApi.js'
 import { publishPosts } from '../api/feedApi.js'
-import { EMPTY_FORM, missingFields, parsePrice } from '../postForm.js'
+import { EMPTY_FORM, missingFields, parsePrice, toggleUsage } from '../postForm.js'
 import { postProgress } from '../postProgress.js'
 
 // 게시글 만들기의 "동작"만 모은 곳. 화면 모양은 들어 있지 않다.
@@ -9,6 +9,9 @@ import { postProgress } from '../postProgress.js'
 //
 // 흐름: ① 입력 → start() → ② 결과 (2초마다 상태를 묻는다) → publish() → ③ 게시 → restart()
 //   onPublished(feed): 게시해서 피드가 바뀌었을 때 새 피드 목록을 받는다
+
+// 품목 입력이 멈추고 이만큼 지나면 추천을 묻는다 (글자마다 묻지 않게)
+const SUGGEST_DELAY_MS = 700
 
 export function useCreatePost({ onPublished } = {}) {
   const [step, setStep] = useState(0) // 0 입력, 1 결과, 2 게시
@@ -21,6 +24,7 @@ export function useCreatePost({ onPublished } = {}) {
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('') // 서버가 돌려준 한국어 문장
   const [publishing, setPublishing] = useState(false)
+  const [found, setFound] = useState({ name: '', list: [] }) // 어떤 품목으로 받은 활용 예시 후보인지
 
   // 사진이 바뀌면 미리보기 주소를 새로 만들고, 이전 주소는 정리한다.
   function changePhoto(file) {
@@ -38,6 +42,29 @@ export function useCreatePost({ onPublished } = {}) {
     }, POLL_MS)
     return () => clearTimeout(timer)
   }, [job])
+
+  // 품목을 다 쓰고 잠깐 멈추면 활용 예시 후보를 묻는다. 품목을 또 바꾸면 이전 요청은 취소한다.
+  // 후보는 받은 품목 이름과 같이 저장해서, 품목이 바뀌면 이전 후보가 보이지 않는다.
+  const productName = form.productName.trim()
+  const suggestions = found.name === productName ? found.list : []
+  const suggesting = productName !== '' && found.name !== productName
+  useEffect(() => {
+    if (!productName) return undefined
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      const list = await getUsageSuggestions(productName, { signal: controller.signal })
+      if (!controller.signal.aborted) setFound({ name: productName, list })
+    }, SUGGEST_DELAY_MS)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [productName])
+
+  // 후보를 누르면 활용 예시 칸에 넣거나 뺀다
+  function pickSuggestion(suggestion) {
+    setForm((prev) => ({ ...prev, usageExample: toggleUsage(prev.usageExample, suggestion) }))
+  }
 
   function setField(name, value) {
     setForm((prev) => ({ ...prev, [name]: value }))
@@ -111,6 +138,9 @@ export function useCreatePost({ onPublished } = {}) {
     changePhoto,
     form,
     setField,
+    suggestions,
+    suggesting,
+    pickSuggestion,
     angles,
     setAngles,
     priceError,
