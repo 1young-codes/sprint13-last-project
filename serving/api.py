@@ -3,11 +3,13 @@
 켜고 끄는 방법은 serving/README.md.
 """
 import argparse
+import gc
 import io
 import logging
 import os
 import queue
 import secrets
+import subprocess
 import sys
 import threading
 import time
@@ -16,7 +18,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -27,6 +29,8 @@ sys.path.insert(0, str(ROOT))
 from models.generative_ai.llm.hashtags import generate_hashtags  # noqa: E402
 from models.generative_ai.llm.product_captions import generate_product_captions  # noqa: E402
 from models.generative_ai.llm.usage_suggestions import generate_usage_suggestions  # noqa: E402
+from instagram_photo import delete_from_instagram_bucket, upload_for_instagram  # noqa: E402
+from instagram_publish import InstagramError, publish_photo  # noqa: E402
 
 PRESETS_FILE = ROOT / "models/generative_ai/camera_angle_presets/angle_presets.toml"
 OUTPUT_DIR = Path(os.environ.get("API_OUTPUT_DIR", "/data/outputs/jobs"))
@@ -36,6 +40,10 @@ FORMATS = {"JPEG", "PNG", "WEBP"}
 ANGLE_FAILED = "이 각도는 만들지 못했습니다."
 JOB_FAILED = "게시글을 만들지 못했습니다. 다시 시도해 주세요."
 CAPTION_FAILED = "문구를 만들지 못했습니다. 다시 시도해 주세요."
+USAGE_FAILED = "활용 예시 사진을 만들지 못했습니다."
+USAGE_TIMEOUT = 600  # 모델 불러오기 약 51초 + 한 장 약 66초(민기님 기록) + 문장 인코딩. 넘으면 멈추고 실패로 둔다
+PUBLISH_FAILED = "인스타그램에 올리지 못했습니다. 다시 시도해 주세요."
+POSTS = ("product_photo", "usage_example")
 
 log = logging.getLogger("api")
 
@@ -63,6 +71,48 @@ def no_angle_model(photo: Image.Image, angle: str) -> Image.Image:
 
 make_angle = no_angle_model  # 서버를 켤 때 모델을 불러 바꾼다. 테스트는 가짜로 바꾼다.
 retouch_photo = None  # 서버를 켤 때 보정 모델을 불러 채운다. None이면 보정 없이 원본을 쓴다.
+make_usage_photo = None  # 서버를 켤 때 채운다. None이면 활용 예시 사진을 만들지 않는다(image_url은 null).
+
+
+def load_gpu_models() -> None:
+    """각도 모델과 보정 모델을 올린다. 각도 모델이 실패하면 예외를 그대로 올린다(켤 때는 서버가 멈추게)."""
+    global make_angle, retouch_photo
+    make_angle = load_angle_model()
+    try:
+        retouch_photo = load_retouch_model()
+    except Exception:
+        # 보정은 없어도 되는 기능이라 실패해도 서버는 켠다. 대표 사진은 원본으로 나간다(단비님 리뷰 반영).
+        log.exception("보정 모델을 불러오지 못했습니다. 보정 없이 켭니다.")
+
+
+def free_gpu_models() -> None:
+    """모델을 잡고 있는 함수를 놓아 그래픽 메모리를 비운다. 작업은 한 번에 하나라 그동안 다른 작업이 모델을 쓰지 않는다."""
+    global make_angle, retouch_photo
+    make_angle, retouch_photo = no_angle_model, None
+    gc.collect()
+    if "torch" in sys.modules:  # 모델을 올렸다면 이미 불러와 있다. 테스트에서는 없다
+        sys.modules["torch"].cuda.empty_cache()
+
+
+def usage_photo_process(folder: Path, usage: str) -> Image.Image:
+    """해석과 MOSS 생성은 별도 프로세스로 돌린다. 죽어도 서버는 남는다.
+    서버 모델(약 10GB)과 MOSS 문장 인코더(15.6GB)를 같이 올리면 L4(23GB)를 넘으므로(11/30 측정)
+    그동안 서버 모델을 내리고, 끝나면 다시 올린다.
+    ponytail: 요청마다 각도 모델을 다시 불러온다. 느리면 MOSS를 문장 인코딩만 따로 하거나 GPU를 나누는 방법을 본다."""
+    free_gpu_models()
+    try:
+        with open(folder / "usage.log", "w", encoding="utf-8") as out:
+            subprocess.run([sys.executable, str(ROOT / "serving/usage_photo.py"), str(folder), usage], cwd=ROOT,
+                           stdout=out, stderr=subprocess.STDOUT, check=True, timeout=USAGE_TIMEOUT)
+    finally:
+        started = time.perf_counter()
+        try:
+            load_gpu_models()
+        except Exception:
+            # 다시 못 올려도 서버는 남긴다. 이후 각도는 "만들지 못했습니다"로 나간다
+            log.exception("각도 모델을 다시 불러오지 못했습니다")
+        log.info("모델 다시 올리기 %.1f초", time.perf_counter() - started)
+    return Image.open(folder / "usage_raw.png")
 
 
 def load_retouch_model():
@@ -116,12 +166,33 @@ def file_url(job_id: str, name: str) -> str:
     return f"/jobs/{job_id}/files/{name}"
 
 
+def make_usage_example(job_id: str, folder: Path, usage: str) -> tuple[str | None, str | None]:
+    """활용 예시 사진을 만들고 보정한다. 실패하면 이유만 돌려주고, 대표 사진과 문구는 그대로 둔다."""
+    if make_usage_photo is None:
+        return None, None
+    started = time.perf_counter()
+    try:
+        photo = make_usage_photo(folder, usage)
+    except Exception:
+        log.exception("%s 활용 예시 사진 실패", job_id)
+        return None, USAGE_FAILED
+    log.info("%s 활용 예시 생성 %.1f초", job_id, time.perf_counter() - started)
+    if retouch_photo is not None:
+        try:
+            photo = retouch_photo(photo)
+        except Exception:
+            log.exception("%s 활용 예시 보정 실패, 생성 원본을 씁니다", job_id)
+    photo.save(folder / "usage_example.png")
+    return file_url(job_id, "usage_example.png"), None
+
+
 def run_job(job_id: str) -> None:
     job = jobs[job_id]
     folder = OUTPUT_DIR / job_id
     photo = Image.open(folder / "input.png")
     post = job["product_photo"]
     shown = photo  # 대표 사진만 보정한다. 각도 사진은 보정 전 원본으로 만든다.
+    job["stage"] = "retouch"
     if retouch_photo is not None:
         try:
             shown = retouch_photo(photo)
@@ -130,6 +201,7 @@ def run_job(job_id: str) -> None:
     shown.save(folder / "product_photo.png")
     post["image_url"] = file_url(job_id, "product_photo.png")
 
+    job["stage"] = "angles"
     for angle in job["angles"]:
         started = time.perf_counter()
         try:
@@ -143,12 +215,16 @@ def run_job(job_id: str) -> None:
         with lock:
             post["angle_images"].append(item)
 
+    if job["usage_photo"]:
+        job["stage"] = "usage_photo"
+    usage_url, usage_error = make_usage_example(job_id, folder, job["fields"]["usage_example"])
+    job["stage"] = "texts"
     captions, tags, error = make_texts(job_id, job["fields"])
-    usage = {"image_url": None, "caption": captions["usage_caption"], "error": error,
+    usage = {"image_url": usage_url, "caption": captions["usage_caption"], "error": error or usage_error,
              "hashtags": tags["usage_example"]}
     with lock:
         post["caption"], post["hashtags"], post["error"] = captions["product_caption"], tags["product_photo"], error
-        job["usage_example"], job["status"] = usage, "ready"
+        job["usage_example"], job["status"], job["stage"] = usage, "ready", None
 
 
 def worker() -> None:
@@ -166,7 +242,7 @@ def worker() -> None:
         except Exception:
             log.exception("%s 실패", job_id)
             with lock:
-                jobs[job_id].update(status="failed", message=JOB_FAILED)
+                jobs[job_id].update(status="failed", message=JOB_FAILED, stage=None)
         finally:
             with lock:
                 running -= 1
@@ -236,7 +312,8 @@ def create_app() -> FastAPI:
                   "usage_example": usage_example.strip(), "notes": notes.strip()}
         with lock:
             jobs[job_id] = {"job_id": job_id, "status": "queued", "message": "", "product_photo": None,
-                            "usage_example": None, "fields": fields, "angles": list(angles)}
+                            "usage_example": None, "fields": fields, "angles": list(angles), "published": {},
+                            "stage": None, "usage_photo": make_usage_photo is not None}
             waiting.append(job_id)
         work.put(job_id)
         return {"job_id": job_id}
@@ -253,6 +330,8 @@ def create_app() -> FastAPI:
                 "status": job["status"],
                 "message": job["message"],
                 "queue_position": waiting.index(job_id) + running if job["status"] == "queued" else None,
+                "stage": job["stage"],
+                "usage_photo": job["usage_photo"],
                 "product_photo": post and {**post, "angle_images": list(post["angle_images"]),
                                            "hashtags": list(post["hashtags"])},
                 "usage_example": job["usage_example"],
@@ -264,6 +343,51 @@ def create_app() -> FastAPI:
         if job_id not in jobs or name != Path(name).name or not name.endswith(".png") or not path.is_file():
             raise HTTPException(status_code=404, detail="없는 파일입니다.")
         return FileResponse(path, media_type="image/png")
+
+    @app.post("/jobs/{job_id}/publish")
+    def publish(job_id: str, post: str = Body("", embed=True)):
+        """게시글 하나를 인스타그램에 올린다. 첫 버전은 그 게시글의 대표 사진 한 장만 올린다."""
+        if post not in POSTS:
+            bad("어느 게시글을 올릴지 알 수 없습니다.")
+
+        def refuse(message: str):
+            raise HTTPException(status_code=409, detail=message)
+
+        with lock:
+            job = jobs.get(job_id)
+            if job is None:
+                raise HTTPException(status_code=404, detail="없는 작업 번호입니다.")
+            if job["status"] != "ready":
+                refuse("게시글이 다 만들어진 뒤에 올릴 수 있습니다.")
+            item = job[post]
+            if item["error"] or not item["image_url"] or not item["caption"]:
+                refuse("사진이나 문구가 없는 게시글은 올릴 수 없습니다.")
+            if post in job["published"]:  # 버튼을 두 번 눌러도 같은 글이 두 번 올라가지 않게 한다
+                refuse("이미 인스타그램에 올렸거나 올리는 중인 게시글입니다.")
+            job["published"][post] = None  # 올리는 중
+            photo = OUTPUT_DIR / job_id / item["image_url"].rsplit("/", 1)[-1]
+            caption = "\n\n".join(part for part in (item["caption"], " ".join(item["hashtags"])) if part)
+
+        url = None
+        try:
+            url = upload_for_instagram(photo)
+            result = publish_photo(url, caption)
+        except Exception as e:
+            log.exception("%s %s 게시 실패", job_id, post)
+            with lock:
+                del job["published"][post]  # 다시 시도할 수 있게 한다
+            detail = str(e) if isinstance(e, InstagramError) else PUBLISH_FAILED
+            raise HTTPException(status_code=502, detail=detail) from None
+        finally:
+            if url:  # Meta가 사진을 가져간 뒤라 버킷에서 바로 지운다. 못 지워도 주소는 1시간 뒤에 닫힌다
+                try:
+                    delete_from_instagram_bucket(url)
+                except Exception:
+                    log.exception("%s 버킷 사진을 지우지 못했습니다", job_id)
+        with lock:
+            job["published"][post] = result
+        log.info("%s %s 게시 %s", job_id, post, result["permalink"])
+        return {"post": post, **result}
 
     @app.get("/presets")
     def presets():
@@ -284,18 +408,19 @@ if __name__ == "__main__":
 
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--no-models", action="store_true", help="각도 모델을 불러오지 않는다")
+    p.add_argument("--no-usage-photo", action="store_true", help="활용 예시 사진(MOSS)을 만들지 않는다")
     p.add_argument("--port", type=int, default=8003)
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     for key in ("OPENAI_API_KEY", "GEMINI_API_KEY"):
         if not os.environ.get(key):
             log.warning("%s가 없습니다. README의 켜기 순서대로 키 파일을 불러와야 문구와 해시태그가 나옵니다.", key)
+    for key in ("INSTAGRAM_ACCESS_TOKEN", "INSTAGRAM_USER_ID"):
+        if not os.environ.get(key):
+            log.warning("%s가 없습니다. 인스타그램 게시는 502로 거절합니다.", key)
     if not args.no_models:
         # 요청을 받기 전에 불러온다. 실패하면 여기서 멈춰서, 모든 각도가 조용히 실패하는 서버가 뜨지 않는다.
-        make_angle = load_angle_model()
-        try:
-            retouch_photo = load_retouch_model()
-        except Exception:
-            # 보정은 없어도 되는 기능이라 실패해도 서버는 켠다. 대표 사진은 원본으로 나간다(단비님 리뷰 반영).
-            log.exception("보정 모델을 불러오지 못했습니다. 보정 없이 켭니다.")
+        load_gpu_models()
+        if not args.no_usage_photo:
+            make_usage_photo = usage_photo_process
     uvicorn.run(create_app(), host="127.0.0.1", port=args.port)
