@@ -3,6 +3,7 @@
 켜고 끄는 방법은 serving/README.md.
 """
 import argparse
+import gc
 import io
 import logging
 import os
@@ -69,11 +70,44 @@ retouch_photo = None  # 서버를 켤 때 보정 모델을 불러 채운다. Non
 make_usage_photo = None  # 서버를 켤 때 채운다. None이면 활용 예시 사진을 만들지 않는다(image_url은 null).
 
 
+def load_gpu_models() -> None:
+    """각도 모델과 보정 모델을 올린다. 각도 모델이 실패하면 예외를 그대로 올린다(켤 때는 서버가 멈추게)."""
+    global make_angle, retouch_photo
+    make_angle = load_angle_model()
+    try:
+        retouch_photo = load_retouch_model()
+    except Exception:
+        # 보정은 없어도 되는 기능이라 실패해도 서버는 켠다. 대표 사진은 원본으로 나간다(단비님 리뷰 반영).
+        log.exception("보정 모델을 불러오지 못했습니다. 보정 없이 켭니다.")
+
+
+def free_gpu_models() -> None:
+    """모델을 잡고 있는 함수를 놓아 그래픽 메모리를 비운다. 작업은 한 번에 하나라 그동안 다른 작업이 모델을 쓰지 않는다."""
+    global make_angle, retouch_photo
+    make_angle, retouch_photo = no_angle_model, None
+    gc.collect()
+    if "torch" in sys.modules:  # 모델을 올렸다면 이미 불러와 있다. 테스트에서는 없다
+        sys.modules["torch"].cuda.empty_cache()
+
+
 def usage_photo_process(folder: Path, usage: str) -> Image.Image:
-    """해석과 MOSS 생성은 별도 프로세스로 돌린다. 끝나면 그래픽 메모리가 돌아가고, 죽어도 서버는 남는다."""
-    with open(folder / "usage.log", "w", encoding="utf-8") as out:
-        subprocess.run([sys.executable, str(ROOT / "serving/usage_photo.py"), str(folder), usage], cwd=ROOT,
-                       stdout=out, stderr=subprocess.STDOUT, check=True, timeout=USAGE_TIMEOUT)
+    """해석과 MOSS 생성은 별도 프로세스로 돌린다. 죽어도 서버는 남는다.
+    서버 모델(약 10GB)과 MOSS 문장 인코더(15.6GB)를 같이 올리면 L4(23GB)를 넘으므로(11/30 측정)
+    그동안 서버 모델을 내리고, 끝나면 다시 올린다.
+    ponytail: 요청마다 각도 모델을 다시 불러온다. 느리면 MOSS를 문장 인코딩만 따로 하거나 GPU를 나누는 방법을 본다."""
+    free_gpu_models()
+    try:
+        with open(folder / "usage.log", "w", encoding="utf-8") as out:
+            subprocess.run([sys.executable, str(ROOT / "serving/usage_photo.py"), str(folder), usage], cwd=ROOT,
+                           stdout=out, stderr=subprocess.STDOUT, check=True, timeout=USAGE_TIMEOUT)
+    finally:
+        started = time.perf_counter()
+        try:
+            load_gpu_models()
+        except Exception:
+            # 다시 못 올려도 서버는 남긴다. 이후 각도는 "만들지 못했습니다"로 나간다
+            log.exception("각도 모델을 다시 불러오지 못했습니다")
+        log.info("모델 다시 올리기 %.1f초", time.perf_counter() - started)
     return Image.open(folder / "usage_raw.png")
 
 
@@ -326,12 +360,7 @@ if __name__ == "__main__":
             log.warning("%s가 없습니다. README의 켜기 순서대로 키 파일을 불러와야 문구와 해시태그가 나옵니다.", key)
     if not args.no_models:
         # 요청을 받기 전에 불러온다. 실패하면 여기서 멈춰서, 모든 각도가 조용히 실패하는 서버가 뜨지 않는다.
-        make_angle = load_angle_model()
-        try:
-            retouch_photo = load_retouch_model()
-        except Exception:
-            # 보정은 없어도 되는 기능이라 실패해도 서버는 켠다. 대표 사진은 원본으로 나간다(단비님 리뷰 반영).
-            log.exception("보정 모델을 불러오지 못했습니다. 보정 없이 켭니다.")
+        load_gpu_models()
         if not args.no_usage_photo:
             make_usage_photo = usage_photo_process
     uvicorn.run(create_app(), host="127.0.0.1", port=args.port)

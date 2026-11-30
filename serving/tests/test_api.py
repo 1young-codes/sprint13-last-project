@@ -223,3 +223,26 @@ def test_usage_photo_failure_keeps_post(client, monkeypatch):
 def test_usage_photo_off_by_default_is_null(client):
     body = wait_done(client, post(client).json()["job_id"])
     assert body["usage_example"]["image_url"] is None and body["usage_example"]["error"] is None
+
+
+def test_usage_photo_process_frees_and_reloads_models(tmp_path, monkeypatch):
+    # MOSS를 돌리는 동안에는 서버 모델이 내려가 있고, 끝나면(실패해도) 다시 올라온다
+    during = []
+
+    def fake_run(command, **kwargs):
+        during.append((api.make_angle, api.retouch_photo))
+        if command[-1] == "실패":
+            raise RuntimeError("가짜 생성 실패")
+        Image.new("RGB", (1216, 832)).save(tmp_path / "usage_raw.png")
+
+    monkeypatch.setattr(api.subprocess, "run", fake_run)
+    monkeypatch.setattr(api, "load_angle_model", lambda: fake_angle)
+    monkeypatch.setattr(api, "load_retouch_model", lambda: (lambda photo: photo))
+    monkeypatch.setattr(api, "make_angle", fake_angle)
+    monkeypatch.setattr(api, "retouch_photo", None)  # 테스트가 끝나면 되돌리게
+    assert api.usage_photo_process(tmp_path, "회").size == (1216, 832)
+    assert during[0] == (api.no_angle_model, None)
+    assert api.make_angle is fake_angle and api.retouch_photo is not None
+    with pytest.raises(RuntimeError):
+        api.usage_photo_process(tmp_path, "실패")
+    assert api.make_angle is fake_angle
