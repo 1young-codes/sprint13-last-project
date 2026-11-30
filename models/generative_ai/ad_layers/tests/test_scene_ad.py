@@ -944,6 +944,17 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
     assert kept_first["photo_cue_checks"][0]["headline_room"] is False
     assert kept_first["photo_cue_checks"][-1]["message_supported"] is False  # 버린 두 번째 사진의 검토 기록
     reject_reshoot = False
+    # 회색 기준이 남은 첫 사진도 제목 자리를 재고, 자리가 없으면 다시 찍는 지시에 제목 자리를 더합니다(버블티 25차:
+    # 재지 않은 그 사진으로 돌아가 조판할 빈 자리가 없었습니다).
+    leaks = [0.5]
+    monkeypatch.setattr(scene_ad, "guide_leak", lambda *args: leaks.pop(0) if leaks else 0.0)
+    rooms = [False]
+    calls.clear()
+    leaked = scene_ad.make_scene_ad(photo, fields, "", models, tmp_path / "leaked-first", proposal=layout)
+    first = leaked["photo_cue_checks"][0]
+    assert first["guide_leak"] == 0.5 and first["headline_room"] is False and not leaks and not rooms
+    assert calls.count("qwen") == 2
+    monkeypatch.setattr(scene_ad, "room_for_headline", lambda *args: True)
     bad_background_shots = 1
     calls.clear()
     clean_background = scene_ad.make_scene_ad(photo, fields, "", models, tmp_path / "clean-background", proposal=layout)

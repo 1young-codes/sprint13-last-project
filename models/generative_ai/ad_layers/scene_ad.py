@@ -3402,6 +3402,14 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                         drift_note = ("The flat gray in the reference image is only a placeholder around the product, "
                                       "not part of the scene. Replace all of it with the described setting and "
                                       f"background: {answer['art_direction']}")
+                        if not room_for_headline(scene, mask, copy, fields, ai, photo_cue):
+                            # 회색이 남은 사진은 제목 자리도 재야 합니다. 재지 않고 대체 사진으로 두면, 다시 찍은 사진이
+                            # 다른 검사에 떨어질 때 자리 없는 이 사진으로 돌아가 조판이 실패합니다(버블티 25차).
+                            finding["headline_room"] = False
+                            head = answer["boxes"]["headline"]
+                            edge = "top" if head[1] + head[3] / 2 < 50 else "bottom"
+                            drift_note += (f" Also keep a full-width area along the {edge} edge, about a third of the "
+                                           "frame tall, as one plain, evenly lit surface for the headline.")
                     elif not room_for_headline(scene, mask, copy, fields, ai, photo_cue):
                         # 이 사진에 제목을 앉혀도 목표 광고 기준(폭 45% 또는 글자 11%)에 못 미치면 다시 찍습니다.
                         # 상품이 계획보다 커졌으면(치킨·버블티 12차) 상품 자리를, 아니면 소품이 글자 자리를 채운 것이므로
@@ -3423,8 +3431,12 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                     elif finding["identity_matches"] and finding["message_supported"] and not finding["stray_writing"]:
                         roomy_first = (scene, check, message, finding)
                 if matches and not finding["stray_writing"] and drift_note:
-                    roomy_retry = (scene, check, message, finding)
-                    room_reshoot = attempt == 1
+                    if finding.get("guide_leak") and finding.get("headline_room") is False:
+                        # 대체 사진이 없으니 두 번째 사진도 문구 수정을 한 번 받습니다.
+                        room_reshoot = True
+                    else:
+                        roomy_retry = (scene, check, message, finding)
+                        room_reshoot = attempt == 1
                     check = check | {"reposition": False, "correction": drift_note}
                     matches = False
                 if matches and not finding["stray_writing"]:
