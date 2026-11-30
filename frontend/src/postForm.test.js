@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { EMPTY_FORM, missingFields, parsePrice, toggleUsage, usageItems } from './postForm.js'
+import { cleanSuggestions, EMPTY_FORM, missingFields, parsePrice, toggleUsage, usageItems } from './postForm.js'
 
 test('가격: 쉼표, 빈칸, "원"을 붙여 써도 숫자만 읽는다', () => {
   assert.equal(parsePrice('25000'), 25000)
@@ -39,4 +39,16 @@ test('추천 누르기: 없으면 쉼표로 이어 붙이고, 이미 있으면 �
   assert.equal(toggleUsage('회', '소금구이'), '회, 소금구이')
   assert.equal(toggleUsage('회, 소금구이', '회'), '소금구이')
   assert.equal(toggleUsage('직접 쓴 말', '회'), '직접 쓴 말, 회')
+})
+
+test('추천 후보: 후보 안의 쉼표는 가운뎃점으로 바꿔서, 눌렀을 때 하나로 들어가고 다시 누르면 빠진다', () => {
+  const [item] = cleanSuggestions(['회, 초밥'])
+  assert.equal(item, '회·초밥')
+  const once = toggleUsage('', item)
+  assert.deepEqual(usageItems(once), ['회·초밥'])
+  assert.equal(toggleUsage(once, item), '')
+})
+
+test('추천 후보: 빈 후보와 겹치는 후보는 뺀다', () => {
+  assert.deepEqual(cleanSuggestions(['회', ' ', '회', '구이']), ['회', '구이'])
 })

@@ -1,3 +1,5 @@
+import { cleanSuggestions } from '../postForm.js'
+
 // 게시글 만들기 서버와 주고받는 부분. 주소와 값은 docs/api-spec.md를 따른다.
 //
 // 흐름:
@@ -173,7 +175,7 @@ export async function getUsageSuggestions(productName, { signal } = {}) {
     const response = await fetch(`${API_URL}/usage-suggestions?product_name=${encodeURIComponent(name)}`, { signal: both })
     if (!response.ok) return []
     const { suggestions } = await response.json()
-    return Array.isArray(suggestions) ? suggestions.filter((item) => typeof item === 'string' && item.trim()) : []
+    return Array.isArray(suggestions) ? cleanSuggestions(suggestions.filter((item) => typeof item === 'string')) : []
   } catch {
     return []
   }
