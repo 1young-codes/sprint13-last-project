@@ -1,6 +1,7 @@
 import json
 import logging
 from pathlib import Path
+from typing import TypedDict
 
 from openai import APIStatusError, OpenAI, OpenAIError
 
@@ -10,8 +11,18 @@ PROMPT_PATH = Path(__file__).resolve().parent / "prompts" / "usage_suggestions.m
 MAX_SUGGESTIONS = 3
 
 
+class UsageSuggestion(TypedDict):
+    name: str
+    reason: str
+
+
 def generate_usage_suggestions(product_name: str) -> list[str]:
     """품목명에 어울리는 한국어 활용 예시를 최대 세 개 반환합니다."""
+    return [suggestion["name"] for suggestion in generate_usage_suggestions_with_reasons(product_name)]
+
+
+def generate_usage_suggestions_with_reasons(product_name: str) -> list[UsageSuggestion]:
+    """품목명에 어울리는 활용 예시와 짧은 추천 이유를 최대 세 개 반환합니다."""
     product_name = product_name.strip()
     if not product_name:
         return []
@@ -31,7 +42,18 @@ def generate_usage_suggestions(product_name: str) -> list[str]:
                         "schema": {
                             "type": "object",
                             "properties": {
-                                "suggestions": {"type": "array", "items": {"type": "string"}},
+                                "suggestions": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "name": {"type": "string"},
+                                            "reason": {"type": "string"},
+                                        },
+                                        "required": ["name", "reason"],
+                                        "additionalProperties": False,
+                                    },
+                                },
                             },
                             "required": ["suggestions"],
                             "additionalProperties": False,
@@ -57,9 +79,19 @@ def generate_usage_suggestions(product_name: str) -> list[str]:
         return []
 
     raw = result.get("suggestions") if isinstance(result, dict) else None
-    if not isinstance(raw, list) or any(not isinstance(item, str) for item in raw):
-        logger.warning("활용 예시 추천 응답에 문자열 목록이 없습니다.")
+    if not isinstance(raw, list) or any(
+        not isinstance(item, dict) or not isinstance(item.get("name"), str) for item in raw
+    ):
+        logger.warning("활용 예시 추천 응답에 이름이 있는 후보 목록이 없습니다.")
         return []
 
-    cleaned = (" ".join(item.split()) for item in raw)
-    return list(dict.fromkeys(item for item in cleaned if item))[:MAX_SUGGESTIONS]
+    suggestions: dict[str, UsageSuggestion] = {}
+    for item in raw:
+        name = " ".join(item["name"].split())
+        if not name or name in suggestions:
+            continue
+        reason = item.get("reason")
+        suggestions[name] = {"name": name, "reason": " ".join(reason.split()) if isinstance(reason, str) else ""}
+        if len(suggestions) == MAX_SUGGESTIONS:
+            break
+    return list(suggestions.values())
