@@ -5,7 +5,7 @@ import PostCard from '../components/PostCard.jsx'
 import AnglePicker from '../components/AnglePicker.jsx'
 import { FeedGrid, ProfileHead } from '../components/Feed.jsx'
 import { USE_SAMPLE } from '../api/postApi.js'
-import { estimateMinutes } from '../anglePresets.js'
+import { estimateMinutes, formatDuration, redoSeconds } from '../anglePresets.js'
 import { useCreatePost } from '../hooks/useCreatePost.js'
 import { postProgress } from '../postProgress.js'
 import { formatElapsed, usageItems } from '../postForm.js'
@@ -42,6 +42,11 @@ export default function CreatePost({ storeName, storeBio, feed = [], onPublished
     publish,
     lockedSlides,
     published,
+    redoing,
+    redoError,
+    redoPhoto,
+    rewriteCaption,
+    reviseCaptions,
     restart,
   } = useCreatePost({ onPublished })
 
@@ -144,6 +149,11 @@ export default function CreatePost({ storeName, storeBio, feed = [], onPublished
           publishError={publishError}
           lockedSlides={lockedSlides}
           onPublish={publish}
+          redoing={redoing}
+          redoError={redoError}
+          onRedoPhoto={redoPhoto}
+          onRewrite={rewriteCaption}
+          onRevise={reviseCaptions}
         />
       )}
 
@@ -187,25 +197,64 @@ function goBack(waiting, onBack) {
 }
 
 // 만드는 동안 지난 시간과 예상 시간을 1초마다 보여 준다. 오래 걸려도 멈춘 게 아니라는 걸 알 수 있게.
-function ElapsedTime({ since, minutes }) {
+function ElapsedTime({ since, estimate }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [])
-  return <span className="elapsed">{formatElapsed(now - since)} 지남 · 예상 약 {minutes}분</span>
+  return <span className="elapsed">{formatElapsed(now - since)} 지남 · 예상 {estimate}</span>
 }
 
-function ResultStep({ job, storeName, excluded, onToggle, onBack, publishing, publishError, lockedSlides, onPublish }) {
+// 다시 만드는 동안 보여 줄 문장
+function redoText(redoing) {
+  if (redoing.kind === 'revise') return '수정 요청을 두 게시글 문구에 반영하는 중입니다'
+  if (redoing.kind === 'caption') return `${redoing.post === 'usage_example' ? '활용 예시' : '제품 소개'} 문구와 해시태그를 다시 쓰는 중입니다`
+  if (redoing.post === 'usage_example') return '활용 예시 사진을 다시 만드는 중입니다 (약 5분)'
+  return redoing.angle ? '각도 사진을 다시 만드는 중입니다' : '대표 사진을 다시 만드는 중입니다'
+}
+
+function ResultStep({
+  job,
+  storeName,
+  excluded,
+  onToggle,
+  onBack,
+  publishing,
+  publishError,
+  lockedSlides,
+  onPublish,
+  redoing,
+  redoError,
+  onRedoPhoto,
+  onRewrite,
+  onRevise,
+}) {
   const { waiting, ready, product, requested, pendingAngles, chosen, statusText } = postProgress(job, excluded)
+  const [revise, setRevise] = useState('')
+  const canRedo = ready && !publishing
+  const estimate = redoing
+    ? formatDuration(redoSeconds(redoing))
+    : `약 ${estimateMinutes(requested.length, { usagePhoto: job.usage_photo !== false })}분`
+  const captionRedo = (post) => Boolean(redoing && (redoing.kind === 'revise' || (redoing.kind === 'caption' && redoing.post === post)))
+  const photoRedo = (post) => (redoing?.kind === 'photo' && redoing.post === post ? (redoing.angle ?? 'original') : null)
+
+  function submitRevise(event) {
+    event.preventDefault()
+    if (!revise.trim()) return
+    onRevise(revise.trim())
+    setRevise('')
+  }
 
   return (
     <>
-      <h1>{ready ? '게시글 2개를 만들었습니다' : '게시글을 만들고 있습니다'}</h1>
+      <h1>{ready ? '게시글 2개를 만들었습니다' : redoing ? '고친 부분을 다시 만들고 있습니다' : '게시글을 만들고 있습니다'}</h1>
       <p className="lead">
         {ready
-          ? '인스타그램에서 게시물을 열었을 때의 모습입니다. 사진을 넘겨 보고, 어색한 사진은 체크를 꺼서 뺀 뒤 게시를 누르세요.'
-          : `약 ${estimateMinutes(requested.length, { usagePhoto: job.usage_photo !== false })}분 걸립니다. 다 된 사진부터 아래에 나옵니다. 이 화면을 닫지 말고 기다려 주세요.`}
+          ? '인스타그램에서 게시물을 열었을 때의 모습입니다. 사진을 넘겨 보고, 어색한 사진은 체크를 꺼서 빼거나 다시 만든 뒤 게시를 누르세요.'
+          : redoing
+            ? `${estimate} 걸립니다. 고친 부분만 다시 만들고 나머지는 그대로 둡니다.`
+            : `${estimate} 걸립니다. 다 된 사진부터 아래에 나옵니다. 이 화면을 닫지 말고 기다려 주세요.`}
       </p>
       {USE_SAMPLE && <p className="hint">지금은 서버 없이 예시 결과를 보여줍니다.</p>}
 
@@ -213,13 +262,13 @@ function ResultStep({ job, storeName, excluded, onToggle, onBack, publishing, pu
         <div className="card status" role="status">
           <span className="spinner" aria-hidden="true" />
           <span className="status-text">
-            {statusText}
-            {job.startedAt && (
-              <ElapsedTime since={job.startedAt} minutes={estimateMinutes(requested.length, { usagePhoto: job.usage_photo !== false })} />
-            )}
+            {redoing ? redoText(redoing) : statusText}
+            {job.startedAt && <ElapsedTime since={job.startedAt} estimate={estimate} />}
           </span>
         </div>
       )}
+
+      {redoError && <div className="card status error" role="alert">{redoError}</div>}
 
       {job.status === 'failed' && (
         <div className="card status error" role="alert">
@@ -236,19 +285,42 @@ function ResultStep({ job, storeName, excluded, onToggle, onBack, publishing, pu
           excluded={excluded}
           locked={lockedSlides}
           onToggle={onToggle}
+          canRedo={canRedo}
+          onRedoPhoto={onRedoPhoto}
+          onRewrite={(request) => onRewrite('product_photo', request)}
+          redoingKey={photoRedo('product_photo')}
+          redoingCaption={captionRedo('product_photo')}
         />
       )}
-      {job.usage_example && <PostCard kind="usage" storeName={storeName} result={job.usage_example} />}
+      {job.usage_example && (
+        <PostCard
+          kind="usage"
+          storeName={storeName}
+          result={job.usage_example}
+          canRedo={canRedo}
+          onRedoPhoto={onRedoPhoto}
+          onRewrite={(request) => onRewrite('usage_example', request)}
+          redoingKey={photoRedo('usage_example')}
+          redoingCaption={captionRedo('usage_example')}
+        />
+      )}
 
-      {ready && (
-        <div className="card">
+      {(ready || redoing) && (
+        <form className="card" onSubmit={submitRevise}>
           <label className="field-label" htmlFor="revise">수정 요청</label>
           <div className="row">
-            <input id="revise" type="text" placeholder="배경을 더 밝게, 문구는 짧게" disabled />
-            <button type="button" className="secondary" disabled>반영</button>
+            <input
+              id="revise"
+              type="text"
+              placeholder="예: 문구는 짧게, 가격을 앞에"
+              value={revise}
+              disabled={!canRedo}
+              onChange={(event) => setRevise(event.target.value)}
+            />
+            <button type="submit" className="secondary" disabled={!canRedo || !revise.trim()}>반영</button>
           </div>
-          <p className="hint">게시글에 함께 반영됩니다. 하나만 고치려면 그 게시글의 버튼을 쓰세요. (기능 연결 전)</p>
-        </div>
+          <p className="hint">두 게시글 문구에 함께 반영됩니다(지금은 문구만, 약 15초). 하나만 고치려면 그 게시글의 "문구 고치기"를 쓰세요.</p>
+        </form>
       )}
 
       {ready && (

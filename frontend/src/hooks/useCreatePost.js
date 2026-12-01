@@ -1,5 +1,14 @@
 import { useEffect, useState } from 'react'
-import { createPostJob, getPostJob, getUsageSuggestions, POLL_MS, publishPost } from '../api/postApi.js'
+import {
+  createPostJob,
+  getPostJob,
+  getUsageSuggestions,
+  POLL_MS,
+  publishPost,
+  redoPhoto,
+  reviseCaptions,
+  rewriteCaption,
+} from '../api/postApi.js'
 import { publishPosts } from '../api/feedApi.js'
 import { EMPTY_FORM, missingFields, parsePrice, toggleUsage } from '../postForm.js'
 import { postProgress } from '../postProgress.js'
@@ -29,6 +38,8 @@ export function useCreatePost({ onPublished } = {}) {
   const [publishing, setPublishing] = useState(false)
   const [publishError, setPublishError] = useState('') // 인스타그램에 올리지 못했을 때 서버가 준 한국어 문장
   const [published, setPublished] = useState(null) // { product, usage } 각 게시글을 인스타그램에 올린 결과
+  const [redoing, setRedoing] = useState(null) // 다시 만드는 중인 것 { kind: 'photo' | 'caption' | 'revise', post, angle }
+  const [redoError, setRedoError] = useState('') // 다시 만들기를 서버가 거절했을 때의 한국어 문장
   const [found, setFound] = useState({ name: '', list: [] }) // 어떤 품목으로 받은 활용 예시 후보인지
 
   // 사진이 바뀌면 미리보기 주소를 새로 만들고, 이전 주소는 정리한다.
@@ -143,6 +154,37 @@ export function useCreatePost({ onPublished } = {}) {
     }
   }
 
+  // 다시 만들기: 서버에 부탁하고, 받아 주면 작업을 다시 running으로 두어 2초마다 묻기를 다시 시작한다.
+  // 서버는 다시 만드는 부분만 비우고, 끝나면 ready로 돌아간다.
+  async function requestRedo(call, info) {
+    setRedoError('')
+    const result = await call()
+    if (!result.ok) {
+      setRedoError(result.message)
+      return
+    }
+    setRedoing(info)
+    setJob((prev) => ({ ...prev, status: 'running', startedAt: Date.now() }))
+  }
+
+  // slideKey: 제품 소개는 'original'(대표 사진) 또는 각도 id, 활용 예시는 'usage'
+  function redoPhotoOf(slideKey) {
+    const info = slideKey === 'usage'
+      ? { kind: 'photo', post: 'usage_example', angle: null }
+      : { kind: 'photo', post: 'product_photo', angle: slideKey === 'original' ? null : slideKey }
+    return requestRedo(() => redoPhoto(job.jobId, info), info)
+  }
+
+  function rewriteCaptionOf(post, request) {
+    const info = { kind: 'caption', post, request }
+    return requestRedo(() => rewriteCaption(job.jobId, info), info)
+  }
+
+  function reviseBoth(request) {
+    const info = { kind: 'revise', request }
+    return requestRedo(() => reviseCaptions(job.jobId, request), info)
+  }
+
   function restart() {
     changePhoto(null)
     setForm(EMPTY_FORM)
@@ -151,6 +193,8 @@ export function useCreatePost({ onPublished } = {}) {
     setExcluded([])
     setPublishError('')
     setPublished(null)
+    setRedoing(null)
+    setRedoError('')
     setStep(0)
   }
 
@@ -183,6 +227,12 @@ export function useCreatePost({ onPublished } = {}) {
     publish,
     lockedSlides: LOCKED_SLIDES,
     published,
+    // 다시 만들기 (작업이 다시 ready가 되면 redoing은 null로 보인다)
+    redoing: job && (job.status === 'queued' || job.status === 'running') ? redoing : null,
+    redoError,
+    redoPhoto: redoPhotoOf,
+    rewriteCaption: rewriteCaptionOf,
+    reviseCaptions: reviseBoth,
     // ③ 게시
     restart,
   }

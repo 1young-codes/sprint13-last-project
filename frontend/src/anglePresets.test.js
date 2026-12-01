@@ -31,3 +31,12 @@ test('예상 시간: 활용 예시 사진을 안 만들면(usage_photo false) �
   assert.equal(estimateMinutes(1, { usagePhoto: false }), 2)
   assert.ok(estimateMinutes(0) - estimateMinutes(0, { usagePhoto: false }) >= 4)
 })
+
+test('다시 만들기 시간: 대표 사진과 문구는 짧고, 각도는 약 85초, 활용 예시 사진은 약 5분', async () => {
+  const { redoSeconds, formatDuration } = await import('./anglePresets.js')
+  assert.equal(formatDuration(redoSeconds({ kind: 'photo', post: 'product_photo', angle: null })), '약 15초')
+  assert.equal(formatDuration(redoSeconds({ kind: 'photo', post: 'product_photo', angle: 'low_angle' })), '약 1분 30초')
+  assert.equal(formatDuration(redoSeconds({ kind: 'photo', post: 'usage_example' })), '약 5분')
+  assert.equal(formatDuration(redoSeconds({ kind: 'caption', post: 'product_photo' })), '약 15초')
+  assert.equal(formatDuration(redoSeconds({ kind: 'revise' })), '약 15초')
+})
