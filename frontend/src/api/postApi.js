@@ -119,7 +119,8 @@ function getSampleJob(jobId) {
   if (!job) return { status: 'failed', message: '작업을 찾을 수 없습니다.' }
 
   const elapsed = Date.now() - job.startedAt
-  const base = { job_id: jobId, message: '' }
+  // 예시 결과는 활용 예시 사진을 만들지 않는다 (usage_photo: false). 단계(stage)는 서버처럼 알려 준다.
+  const base = { job_id: jobId, message: '', stage: null, usage_photo: false }
   if (elapsed < SAMPLE_QUEUE_MS) {
     return { ...base, status: 'queued', queue_position: 1, product_photo: null, usage_example: null }
   }
@@ -141,7 +142,8 @@ function getSampleJob(jobId) {
     error: null,
   }
   if (!ready) {
-    return { ...base, status: 'running', queue_position: null, product_photo: product, usage_example: null }
+    const stage = done < job.angles.length ? 'angles' : 'texts'
+    return { ...base, status: 'running', stage, queue_position: null, product_photo: product, usage_example: null }
   }
   return {
     ...base,

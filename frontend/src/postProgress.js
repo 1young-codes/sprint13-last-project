@@ -3,6 +3,14 @@ import { postSlides } from './postSlides.js'
 // 서버가 돌려준 작업 상태(job)를 화면에 보여 줄 값으로 바꾼다. 화면 모양은 들어 있지 않다.
 // 컴퓨터 화면과 휴대폰 화면이 같이 쓴다.
 //   excluded: 결과에서 체크를 꺼서 뺀 사진 key 목록
+// 서버 단계(stage)별 안내 문장. angles는 진행 숫자를 붙여서 따로 만든다.
+const STAGE_TEXT = {
+  retouch: '대표 사진을 보정하는 중입니다',
+  angles: '각도 사진을 만드는 중입니다',
+  usage_photo: '활용 예시 사진을 만드는 중입니다 (약 5분)',
+  texts: '문구와 해시태그를 만드는 중입니다',
+}
+
 export function postProgress(job, excluded = []) {
   const waiting = job.status === 'queued' || job.status === 'running'
   const ready = job.status === 'ready'
@@ -13,14 +21,17 @@ export function postProgress(job, excluded = []) {
   // 게시할 제품 소개 사진: 다 만들어졌고 체크를 끄지 않은 것
   const chosen = product ? postSlides(product).filter((slide) => slide.url && !excluded.includes(slide.key)) : []
 
+  // 서버가 지금 하는 단계(stage, #38)가 오면 그것으로 알린다. 예전 서버처럼 없으면 받은 결과로 짐작한다.
+  const angleText = `각도 사진을 만드는 중입니다 (${finished}\u00a0/\u00a0${requested.length})` // 숫자가 함께 줄바꿈되게 \u00a0
   let statusText = '사진과 문구를 만드는 중입니다'
   if (job.status === 'queued') {
     statusText = job.queue_position > 0 ? `순서를 기다리는 중입니다 (앞에 ${job.queue_position}개)` : '순서를 기다리는 중입니다'
+  } else if (job.stage && STAGE_TEXT[job.stage]) {
+    statusText = job.stage === 'angles' ? angleText : STAGE_TEXT[job.stage]
   } else if (product && pendingAngles.length > 0) {
-    // 괄호 안 숫자는 줄이 바뀌어도 함께 다니게 띄어쓰기 대신 줄바꿈 없는 빈칸(\u00a0)을 쓴다
-    statusText = `각도 사진을 만드는 중입니다 (${finished}\u00a0/\u00a0${requested.length})`
+    statusText = angleText
   } else if (product) {
-    statusText = '문구와 해시태그를 만드는 중입니다'
+    statusText = job.usage_photo === false ? STAGE_TEXT.texts : '활용 예시 사진과 문구를 만드는 중입니다'
   }
 
   return { waiting, ready, product, requested, finished, pendingAngles, chosen, statusText }
