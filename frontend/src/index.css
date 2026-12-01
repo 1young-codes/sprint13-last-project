@@ -180,6 +180,19 @@ button:disabled {
   color: var(--text);
 }
 
+/* 버튼처럼 보이는 링크 (인스타그램에서 확인하기) */
+a.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.footer a.button {
+  flex-shrink: 0;
+}
+
 .link {
   border: none;
   background: none;

@@ -192,3 +192,56 @@ function getSampleSuggestions(name, signal) {
     })
   })
 }
+
+// ---- 인스타그램 게시 (문서의 POST /jobs/{job_id}/publish, 원영님 #37) ----
+
+const PUBLISH_TIMEOUT_MS = 120000 // 서버가 사진을 올리고 인스타그램이 가져갈 때까지 기다린다. 시간은 아직 재지 않았다.
+const SAMPLE_PUBLISH_MS = 1200
+
+// 게시글 하나를 인스타그램에 올린다. post: 'product_photo' 또는 'usage_example'
+// 돌려주는 값: { ok: true, permalink } 또는 { ok: false, status, message }. 예외를 내지 않는다.
+//   permalink: 올라간 게시물 주소. 올라갔지만 주소를 못 받으면 null (원영님 안내)
+export async function publishPost(jobId, post) {
+  if (USE_SAMPLE) return publishSample(jobId, post)
+  try {
+    const response = await fetch(`${API_URL}/jobs/${encodeURIComponent(jobId)}/publish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ post }),
+      signal: AbortSignal.timeout(PUBLISH_TIMEOUT_MS),
+    })
+    if (!response.ok) {
+      const message = await publishErrorMessage(response)
+      // 서버는 올렸는데 화면이 답을 못 받고 다시 누르면 409 "이미 인스타그램에 올렸거나 올리는 중"이 온다(#41 상훈님 의견).
+      // 두 번 올라가지 않으니 올라간 것으로 본다. 게시물 주소는 모르니 링크만 숨긴다.
+      if (response.status === 409 && message.includes('이미')) return { ok: true, permalink: null, already: true }
+      return { ok: false, status: response.status, message }
+    }
+    const body = await response.json()
+    return { ok: true, permalink: typeof body.permalink === 'string' && body.permalink ? body.permalink : null }
+  } catch {
+    return { ok: false, status: 0, message: '인스타그램에 올리지 못했습니다. 연결을 확인하고 다시 눌러 주세요.' }
+  }
+}
+
+async function publishErrorMessage(response) {
+  try {
+    const body = await response.json()
+    if (typeof body.detail === 'string') return body.detail
+  } catch {
+    // 본문이 JSON이 아니면 기본 문장을 쓴다
+  }
+  return '인스타그램에 올리지 못했습니다. 다시 눌러 주세요.'
+}
+
+// 예시 결과: 실제로 올리지 않는다. 활용 예시는 사진이 없어서 서버처럼 409로 거절한다.
+function publishSample(jobId, post) {
+  const job = sampleJobs.get(jobId)
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      if (!job) resolve({ ok: false, status: 404, message: '없는 작업 번호입니다.' })
+      else if (post === 'usage_example') resolve({ ok: false, status: 409, message: '사진이나 문구가 없는 게시글은 올릴 수 없습니다.' })
+      else resolve({ ok: true, permalink: null })
+    }, SAMPLE_PUBLISH_MS)
+  })
+}

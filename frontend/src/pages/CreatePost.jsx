@@ -37,7 +37,10 @@ export default function CreatePost({ storeName, storeBio, feed = [], onPublished
     toggleSlide,
     backToInput,
     publishing,
+    publishError,
     publish,
+    lockedSlides,
+    published,
     restart,
   } = useCreatePost({ onPublished })
 
@@ -137,12 +140,14 @@ export default function CreatePost({ storeName, storeBio, feed = [], onPublished
           onToggle={toggleSlide}
           onBack={backToInput}
           publishing={publishing}
+          publishError={publishError}
+          lockedSlides={lockedSlides}
           onPublish={publish}
         />
       )}
 
       {step === 2 && job?.status === 'ready' && (
-        <PublishedStep storeName={storeName} storeBio={storeBio} feed={feed} onMore={restart} onGoTo={onGoTo} />
+        <PublishedStep storeName={storeName} storeBio={storeBio} feed={feed} published={published} onMore={restart} onGoTo={onGoTo} />
       )}
     </section>
   )
@@ -173,7 +178,7 @@ function UsageSuggestions({ suggestions, suggesting, picked, onPick }) {
   )
 }
 
-function ResultStep({ job, storeName, excluded, onToggle, onBack, publishing, onPublish }) {
+function ResultStep({ job, storeName, excluded, onToggle, onBack, publishing, publishError, lockedSlides, onPublish }) {
   const { waiting, ready, product, requested, pendingAngles, chosen, statusText } = postProgress(job, excluded)
 
   return (
@@ -206,6 +211,7 @@ function ResultStep({ job, storeName, excluded, onToggle, onBack, publishing, on
           result={product}
           pendingAngles={waiting ? pendingAngles : []}
           excluded={excluded}
+          locked={lockedSlides}
           onToggle={onToggle}
         />
       )}
@@ -222,6 +228,13 @@ function ResultStep({ job, storeName, excluded, onToggle, onBack, publishing, on
         </div>
       )}
 
+      {ready && (
+        <p className="hint">
+          게시를 누르면 팀 시연용 인스타그램 계정에 올라갑니다. 지금은 게시글마다 대표 사진 한 장만 올라가고, 고른 각도 사진은 내 피드에만 보입니다.
+          {USE_SAMPLE && ' (예시 결과에서는 실제로 올리지 않습니다.)'}
+        </p>
+      )}
+      {publishError && <div className="card status error" role="alert">{publishError}</div>}
       {ready && chosen.length === 0 && (
         <p className="error">제품 소개 사진을 한 장 이상 넣어야 게시할 수 있습니다.</p>
       )}
@@ -229,7 +242,7 @@ function ResultStep({ job, storeName, excluded, onToggle, onBack, publishing, on
         {/* 올리는 중에는 이전으로 못 가게 한다: 끝나는 순간 완료 화면이 새 입력을 덮던 문제 */}
         <button type="button" className="secondary" disabled={publishing} onClick={onBack}>이전</button>
         <button type="button" className="primary" disabled={!ready || chosen.length === 0 || publishing} onClick={onPublish}>
-          {publishing ? '올리는 중…' : '게시'}
+          {publishing ? '인스타그램에 올리는 중…' : publishError ? '다시 게시' : '게시'}
         </button>
       </div>
     </>
@@ -239,15 +252,22 @@ function ResultStep({ job, storeName, excluded, onToggle, onBack, publishing, on
 // 게시 뒤: 방금 올린 2개에 "새 게시물" 표시, 그 뒤에 예전 게시글이 이어진다 (최대 4개 더)
 const PREVIOUS_SHOWN = 4
 
-function PublishedStep({ storeName, storeBio, feed, onMore, onGoTo }) {
+function PublishedStep({ storeName, storeBio, feed, published, onMore, onGoTo }) {
   const shown = feed.slice(0, 2 + PREVIOUS_SHOWN)
+  const product = published?.product
+  const usage = published?.usage
+  const count = [product, usage].filter((item) => item?.ok).length
+  const link = product?.permalink || (usage?.ok && usage.permalink) || null
 
   return (
     <>
       <div className="card done-banner" role="status">
-        <strong>✓ 게시글 2개를 올렸습니다</strong>
-        <span>아래는 손님이 가게 프로필에 들어왔을 때 보게 될 모습입니다.</span>
+        <strong>✓ 인스타그램에 게시글 {count}개를 올렸습니다{USE_SAMPLE ? ' (예시)' : ''}</strong>
+        <span>아래는 손님이 가게 프로필에 들어왔을 때 보게 될 모습입니다. 내 피드에는 2개 모두 저장했습니다.</span>
       </div>
+      {usage && !usage.ok && (
+        <p className={usage.skipped ? 'hint' : 'error'}>{usage.skipped ? usage.message : `활용 예시는 올리지 못했습니다. ${usage.message}`}</p>
+      )}
 
       <div className="card profile">
         <ProfileHead storeName={storeName} bio={storeBio} count={feed.length} />
@@ -267,9 +287,12 @@ function PublishedStep({ storeName, storeBio, feed, onMore, onGoTo }) {
       </div>
 
       <div className="footer end">
-        <button type="button" className="secondary" disabled title="인스타그램 연동 여부가 정해지면 연결합니다">
-          인스타그램에서 확인하기
-        </button>
+        {/* 올라갔지만 게시물 주소를 못 받으면 링크를 숨긴다 (원영님 안내) */}
+        {link && (
+          <a className="button secondary" href={link} target="_blank" rel="noreferrer">
+            인스타그램에서 확인하기
+          </a>
+        )}
         <button type="button" className="secondary" onClick={() => onGoTo?.('feed')}>내 피드 보기</button>
         <button type="button" className="primary" onClick={onMore}>게시글 더 만들기</button>
       </div>

@@ -89,6 +89,11 @@ export function FeedPostView({ post, storeName, onClose }) {
           <p className="hint">{new Date(post.createdAt).toLocaleString('ko-KR', { dateStyle: 'long', timeStyle: 'short' })}</p>
         </div>
         <div className="post-actions">
+          {post.permalink && (
+            <a className="button secondary" href={post.permalink} target="_blank" rel="noreferrer">
+              인스타그램에서 보기
+            </a>
+          )}
           <button type="button" className="secondary" onClick={onClose}>닫기</button>
         </div>
       </div>
