@@ -444,6 +444,16 @@ input[type='text'] {
   cursor: pointer;
 }
 
+.status-text {
+  display: grid;
+  gap: 2px;
+}
+
+.elapsed {
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .slide-name {
   font-weight: 600;
 }

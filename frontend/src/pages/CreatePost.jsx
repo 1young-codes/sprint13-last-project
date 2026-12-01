@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import Stepper from '../components/Stepper.jsx'
 import PhotoDrop from '../components/PhotoDrop.jsx'
 import PostCard from '../components/PostCard.jsx'
@@ -7,7 +8,7 @@ import { USE_SAMPLE } from '../api/postApi.js'
 import { estimateMinutes } from '../anglePresets.js'
 import { useCreatePost } from '../hooks/useCreatePost.js'
 import { postProgress } from '../postProgress.js'
-import { usageItems } from '../postForm.js'
+import { formatElapsed, usageItems } from '../postForm.js'
 
 // 게시글 만들기 (매번): ① 입력 → ② 결과 → ③ 게시
 // 이 파일은 컴퓨터 화면의 "모양"만 맡는다. 입력 검사, 상태 묻기, 사진 빼기 같은 동작은
@@ -123,7 +124,7 @@ export default function CreatePost({ storeName, storeBio, feed = [], onPublished
           {submitError && <div className="card status error" role="alert">{submitError}</div>}
           <div className="footer">
             <span className="hint">
-              {canStart ? `다음을 누르면 게시글을 만들기 시작합니다. 약 ${estimateMinutes(angles.length)}분 걸립니다.` : `${missing.join(', ')}을(를) 넣으면 다음으로 갈 수 있습니다.`}
+              {canStart ? `다음을 누르면 게시글을 만들기 시작합니다. 약 ${estimateMinutes(angles.length)}분 걸립니다.` : `아직 안 넣은 칸: ${missing.join(', ')}`}
             </span>
             <button type="button" className="primary" disabled={!canStart || submitting} onClick={start}>
               {submitting ? '보내는 중…' : '다음'}
@@ -194,6 +195,23 @@ function UsageSuggestions({ suggestions, suggesting, picked, onPick }) {
   )
 }
 
+// 만드는 중에 이전을 누르면 한 번 묻는다. 서버는 그 게시글을 계속 만들어서, 돌아가 다시 시작하면 그 뒤에서 순서를 기다려야 한다.
+function goBack(waiting, onBack) {
+  const question = '지금 만들던 게시글을 그만두고 입력 화면으로 갈까요? 서버는 이 게시글을 끝까지 만들어서, 다시 시작하면 그 뒤에서 기다려야 합니다.'
+  if (waiting && !window.confirm(question)) return
+  onBack()
+}
+
+// 만드는 동안 지난 시간과 예상 시간을 1초마다 보여 준다. 오래 걸려도 멈춘 게 아니라는 걸 알 수 있게.
+function ElapsedTime({ since, minutes }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  return <span className="elapsed">{formatElapsed(now - since)} 지남 · 예상 약 {minutes}분</span>
+}
+
 function ResultStep({ job, storeName, excluded, onToggle, onBack, publishing, publishError, lockedSlides, onPublish }) {
   const { waiting, ready, product, requested, pendingAngles, chosen, statusText } = postProgress(job, excluded)
 
@@ -210,7 +228,12 @@ function ResultStep({ job, storeName, excluded, onToggle, onBack, publishing, pu
       {waiting && (
         <div className="card status" role="status">
           <span className="spinner" aria-hidden="true" />
-          {statusText}
+          <span className="status-text">
+            {statusText}
+            {job.startedAt && (
+              <ElapsedTime since={job.startedAt} minutes={estimateMinutes(requested.length, { usagePhoto: job.usage_photo !== false })} />
+            )}
+          </span>
         </div>
       )}
 
@@ -256,7 +279,7 @@ function ResultStep({ job, storeName, excluded, onToggle, onBack, publishing, pu
       )}
       <div className="footer">
         {/* 올리는 중에는 이전으로 못 가게 한다: 끝나는 순간 완료 화면이 새 입력을 덮던 문제 */}
-        <button type="button" className="secondary" disabled={publishing} onClick={onBack}>이전</button>
+        <button type="button" className="secondary" disabled={publishing} onClick={() => goBack(waiting, onBack)}>이전</button>
         <button type="button" className="primary" disabled={!ready || chosen.length === 0 || publishing} onClick={onPublish}>
           {publishing ? '인스타그램에 올리는 중…' : publishError ? '다시 게시' : '게시'}
         </button>

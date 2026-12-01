@@ -59,3 +59,11 @@ export function readSuggestions(body) {
   }
   return list
 }
+
+// 지난 시간을 "2분 13초", "45초"처럼 읽기 쉽게 쓴다 (만드는 동안 보여 줌)
+export function formatElapsed(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000))
+  const minutes = Math.floor(total / 60)
+  const seconds = total % 60
+  return minutes > 0 ? `${minutes}분 ${seconds}초` : `${seconds}초`
+}

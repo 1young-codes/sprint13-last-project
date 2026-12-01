@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanSuggestions, EMPTY_FORM, readSuggestions, missingFields, parsePrice, toggleUsage, usageItems } from './postForm.js'
+import { cleanSuggestions, EMPTY_FORM, formatElapsed, missingFields, parsePrice, readSuggestions, toggleUsage, usageItems } from './postForm.js'
 
 test('가격: 쉼표, 빈칸, "원"을 붙여 써도 숫자만 읽는다', () => {
   assert.equal(parsePrice('25000'), 25000)
@@ -76,4 +76,11 @@ test('추천 응답: 이유가 없는 예전 서버나 이상한 값도 받는�
   assert.deepEqual(readSuggestions({ suggestions: [], items: [] }), [])
   assert.deepEqual(readSuggestions({ items: [{ reason: '이름 없음' }, null, { name: 3 }] }), [])
   assert.deepEqual(readSuggestions(null), [])
+})
+
+test('지난 시간: 분과 초로 읽기 쉽게 쓴다', () => {
+  assert.equal(formatElapsed(0), '0초')
+  assert.equal(formatElapsed(45_900), '45초')
+  assert.equal(formatElapsed(133_000), '2분 13초')
+  assert.equal(formatElapsed(-5), '0초')
 })
