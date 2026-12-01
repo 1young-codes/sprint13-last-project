@@ -7,9 +7,10 @@ test('예상 시간: 각도 없으면 약 5분 (11/30 활용 예시 사진 포�
   assert.ok(Math.abs(estimateMinutes(0) * 60 - 304.7) < 60)
 })
 
-test('예상 시간: 각도 한 장에 약 85초씩 더해진다 (상훈님 계산: 1개 약 6분 30초, 2개 약 8분)', () => {
+test('예상 시간: 각도 한 장에 약 85초씩 더해진다 (실측 1개 400.7초, 계산 2개 약 8분)', () => {
   assert.equal(estimateMinutes(1), 7)
   assert.equal(estimateMinutes(2), 8)
+  assert.ok(Math.abs(estimateMinutes(1) * 60 - 400.7) < 60)
 })
 
 test('예상 시간: 각도를 더 고르면 줄지 않는다', () => {

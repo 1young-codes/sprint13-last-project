@@ -18,22 +18,21 @@ export const ANGLE_PRESETS = [
 
 export const ANGLE_LABELS = Object.fromEntries(ANGLE_PRESETS.map((preset) => [preset.id, preset.label]))
 
-// 실제 모델 서버 측정
-//   11/27 (#24, 도미 사진): 각도 없음 18.3초, 각도 1개 105.1초
-//   11/30 (#38): 활용 예시 사진이 붙은 뒤 각도 없음 304.7초
+// 실제 모델 서버 측정 (상훈님)
+//   11/27 (#24, 도미 사진): 각도 없음 18.3초
+//   11/30 (#38): 활용 예시 사진 포함 각도 없음 304.7초
+//   11/30: 각도 1개(low_angle) + 활용 예시 사진 400.7초 = 각도 약 84초 + 활용 예시 사진 291.0초(모델 내렸다 올리기 47.1초 포함)
+//          + 문구와 해시태그 10.6초
 // 대표 사진 보정, 문구, 해시태그까지 걸리는 대략적인 시간(초)
 export const BASE_SECONDS = 20
-// 활용 예시 사진에 더해지는 시간(초). 서버가 작업마다 usage_photo로 알려 준다(#38). 304.7초에서 기본 시간을 빼고
-// "약 5분"으로 보이게 맞췄다.
-export const USAGE_PHOTO_SECONDS = 280
-// 각도 한 장에 더해지는 시간(초). 상훈님 계산(11/30): 모델을 내렸다 올리는 시간(약 47초)은 요청마다 한 번이라
-// 304.7초에 이미 들어 있고, 각도를 고르면 각도 시간(한 장 약 85초)만 더해진다. 1개 약 6분 30초, 2개 약 8분.
-// 계산값이라 실제로 재면 다시 맞춘다.
+// 활용 예시 사진에 더해지는 시간(초). 서버가 작업마다 usage_photo로 알려 준다(#38). 20 + 285 = 305초 ≈ 실측 304.7초
+export const USAGE_PHOTO_SECONDS = 285
+// 각도 한 장에 더해지는 시간(초). 실측 약 84초. 모델을 내렸다 올리는 시간은 요청마다 한 번이라 위 시간에 이미 들어 있다.
 export const SECONDS_PER_ANGLE = 85
 
-// 고른 각도 수로 예상 시간을 "약 N분"으로 알려준다. 짧게 말하는 것보다 길게 말하는 편이 낫다.
+// 고른 각도 수로 예상 시간을 "약 N분"으로 알려준다. 분은 반올림한다(305초 → 약 5분, 390초 → 약 7분).
 //   usagePhoto: 활용 예시 사진을 만드는지. 만들기 전(입력 화면)에는 알 수 없어서 만든다고 본다.
 export function estimateMinutes(angleCount, { usagePhoto = true } = {}) {
   const seconds = BASE_SECONDS + (usagePhoto ? USAGE_PHOTO_SECONDS : 0) + angleCount * SECONDS_PER_ANGLE
-  return Math.max(1, Math.ceil(seconds / 60))
+  return Math.max(1, Math.round(seconds / 60))
 }
