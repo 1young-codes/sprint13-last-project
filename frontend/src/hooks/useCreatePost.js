@@ -43,7 +43,7 @@ export function useCreatePost({ onPublished } = {}) {
     if (!job || (job.status !== 'queued' && job.status !== 'running')) return undefined
     const timer = setTimeout(async () => {
       const next = await getPostJob(job.jobId)
-      setJob({ jobId: job.jobId, angles: job.angles, ...next })
+      setJob({ jobId: job.jobId, angles: job.angles, startedAt: job.startedAt, ...next })
     }, POLL_MS)
     return () => clearTimeout(timer)
   }, [job])
@@ -93,7 +93,7 @@ export function useCreatePost({ onPublished } = {}) {
         notes: form.notes.trim(),
         angles,
       })
-      setJob({ jobId, status: 'queued', angles })
+      setJob({ jobId, status: 'queued', angles, startedAt: Date.now() }) // startedAt: 지난 시간을 보여 주려고
       setExcluded([])
       setStep(1)
     } catch (error) {

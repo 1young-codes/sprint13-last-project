@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanSuggestions, EMPTY_FORM, missingFields, parsePrice, toggleUsage, usageItems } from './postForm.js'
+import { cleanSuggestions, EMPTY_FORM, formatElapsed, missingFields, parsePrice, toggleUsage, usageItems } from './postForm.js'
 
 test('가격: 쉼표, 빈칸, "원"을 붙여 써도 숫자만 읽는다', () => {
   assert.equal(parsePrice('25000'), 25000)
@@ -51,4 +51,11 @@ test('추천 후보: 후보 안의 쉼표는 가운뎃점으로 바꿔서, 눌�
 
 test('추천 후보: 빈 후보와 겹치는 후보는 뺀다', () => {
   assert.deepEqual(cleanSuggestions(['회', ' ', '회', '구이']), ['회', '구이'])
+})
+
+test('지난 시간: 분과 초로 읽기 쉽게 쓴다', () => {
+  assert.equal(formatElapsed(0), '0초')
+  assert.equal(formatElapsed(45_900), '45초')
+  assert.equal(formatElapsed(133_000), '2분 13초')
+  assert.equal(formatElapsed(-5), '0초')
 })
