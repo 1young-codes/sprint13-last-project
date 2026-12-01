@@ -208,7 +208,13 @@ export async function publishPost(jobId, post) {
       body: JSON.stringify({ post }),
       signal: AbortSignal.timeout(PUBLISH_TIMEOUT_MS),
     })
-    if (!response.ok) return { ok: false, status: response.status, message: await publishErrorMessage(response) }
+    if (!response.ok) {
+      const message = await publishErrorMessage(response)
+      // 서버는 올렸는데 화면이 답을 못 받고 다시 누르면 409 "이미 인스타그램에 올렸거나 올리는 중"이 온다(#41 상훈님 의견).
+      // 두 번 올라가지 않으니 올라간 것으로 본다. 게시물 주소는 모르니 링크만 숨긴다.
+      if (response.status === 409 && message.includes('이미')) return { ok: true, permalink: null, already: true }
+      return { ok: false, status: response.status, message }
+    }
     const body = await response.json()
     return { ok: true, permalink: typeof body.permalink === 'string' && body.permalink ? body.permalink : null }
   } catch {
