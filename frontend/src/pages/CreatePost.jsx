@@ -262,13 +262,16 @@ function ResultStep({
         <div className="card status" role="status">
           <span className="spinner" aria-hidden="true" />
           <span className="status-text">
-            {redoing ? redoText(redoing) : statusText}
+            {redoing && job.status !== 'queued' ? redoText(redoing) : statusText}
             {job.startedAt && <ElapsedTime since={job.startedAt} estimate={estimate} />}
           </span>
         </div>
       )}
 
-      {redoError && <div className="card status error" role="alert">{redoError}</div>}
+      {/* 서버가 다시 만들기를 받지 않았거나(redoError), 다시 만들다 실패했을 때(job.redo_error). 이전 결과는 그대로 있다 */}
+      {(redoError || (!waiting && job.redo_error)) && (
+        <div className="card status error" role="alert">{redoError || job.redo_error}</div>
+      )}
 
       {job.status === 'failed' && (
         <div className="card status error" role="alert">
@@ -298,6 +301,7 @@ function ResultStep({
           storeName={storeName}
           result={job.usage_example}
           canRedo={canRedo}
+          canRedoPhoto={job.usage_photo !== false}
           onRedoPhoto={onRedoPhoto}
           onRewrite={(request) => onRewrite('usage_example', request)}
           redoingKey={photoRedo('usage_example')}
@@ -319,7 +323,7 @@ function ResultStep({
             />
             <button type="submit" className="secondary" disabled={!canRedo || !revise.trim()}>반영</button>
           </div>
-          <p className="hint">두 게시글 문구에 함께 반영됩니다(지금은 문구만, 약 15초). 하나만 고치려면 그 게시글의 "문구 고치기"를 쓰세요.</p>
+          <p className="hint">두 게시글 문구에 함께 반영됩니다(지금은 문구만, 약 10초). 하나만 고치려면 그 게시글의 "문구 고치기"를 쓰세요.</p>
         </form>
       )}
 

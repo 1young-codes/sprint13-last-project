@@ -182,20 +182,10 @@ function applySampleRedo(job, result) {
   }
   if (!job.redo) return out
 
+  // 서버처럼 다시 만드는 동안에도 이전 결과는 그대로 두고, 상태와 단계만 바꾼다
   const { kind, post, angle } = job.redo
   out.status = 'running'
-  if (kind === 'photo') {
-    out.stage = post === 'usage_example' ? 'usage_photo' : angle ? 'angles' : 'retouch'
-    if (post === 'usage_example') out.usage_example.image_url = null
-    else if (angle) out.product_photo.angle_images = out.product_photo.angle_images.map((item) => (item.angle === angle ? { ...item, image_url: null } : item))
-    else out.product_photo.image_url = null
-  } else {
-    out.stage = 'texts'
-    for (const name of kind === 'revise' ? ['product_photo', 'usage_example'] : [post]) {
-      out[name].caption = ''
-      out[name].hashtags = []
-    }
-  }
+  out.stage = kind !== 'photo' ? 'texts' : post === 'usage_example' ? 'usage_photo' : angle ? 'angles' : 'retouch'
   return out
 }
 
@@ -292,7 +282,8 @@ function publishSample(jobId, post) {
 
 // ---- 다시 만들기 (사진 다시 만들기, 문구 고치기, 수정 요청) ----
 // 이미 만든 작업(job_id)의 일부만 다시 만든다. 화면은 다시 만드는 동안 지금처럼 2초마다 상태를 묻는다.
-// 주소와 값은 11/30 디스코드에서 맞춘 안을 따른다. 상훈님 서버 문서(AD-62)가 나오면 이름을 다시 맞춘다.
+// 주소와 값은 docs/api-spec.md "다시 만들기"(#43)를 따른다. 다시 만드는 동안에도 이전 결과는 그대로 들어 있고,
+// 실패하면 이전 결과를 두고 작업의 redo_error에 이유가 온다.
 //   돌려주는 값: { ok: true } 또는 { ok: false, status, message }. 예외를 내지 않는다.
 
 const SAMPLE_REDO_MS = { photo: 1500, caption: 1000, revise: 1200 }
@@ -300,24 +291,30 @@ const SAMPLE_REDO_MS = { photo: 1500, caption: 1000, revise: 1200 }
 // 사진 다시 만들기. post: 'product_photo' | 'usage_example', angle: 각도 id (대표 사진이면 null)
 export function redoPhoto(jobId, { post, angle = null }) {
   const body = post === 'usage_example' ? { post } : { post, angle }
-  return sendRedo(jobId, 'photo', body, { kind: 'photo', post, angle })
+  return sendRedo(jobId, 'redo/photo', body, { kind: 'photo', post, angle })
 }
 
 // 문구 고치기 (게시글 하나). request: 사장님이 적은 요청 (비우면 같은 조건으로 다시 씀)
 export function rewriteCaption(jobId, { post, request = '' }) {
-  return sendRedo(jobId, 'caption', { post, request }, { kind: 'caption', post, request })
+  return sendRedo(jobId, 'redo/caption', captionBody(post, request), { kind: 'caption', post, request })
 }
 
 // 수정 요청 (두 게시글 문구에 함께 반영)
 export function reviseCaptions(jobId, request) {
-  return sendRedo(jobId, 'revise', { request }, { kind: 'revise', request })
+  return sendRedo(jobId, 'redo/caption', captionBody('both', request), { kind: 'revise', request })
+}
+
+// 요청은 있을 때만 보낸다 (없으면 같은 상품 정보로 새로 씀, 200자 이하)
+function captionBody(post, request) {
+  const text = request.trim().slice(0, 200)
+  return text ? { post, request: text } : { post }
 }
 
 async function sendRedo(jobId, path, body, sample) {
   if (USE_SAMPLE) {
     const job = sampleJobs.get(jobId)
     if (!job) return { ok: false, status: 404, message: '작업을 찾을 수 없습니다.' }
-    if (job.redo) return { ok: false, status: 409, message: '아직 만드는 중입니다. 끝난 뒤에 다시 눌러 주세요.' }
+    if (job.redo) return { ok: false, status: 409, message: '지금 만드는 중이라 끝난 뒤에 다시 만들 수 있습니다.' }
     job.redo = { ...sample, doneAt: Date.now() + SAMPLE_REDO_MS[sample.kind] }
     return { ok: true }
   }

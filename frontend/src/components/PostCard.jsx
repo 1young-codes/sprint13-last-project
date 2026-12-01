@@ -10,6 +10,7 @@ import { formatDuration, redoSeconds } from '../anglePresets.js'
 //   locked: 뺄 수 없는 사진 key 목록 (인스타그램에 올라가는 대표 사진)
 // 다시 만들기 (없으면 버튼이 꺼져 있다):
 //   canRedo: 지금 다시 만들 수 있는지 (다 만들어졌고 게시 중이 아닐 때)
+//   canRedoPhoto: 사진을 다시 만들 수 있는지 (활용 예시 사진을 안 만드는 서버면 활용 예시는 false)
 //   onRedoPhoto(slideKey): 지금 보고 있는 사진 다시 만들기. 활용 예시는 'usage'
 //   onRewrite(request): 이 게시글 문구 고치기
 //   redoingKey: 다시 만드는 중인 사진 key, redoingCaption: 이 게시글 문구를 다시 쓰는 중인지
@@ -27,6 +28,7 @@ export default function PostCard({
   locked = [],
   onToggle,
   canRedo = false,
+  canRedoPhoto = true,
   onRedoPhoto,
   onRewrite,
   redoingKey = null,
@@ -150,8 +152,8 @@ export default function PostCard({
           <button
             type="button"
             className="secondary"
-            disabled={!canRedo || !onRedoPhoto}
-            title={canRedo ? `지금 보고 있는 사진을 다시 만듭니다 (${photoTime})` : '다 만들어진 뒤에 쓸 수 있습니다'}
+            disabled={!canRedo || !canRedoPhoto || !onRedoPhoto}
+            title={!canRedoPhoto ? '지금 서버는 활용 예시 사진을 만들지 않습니다' : canRedo ? `지금 보고 있는 사진을 다시 만듭니다 (${photoTime})` : '다 만들어진 뒤에 쓸 수 있습니다'}
             onClick={() => onRedoPhoto?.(photoKey)}
           >
             사진 다시 만들기
@@ -160,13 +162,13 @@ export default function PostCard({
             type="button"
             className="secondary"
             disabled={!canRedo || !onRewrite || editing}
-            title={canRedo ? '이 게시글 문구와 해시태그를 다시 씁니다 (약 15초)' : '다 만들어진 뒤에 쓸 수 있습니다'}
+            title={canRedo ? '이 게시글 문구와 해시태그를 다시 씁니다 (약 10초)' : '다 만들어진 뒤에 쓸 수 있습니다'}
             onClick={() => setEditing(true)}
           >
             문구 고치기
           </button>
         </div>
-        {canRedo && <p className="hint redo-hint">사진 다시 만들기는 지금 보고 있는 사진만 다시 만들어요 ({photoTime}).</p>}
+        {canRedo && canRedoPhoto && <p className="hint redo-hint">사진 다시 만들기는 지금 보고 있는 사진만 다시 만들어요 ({photoTime}).</p>}
       </div>
     </article>
   )
