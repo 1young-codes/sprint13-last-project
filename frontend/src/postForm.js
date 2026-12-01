@@ -40,3 +40,22 @@ export function cleanSuggestions(list) {
   const cleaned = list.map((item) => item.replace(/\s*[,，、]\s*/g, '·').trim()).filter(Boolean)
   return [...new Set(cleaned)]
 }
+
+// 추천 응답을 화면에서 쓰는 모양 [{ name, reason }]으로 바꾼다.
+// items(이름과 추천 이유, #44)가 있으면 그것을 쓰고, 없으면 이름만 담은 suggestions를 쓴다(이유는 빈 문자열).
+// 이름은 cleanSuggestions와 같이 정리하고, 겹치면 처음 것만 남긴다.
+export function readSuggestions(body) {
+  const items = Array.isArray(body?.items) ? body.items : []
+  const named = items.length
+    ? items.filter((item) => typeof item?.name === 'string')
+    : (Array.isArray(body?.suggestions) ? body.suggestions : []).filter((item) => typeof item === 'string').map((name) => ({ name }))
+  const seen = new Set()
+  const list = []
+  for (const item of named) {
+    const [name] = cleanSuggestions([item.name])
+    if (!name || seen.has(name)) continue
+    seen.add(name)
+    list.push({ name, reason: typeof item.reason === 'string' ? item.reason.trim() : '' })
+  }
+  return list
+}
