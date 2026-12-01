@@ -161,7 +161,7 @@ function getSampleJob(jobId) {
 
 // ---- 활용 예시 추천 (문서의 GET /usage-suggestions) ----
 
-const SUGGEST_TIMEOUT_MS = 15000 // 이보다 늦으면 추천 없이 직접 입력만 보여 준다 (11/30 실제 서버 4~8초)
+const SUGGEST_TIMEOUT_MS = 25000 // 이보다 늦으면 추천 없이 직접 입력만 보여 준다 (12/1 실제 서버, 이유 포함 13.9~18.4초)
 const SAMPLE_SUGGEST_MS = 600
 
 // 품목 이름으로 활용 예시 후보(최대 3개)를 [{ name, reason }]으로 받는다. 실패하거나 늦으면 빈 목록. 예외를 내지 않는다.
