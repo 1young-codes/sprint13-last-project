@@ -1,17 +1,14 @@
-import { useState } from 'react'
 import { FeedGrid, FeedPostView, ProfileHead } from '../components/Feed.jsx'
+import { useMyFeed } from '../hooks/useMyFeed.js'
 
 // 내 피드: 손님이 가게 프로필에 들어왔을 때 보게 될 모습. 게시한 게시글이 최신부터 쌓인다.
+// 동작은 hooks/useMyFeed.js가 맡고, 이 파일은 컴퓨터 화면의 모양만 맡는다.
 //   storeName: 가게 이름, storeBio: 한 줄 소개, feed: 게시한 게시글 목록, onClearFeed(): 피드 비우기, onGoTo(tab): 다른 탭으로
 export default function MyFeed({ storeName, storeBio, feed = [], onClearFeed, onGoTo }) {
-  const [openId, setOpenId] = useState(null)
-  const opened = feed.find((post) => post.id === openId)
+  const { opened, open, close, clear } = useMyFeed({ feed, onClearFeed })
 
-  function clear() {
-    if (window.confirm('피드에 쌓인 게시글을 모두 지울까요? 이 브라우저에서만 지워집니다.')) {
-      setOpenId(null)
-      onClearFeed?.()
-    }
+  function askClear() {
+    if (window.confirm('피드에 쌓인 게시글을 모두 지울까요? 이 브라우저에서만 지워집니다.')) clear()
   }
 
   return (
@@ -19,12 +16,12 @@ export default function MyFeed({ storeName, storeBio, feed = [], onClearFeed, on
       <h1>내 피드</h1>
       <p className="lead">손님이 가게 프로필에 들어왔을 때 보게 될 모습입니다. 게시글을 누르면 크게 볼 수 있습니다.</p>
 
-      {opened && <FeedPostView key={opened.id} post={opened} storeName={storeName} onClose={() => setOpenId(null)} />}
+      {opened && <FeedPostView key={opened.id} post={opened} storeName={storeName} onClose={close} />}
 
       <div className="card profile">
         <ProfileHead storeName={storeName} bio={storeBio} count={feed.length} />
         {feed.length > 0 ? (
-          <FeedGrid posts={feed} onOpen={(post) => setOpenId(post.id)} />
+          <FeedGrid posts={feed} onOpen={open} />
         ) : (
           <div className="feed-empty">
             <p>아직 게시한 글이 없습니다.</p>
@@ -35,7 +32,7 @@ export default function MyFeed({ storeName, storeBio, feed = [], onClearFeed, on
 
       {feed.length > 0 && (
         <div className="footer end">
-          <button type="button" className="link" onClick={clear}>피드 비우기</button>
+          <button type="button" className="link" onClick={askClear}>피드 비우기</button>
         </div>
       )}
       <p className="hint">지금은 이 브라우저에만 저장됩니다. 최근 게시글 30개까지 보입니다.</p>
