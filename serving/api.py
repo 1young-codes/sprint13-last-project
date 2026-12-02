@@ -42,6 +42,7 @@ JOB_FAILED = "게시글을 만들지 못했습니다. 다시 시도해 주세요
 CAPTION_FAILED = "문구를 만들지 못했습니다. 다시 시도해 주세요."
 USAGE_FAILED = "활용 예시 사진을 만들지 못했습니다."
 USAGE_TIMEOUT = 600  # 모델 불러오기 약 51초 + 한 장 약 66초(민기님 기록) + 문장 인코딩. 넘으면 멈추고 실패로 둔다
+REDO_PHOTO_FAILED = "사진을 다시 만들지 못했습니다. 이전 사진은 그대로입니다."
 PUBLISH_FAILED = "인스타그램에 올리지 못했습니다. 다시 시도해 주세요."
 POSTS = ("product_photo", "usage_example")
 
@@ -94,15 +95,15 @@ def free_gpu_models() -> None:
         sys.modules["torch"].cuda.empty_cache()
 
 
-def usage_photo_process(folder: Path, usage: str) -> Image.Image:
+def usage_photo_process(folder: Path, usage: str, seed: int = 0) -> Image.Image:
     """해석과 MOSS 생성은 별도 프로세스로 돌린다. 죽어도 서버는 남는다.
     서버 모델(약 10GB)과 MOSS 문장 인코더(15.6GB)를 같이 올리면 L4(23GB)를 넘으므로(11/30 측정)
-    그동안 서버 모델을 내리고, 끝나면 다시 올린다.
+    그동안 서버 모델을 내리고, 끝나면 다시 올린다. seed는 설정의 시드에 더할 값이다(다시 만들 때 그림을 바꾼다).
     ponytail: 요청마다 각도 모델을 다시 불러온다. 느리면 MOSS를 문장 인코딩만 따로 하거나 GPU를 나누는 방법을 본다."""
     free_gpu_models()
     try:
         with open(folder / "usage.log", "w", encoding="utf-8") as out:
-            subprocess.run([sys.executable, str(ROOT / "serving/usage_photo.py"), str(folder), usage], cwd=ROOT,
+            subprocess.run([sys.executable, str(ROOT / "serving/usage_photo.py"), str(folder), usage, str(seed)], cwd=ROOT,
                            stdout=out, stderr=subprocess.STDOUT, check=True, timeout=USAGE_TIMEOUT)
     finally:
         started = time.perf_counter()
@@ -166,13 +167,19 @@ def file_url(job_id: str, name: str) -> str:
     return f"/jobs/{job_id}/files/{name}"
 
 
-def make_usage_example(job_id: str, folder: Path, usage: str) -> tuple[str | None, str | None]:
-    """활용 예시 사진을 만들고 보정한다. 실패하면 이유만 돌려주고, 대표 사진과 문구는 그대로 둔다."""
+def versioned(name: str, n: int) -> str:
+    """다시 만든 사진은 새 이름으로 저장한다. 이름이 같으면 브라우저가 이전 사진을 보여 줄 수 있다."""
+    return name if n == 1 else name.replace(".png", f"_{n}.png")
+
+
+def make_usage_example(job_id: str, folder: Path, usage: str, n: int = 1) -> tuple[str | None, str | None]:
+    """활용 예시 사진을 만들고 보정한다. 실패하면 이유만 돌려주고, 대표 사진과 문구는 그대로 둔다.
+    n은 몇 번째로 만드는지다. 다시 만들 때는 시드를 바꾸고 새 이름으로 저장한다."""
     if make_usage_photo is None:
         return None, None
     started = time.perf_counter()
     try:
-        photo = make_usage_photo(folder, usage)
+        photo = make_usage_photo(folder, usage, n - 1)
     except Exception:
         log.exception("%s 활용 예시 사진 실패", job_id)
         return None, USAGE_FAILED
@@ -182,8 +189,9 @@ def make_usage_example(job_id: str, folder: Path, usage: str) -> tuple[str | Non
             photo = retouch_photo(photo)
         except Exception:
             log.exception("%s 활용 예시 보정 실패, 생성 원본을 씁니다", job_id)
-    photo.save(folder / "usage_example.png")
-    return file_url(job_id, "usage_example.png"), None
+    name = versioned("usage_example.png", n)
+    photo.save(folder / name)
+    return file_url(job_id, name), None
 
 
 def run_job(job_id: str) -> None:
@@ -227,22 +235,63 @@ def run_job(job_id: str) -> None:
         job["usage_example"], job["status"], job["stage"] = usage, "ready", None
 
 
+def redo_photo(job_id: str, post: str, angle: str | None, n: int) -> None:
+    """고른 사진 한 장만 다시 만든다. 실패하면 예외를 올리고, 이전 결과는 그대로 둔다."""
+    job = jobs[job_id]
+    folder = OUTPUT_DIR / job_id
+    photo = Image.open(folder / "input.png")
+    if post == "usage_example":
+        job["stage"] = "usage_photo"
+        url, error = make_usage_example(job_id, folder, job["fields"]["usage_example"], n)
+        if error:
+            raise RuntimeError(error)
+        with lock:
+            usage = job["usage_example"]
+            usage["image_url"] = url
+            if usage["error"] == USAGE_FAILED:  # 문구 실패 이유는 남긴다
+                usage["error"] = None
+    elif angle is None:
+        job["stage"] = "retouch"
+        name = versioned("product_photo.png", n)
+        (retouch_photo(photo) if retouch_photo is not None else photo).save(folder / name)
+        with lock:
+            job["product_photo"]["image_url"] = file_url(job_id, name)
+    else:
+        job["stage"] = "angles"
+        name = versioned(f"angle_{angle}.png", n)
+        make_angle(photo, angle).save(folder / name)
+        with lock:
+            shots = job["product_photo"]["angle_images"]
+            i = next(i for i, shot in enumerate(shots) if shot["angle"] == angle)
+            shots[i] = {"angle": angle, "image_url": file_url(job_id, name), "error": None}
+
+
 def worker() -> None:
     global running
     while True:
-        job_id = work.get()
+        job_id, redo, redo_failed = work.get()  # redo가 None이면 새 작업, 아니면 다시 만들 함수
         with lock:  # 대기열에서 빼기와 running 표시를 한 번에. 사이에 조회가 끼면 queue_position을 못 구한다
             waiting.remove(job_id)
             running += 1
-            jobs[job_id].update(status="running", product_photo={
-                "image_url": None, "angle_images": [], "caption": "", "hashtags": [], "error": None})
+            jobs[job_id]["status"] = "running"
+            if redo is None:
+                jobs[job_id]["product_photo"] = {
+                    "image_url": None, "angle_images": [], "caption": "", "hashtags": [], "error": None}
         started = time.perf_counter()
         try:
-            run_job(job_id)
+            if redo is None:
+                run_job(job_id)
+            else:
+                redo()
+                with lock:
+                    jobs[job_id].update(status="ready", stage=None)
         except Exception:
             log.exception("%s 실패", job_id)
             with lock:
-                jobs[job_id].update(status="failed", message=JOB_FAILED, stage=None)
+                if redo is None:
+                    jobs[job_id].update(status="failed", message=JOB_FAILED, stage=None)
+                else:  # 다시 만들기가 실패해도 이전 결과는 남아 있으니 ready로 돌린다
+                    jobs[job_id].update(status="ready", redo_error=redo_failed, stage=None)
         finally:
             with lock:
                 running -= 1
@@ -313,9 +362,10 @@ def create_app() -> FastAPI:
         with lock:
             jobs[job_id] = {"job_id": job_id, "status": "queued", "message": "", "product_photo": None,
                             "usage_example": None, "fields": fields, "angles": list(angles), "published": {},
-                            "stage": None, "usage_photo": make_usage_photo is not None}
+                            "stage": None, "usage_photo": make_usage_photo is not None,
+                            "redo_error": None, "made": 1}
             waiting.append(job_id)
-        work.put(job_id)
+        work.put((job_id, None, None))
         return {"job_id": job_id}
 
     @app.get("/jobs/{job_id}")
@@ -332,6 +382,7 @@ def create_app() -> FastAPI:
                 "queue_position": waiting.index(job_id) + running if job["status"] == "queued" else None,
                 "stage": job["stage"],
                 "usage_photo": job["usage_photo"],
+                "redo_error": job["redo_error"],
                 "product_photo": post and {**post, "angle_images": list(post["angle_images"]),
                                            "hashtags": list(post["hashtags"])},
                 "usage_example": job["usage_example"],
@@ -343,6 +394,26 @@ def create_app() -> FastAPI:
         if job_id not in jobs or name != Path(name).name or not name.endswith(".png") or not path.is_file():
             raise HTTPException(status_code=404, detail="없는 파일입니다.")
         return FileResponse(path, media_type="image/png")
+
+    @app.post("/jobs/{job_id}/redo/photo", status_code=202)
+    def redo_photo_request(job_id: str, post: str = Body("", embed=True), angle: str | None = Body(None, embed=True)):
+        with lock:
+            job = jobs.get(job_id)
+            if job is None:
+                raise HTTPException(status_code=404, detail="없는 작업 번호입니다.")
+            if post not in POSTS or (post == "product_photo" and angle is not None and angle not in job["angles"]):
+                bad("어느 사진을 다시 만들지 알 수 없습니다.")
+            if job["status"] != "ready":
+                raise HTTPException(status_code=409, detail="지금 만드는 중이라 끝난 뒤에 다시 만들 수 있습니다.")
+            if post == "usage_example" and not job["usage_photo"]:
+                raise HTTPException(status_code=409, detail="지금 서버는 활용 예시 사진을 만들지 않습니다.")
+            # 같은 작업의 값을 동시에 바꾸지 않게 새 작업과 같은 줄에 선다(12/1 단비님과 정함)
+            job["made"] += 1
+            n, shot = job["made"], None if post == "usage_example" else angle
+            job.update(status="queued", redo_error=None)
+            waiting.append(job_id)
+        work.put((job_id, lambda: redo_photo(job_id, post, shot, n), REDO_PHOTO_FAILED))
+        return {"job_id": job_id}
 
     @app.post("/jobs/{job_id}/publish")
     def publish(job_id: str, post: str = Body("", embed=True)):

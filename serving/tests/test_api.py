@@ -1,5 +1,6 @@
 import io
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -199,7 +200,7 @@ def test_usage_photo_is_made_from_chosen_example(client, monkeypatch):
     # 고른 활용 예시가 생성 함수로 가고, 결과 사진이 usage_example.image_url로 나온다 (초록색으로 표시)
     seen = []
 
-    def fake(folder, usage):
+    def fake(folder, usage, seed=0):
         seen.append(usage)
         return Image.new("RGB", (1216, 832), (0, 255, 0))
 
@@ -212,7 +213,7 @@ def test_usage_photo_is_made_from_chosen_example(client, monkeypatch):
 
 
 def test_usage_photo_failure_keeps_post(client, monkeypatch):
-    def broken(folder, usage):
+    def broken(folder, usage, seed=0):
         raise RuntimeError("가짜 생성 실패")
 
     monkeypatch.setattr(api, "make_usage_photo", broken)
@@ -233,7 +234,7 @@ def test_usage_photo_process_frees_and_reloads_models(tmp_path, monkeypatch):
 
     def fake_run(command, **kwargs):
         during.append((api.make_angle, api.retouch_photo))
-        if command[-1] == "실패":
+        if "실패" in command:
             raise RuntimeError("가짜 생성 실패")
         Image.new("RGB", (1216, 832)).save(tmp_path / "usage_raw.png")
 
@@ -342,7 +343,7 @@ def test_publish_usage_example_after_photo_is_made(client, instagram, monkeypatc
     # 활용 예시 사진(AD-61)이 있으면 활용 예시 게시글도 올라간다. 사진이 없으면 409다
     job_id = ready_job(client)
     assert client.post(f"/jobs/{job_id}/publish", json={"post": "usage_example"}).status_code == 409
-    monkeypatch.setattr(api, "make_usage_photo", lambda folder, usage: Image.new("RGB", (1216, 832)))
+    monkeypatch.setattr(api, "make_usage_photo", lambda folder, usage, seed=0: Image.new("RGB", (1216, 832)))
     job_id = ready_job(client)
     r = client.post(f"/jobs/{job_id}/publish", json={"post": "usage_example"})
     assert r.status_code == 200
@@ -354,7 +355,7 @@ def test_stage_shows_usage_photo_step(client, monkeypatch):
     # 화면이 "활용 예시 사진을 만드는 중"을 보여 줄 수 있게, 만드는 동안 stage가 usage_photo다
     seen = []
 
-    def fake(folder, usage):
+    def fake(folder, usage, seed=0):
         seen.append(api.jobs[folder.name]["stage"])
         return Image.new("RGB", (1216, 832))
 
@@ -368,3 +369,104 @@ def test_stage_shows_usage_photo_step(client, monkeypatch):
 def test_usage_photo_flag_is_false_when_off(client):
     body = wait_done(client, post(client).json()["job_id"])
     assert body["usage_photo"] is False
+
+
+def redo(client, job_id, **body):
+    return client.post(f"/jobs/{job_id}/redo/photo", json=body)
+
+
+def test_redo_main_photo_retouches_again_under_new_name(client, monkeypatch):
+    job_id = wait_done(client, post(client, angles=["low_angle"]).json()["job_id"])["job_id"]
+    before = client.get(f"/jobs/{job_id}").json()["product_photo"]
+    monkeypatch.setattr(api, "retouch_photo", lambda photo: Image.new("RGB", photo.size, (0, 0, 255)))
+    r = redo(client, job_id, post="product_photo", angle=None)
+    assert r.status_code == 202 and r.json() == {"job_id": job_id}
+    after = wait_done(client, job_id)
+    assert after["status"] == "ready" and after["redo_error"] is None
+    main = after["product_photo"]["image_url"]
+    assert main.endswith("product_photo_2.png") and main != before["image_url"]
+    assert Image.open(io.BytesIO(client.get(main).content)).getpixel((0, 0)) == (0, 0, 255)
+    # 각도 사진, 문구, 해시태그는 그대로다
+    assert after["product_photo"]["angle_images"] == before["angle_images"]
+    assert after["product_photo"]["caption"] == before["caption"]
+
+
+def test_redo_failed_angle_replaces_only_that_angle(client, monkeypatch):
+    first = wait_done(client, post(client, angles=["low_angle", "wide_angle"]).json()["job_id"])
+    job_id = first["job_id"]
+    assert first["product_photo"]["angle_images"][1]["error"] == api.ANGLE_FAILED
+    monkeypatch.setattr(api, "make_angle", lambda photo, angle: photo)
+    assert redo(client, job_id, post="product_photo", angle="wide_angle").status_code == 202
+    shots = wait_done(client, job_id)["product_photo"]["angle_images"]
+    assert shots[0] == first["product_photo"]["angle_images"][0]
+    assert shots[1]["angle"] == "wide_angle" and shots[1]["error"] is None
+    assert shots[1]["image_url"].endswith("angle_wide_angle_2.png")
+    assert client.get(shots[1]["image_url"]).status_code == 200
+
+
+def test_redo_failure_keeps_old_result_and_next_redo_clears_reason(client, monkeypatch):
+    first = wait_done(client, post(client, angles=["low_angle"]).json()["job_id"])
+    job_id = first["job_id"]
+
+    def broken(photo, angle):
+        raise RuntimeError("가짜 실패")
+
+    monkeypatch.setattr(api, "make_angle", broken)
+    redo(client, job_id, post="product_photo", angle="low_angle")
+    body = wait_done(client, job_id)
+    assert body["status"] == "ready" and body["redo_error"] == api.REDO_PHOTO_FAILED
+    assert body["product_photo"]["angle_images"] == first["product_photo"]["angle_images"]
+    assert body["product_photo"]["error"] is None  # 이전 결과는 그대로 게시할 수 있다
+    monkeypatch.setattr(api, "make_angle", fake_angle)
+    redo(client, job_id, post="product_photo", angle="low_angle")
+    body = wait_done(client, job_id)
+    assert body["redo_error"] is None
+    assert body["product_photo"]["angle_images"][0]["image_url"].endswith("angle_low_angle_3.png")
+
+
+def test_redo_usage_photo_draws_with_new_seed(client, monkeypatch):
+    seeds = []
+
+    def fake(folder, usage, seed=0):
+        seeds.append(seed)
+        return Image.new("RGB", (1216, 832), (0, 255, seed))
+
+    monkeypatch.setattr(api, "make_usage_photo", fake)
+    first = wait_done(client, post(client).json()["job_id"])
+    job_id = first["job_id"]
+    assert redo(client, job_id, post="usage_example").status_code == 202
+    usage = wait_done(client, job_id)["usage_example"]
+    assert seeds == [0, 1] and usage["image_url"].endswith("usage_example_2.png")
+    assert usage["caption"] == first["usage_example"]["caption"] and usage["error"] is None
+    assert Image.open(io.BytesIO(client.get(usage["image_url"]).content)).getpixel((0, 0)) == (0, 255, 1)
+
+
+def test_redo_usage_photo_when_server_does_not_make_it_is_409(client):
+    job_id = ready_job(client)
+    r = redo(client, job_id, post="usage_example")
+    assert r.status_code == 409 and r.json() == {"detail": "지금 서버는 활용 예시 사진을 만들지 않습니다."}
+
+
+def test_redo_while_job_is_not_ready_is_409(client, monkeypatch):
+    gate = threading.Event()
+
+    def slow(photo, angle):
+        gate.wait(5)
+        return photo
+
+    monkeypatch.setattr(api, "make_angle", slow)
+    job_id = post(client, angles=["low_angle"]).json()["job_id"]
+    r = redo(client, job_id, post="product_photo")
+    gate.set()
+    assert r.status_code == 409 and r.json() == {"detail": "지금 만드는 중이라 끝난 뒤에 다시 만들 수 있습니다."}
+    wait_done(client, job_id)
+
+
+@pytest.mark.parametrize("body", [{}, {"post": "other"}, {"post": "product_photo", "angle": "tilt_up"}])
+def test_redo_photo_bad_request_is_422(client, body):
+    r = redo(client, ready_job(client), **body)
+    assert r.status_code == 422 and r.json() == {"detail": "어느 사진을 다시 만들지 알 수 없습니다."}
+
+
+def test_redo_unknown_job_is_404(client):
+    assert redo(client, "nope", post="product_photo").status_code == 404
