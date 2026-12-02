@@ -13,7 +13,7 @@ import { postProgress } from '../postProgress.js'
 // 품목 입력이 멈추고 이만큼 지나면 추천을 묻는다 (글자마다 묻지 않게)
 const SUGGEST_DELAY_MS = 700
 
-// 인스타그램 게시 첫 버전은 대표 사진 한 장만 올린다(#37). 그래서 대표 사진은 체크를 꺼서 뺄 수 없다.
+// 인스타그램 게시글의 첫 장은 늘 대표 사진이다(#37, #51). 그래서 대표 사진은 체크를 꺼서 뺄 수 없다.
 export const LOCKED_SLIDES = ['original']
 
 export function useCreatePost({ onPublished } = {}) {
@@ -109,13 +109,15 @@ export function useCreatePost({ onPublished } = {}) {
   }
 
   // 인스타그램에 제품 소개, 활용 예시 순서로 올리고, 내 피드에 저장한 뒤 ③ 게시로 넘어간다.
+  // 제품 소개는 대표 사진 뒤에 체크가 켜진 각도 사진을 붙여 여러 장으로 올린다.
   // 제품 소개를 못 올리면 결과 화면에 남아서 다시 누를 수 있게 한다.
   // 활용 예시는 사진이 없으면(서버 409) 인스타그램에는 건너뛰고 내 피드에만 저장한다.
   async function publish() {
     setPublishing(true)
     setPublishError('')
     try {
-      const product = await publishPost(job.jobId, 'product_photo')
+      const { chosen, publishAngles } = postProgress(job, excluded)
+      const product = await publishPost(job.jobId, 'product_photo', publishAngles)
       if (!product.ok) {
         setPublishError(product.message)
         return
@@ -126,7 +128,6 @@ export function useCreatePost({ onPublished } = {}) {
         usage = { ...usage, skipped: true, message: '활용 예시 사진이 아직 없어서 인스타그램에는 올리지 않았습니다.' }
       }
 
-      const { chosen } = postProgress(job, excluded)
       const feed = await publishPosts({
         productName: form.productName.trim(),
         productImages: chosen.map((slide) => slide.url),
