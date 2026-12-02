@@ -1,6 +1,7 @@
 import json
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from openai import OpenAIError
@@ -19,6 +20,43 @@ class UsageSuggestionsTest(unittest.TestCase):
         self.addCleanup(openai_patch.stop)
         self.create = self.openai.return_value.__enter__.return_value.responses.create
         self.create.return_value.status = "completed"
+
+    @patch("models.generative_ai.llm.usage_suggestions.monotonic", side_effect=[10.0, 10.125] * 2)
+    def test_logs_one_metric_per_call_for_both_entry_points(self, clock):
+        self.create.return_value.output_text = json.dumps(
+            {"suggestions": [{"name": "참도미 조림", "reason": "저녁 식사에 어울립니다."}]}
+        )
+        self.create.return_value.usage = SimpleNamespace(
+            input_tokens=120,
+            output_tokens=80,
+            output_tokens_details=SimpleNamespace(reasoning_tokens=0),
+        )
+        for suggest in (generate_usage_suggestions, generate_usage_suggestions_with_reasons):
+            with self.subTest(function=suggest.__name__):
+                self.create.reset_mock()
+                with self.assertLogs("models.generative_ai.llm.usage_suggestions", "INFO") as logs:
+                    self.assertTrue(suggest("참도미"))
+                self.create.assert_called_once()
+                self.assertEqual([record.getMessage() for record in logs.records], [
+                    "usage_suggestions_openai elapsed_ms=125.0 input_tokens=120 output_tokens=80 reasoning_tokens=0"
+                ])
+
+    @patch("models.generative_ai.llm.usage_suggestions.monotonic", side_effect=[10.0, 10.125] * 3)
+    def test_omits_missing_token_fields_and_preserves_result(self, clock):
+        expected = [{"name": "참도미 조림", "reason": "저녁 식사에 어울립니다."}]
+        self.create.return_value.output_text = json.dumps({"suggestions": expected})
+        for usage, token_fields in (
+            (None, ""),
+            (SimpleNamespace(input_tokens=120), " input_tokens=120"),
+            (SimpleNamespace(output_tokens_details=SimpleNamespace(reasoning_tokens=20)), " reasoning_tokens=20"),
+        ):
+            with self.subTest(usage=usage):
+                self.create.return_value.usage = usage
+                with self.assertLogs("models.generative_ai.llm.usage_suggestions", "INFO") as logs:
+                    self.assertEqual(generate_usage_suggestions_with_reasons("참도미"), expected)
+                self.assertEqual([record.getMessage() for record in logs.records], [
+                    "usage_suggestions_openai elapsed_ms=125.0" + token_fields
+                ])
 
     def test_recommends_for_product_name_only(self):
         expected = ["회", "소금구이", "맑은탕"]
@@ -77,10 +115,13 @@ class UsageSuggestionsTest(unittest.TestCase):
     def test_request_failure_returns_empty_without_logging_error_contents(self):
         self.create.side_effect = OpenAIError("secret-in-error-message")
 
-        with self.assertLogs("models.generative_ai.llm.usage_suggestions", "WARNING") as logs:
+        with self.assertLogs("models.generative_ai.llm.usage_suggestions", "INFO") as logs:
             self.assertEqual(generate_usage_suggestions_with_reasons("참도미"), [])
-        self.assertIn("OpenAIError", logs.output[0])
-        self.assertNotIn("secret-in-error-message", logs.output[0])
+        metrics = [record.getMessage() for record in logs.records if record.levelname == "INFO"]
+        self.assertEqual(len(metrics), 1)
+        self.assertRegex(metrics[0], r"^usage_suggestions_openai elapsed_ms=\d+\.\d$")
+        self.assertIn("OpenAIError", logs.output[-1])
+        self.assertNotIn("secret-in-error-message", "\n".join(logs.output))
 
     def test_rejects_invalid_responses(self):
         for status, output in (

@@ -1,6 +1,7 @@
 import json
 import logging
 from pathlib import Path
+from time import monotonic
 from typing import TypedDict
 
 from openai import APIStatusError, OpenAI, OpenAIError
@@ -30,37 +31,42 @@ def generate_usage_suggestions_with_reasons(product_name: str) -> list[UsageSugg
     try:
         instructions = PROMPT_PATH.read_text(encoding="utf-8")
         with OpenAI(max_retries=0) as client:
-            response = client.responses.create(
-                model="gpt-5-mini",
-                instructions=instructions,
-                input=json.dumps({"product_name": product_name}, ensure_ascii=False),
-                text={
-                    "format": {
-                        "type": "json_schema",
-                        "name": "usage_suggestions",
-                        "strict": True,
-                        "schema": {
-                            "type": "object",
-                            "properties": {
-                                "suggestions": {
-                                    "type": "array",
-                                    "items": {
-                                        "type": "object",
-                                        "properties": {
-                                            "name": {"type": "string"},
-                                            "reason": {"type": "string"},
+            response = None
+            started = monotonic()
+            try:
+                response = client.responses.create(
+                    model="gpt-5-mini",
+                    instructions=instructions,
+                    input=json.dumps({"product_name": product_name}, ensure_ascii=False),
+                    text={
+                        "format": {
+                            "type": "json_schema",
+                            "name": "usage_suggestions",
+                            "strict": True,
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "suggestions": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "name": {"type": "string"},
+                                                "reason": {"type": "string"},
+                                            },
+                                            "required": ["name", "reason"],
+                                            "additionalProperties": False,
                                         },
-                                        "required": ["name", "reason"],
-                                        "additionalProperties": False,
                                     },
                                 },
+                                "required": ["suggestions"],
+                                "additionalProperties": False,
                             },
-                            "required": ["suggestions"],
-                            "additionalProperties": False,
                         },
                     },
-                },
-            )
+                )
+            finally:
+                _log_request_metrics(monotonic() - started, getattr(response, "usage", None))
     except APIStatusError as error:
         logger.warning("활용 예시 추천 요청 실패 (HTTP %s)", error.status_code)
         return []
@@ -95,3 +101,15 @@ def generate_usage_suggestions_with_reasons(product_name: str) -> list[UsageSugg
         if len(suggestions) == MAX_SUGGESTIONS:
             break
     return list(suggestions.values())
+
+
+def _log_request_metrics(elapsed_seconds: float, usage: object) -> None:
+    output_details = getattr(usage, "output_tokens_details", None)
+    counters = (
+        ("input_tokens", getattr(usage, "input_tokens", None)),
+        ("output_tokens", getattr(usage, "output_tokens", None)),
+        ("reasoning_tokens", getattr(output_details, "reasoning_tokens", None)),
+    )
+    metrics = [f"elapsed_ms={elapsed_seconds * 1000:.1f}"]
+    metrics.extend(f"{name}={value}" for name, value in counters if type(value) is int)
+    logger.info("usage_suggestions_openai %s", " ".join(metrics))
