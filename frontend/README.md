@@ -42,7 +42,17 @@ npm run dev      # http://localhost:8504
 
 ## 폴더와 구조
 
-**동작과 모양을 나눠 두었습니다.** 휴대폰 전용 화면을 따로 만들게 되면 `src/api/`, `src/hooks/`와 계산 파일은 그대로 쓰고 `src/pages/`, `src/components/`의 모양만 새로 만들면 됩니다.
+**동작과 모양을 나눠 두었습니다.** 휴대폰 전용 화면을 따로 만들게 되면 `src/api/`, `src/hooks/`와 계산 파일은 그대로 쓰고 모양만 새로 만들면 됩니다.
+
+```
+App.jsx  ── useApp() ──┬── desktop/DesktopApp.jsx (지금: 위쪽 탭) ── pages/ ── components/
+                       └── mobile/MobileApp.jsx   (나중: 예를 들어 아래쪽 탭)
+```
+
+휴대폰 전용 화면을 만드는 순서:
+1. `src/mobile/MobileApp.jsx`를 만들고 `DesktopApp.jsx`처럼 `app` 값을 받습니다.
+2. 탭별 화면은 `hooks/`의 동작(`useCreatePost`, `useStoreForm`, `useMyFeed`)을 불러 모양만 새로 그립니다. 그대로 써도 되는 부품(`components/`)은 가져다 씁니다.
+3. `App.jsx`에서 화면 폭을 보고 둘 중 하나를 고릅니다.
 
 | 층 | 경로 | 내용 |
 | --- | --- | --- |
@@ -50,14 +60,19 @@ npm run dev      # http://localhost:8504
 | | `src/api/storeApi.js` | 가게 이름, 한 줄 소개 저장 |
 | | `src/api/feedApi.js` | 게시한 게시글(내 피드) 저장 |
 | | `src/api/authApi.js` | 인스타그램 계정 연결 (지금은 예시) |
-| 동작 | `src/hooks/useCreatePost.js` | 게시글 만들기의 입력 검사, 시작, 2초마다 상태 묻기, 추천 묻기, 사진 빼기, 게시 |
+| 동작 | `src/hooks/useApp.js` | 계정 연결과 끊기, 가게 정보, 내 피드, 지금 열린 탭 |
+| | `src/hooks/useCreatePost.js` | 게시글 만들기의 입력 검사, 시작, 2초마다 상태 묻기, 추천 묻기, 사진 빼기, 게시 |
+| | `src/hooks/useStoreForm.js` | 가게 설정 칸: 입력값, 바뀌었는지, 저장 |
+| | `src/hooks/useMyFeed.js` | 내 피드: 크게 보기 열고 닫기, 비우기 |
 | 계산 | `src/postForm.js` | 가격 읽기, 빠진 칸 찾기, 추천 넣고 빼기 |
 | | `src/postProgress.js` | 진행 안내 문장, 남은 각도, 게시할 사진 |
 | | `src/postSlides.js` | 제품 소개 사진 넘겨 보기 목록 |
 | | `src/anglePresets.js` | 카메라 각도 13개와 예상 시간 |
-| 모양 | `src/App.jsx` | 위쪽 탭과 탭 전환 |
+| 모양 | `src/App.jsx` | 동작(`useApp`)과 화면 틀을 잇기만 함 |
+| | `src/desktop/DesktopApp.jsx` | 컴퓨터 화면 틀: 위쪽 줄(이름, 탭, 계정)과 탭별 화면 |
 | | `src/pages/` | 탭별 화면 (시작, 계정 만드는 방법, 가게 설정, 게시글 만들기, 내 피드) |
-| | `src/components/` | 같이 쓰는 부품 (단계 표시, 사진 올리기, 각도 고르기, 게시글 카드, 피드 격자) |
+| | `src/pages/createPost/` | 게시글 만들기의 단계별 화면 (① 입력, ② 결과, ③ 게시) |
+| | `src/components/` | 같이 쓰는 부품 (단계 표시, 사진 올리기, 각도 고르기, 활용 예시 추천, 게시글 카드, 피드 격자) |
 | | `src/index.css` | 색, 간격, 글꼴. 폭 600픽셀 이하는 휴대폰 배치 |
 | 그 밖 | `app.py` | 예전 Streamlit 결과 확인용 임시 화면 (React 화면이 완성되면 정리) |
 
