@@ -30,7 +30,7 @@ from models.generative_ai.llm.hashtags import generate_hashtags  # noqa: E402
 from models.generative_ai.llm.product_captions import generate_product_captions  # noqa: E402
 from models.generative_ai.llm.usage_suggestions import generate_usage_suggestions_with_reasons  # noqa: E402
 from instagram_photo import delete_from_instagram_bucket, upload_for_instagram  # noqa: E402
-from instagram_publish import InstagramError, publish_photo  # noqa: E402
+from instagram_publish import MAX_PHOTOS, InstagramError, publish_carousel, publish_photo  # noqa: E402
 
 PRESETS_FILE = ROOT / "models/generative_ai/camera_angle_presets/angle_presets.toml"
 OUTPUT_DIR = Path(os.environ.get("API_OUTPUT_DIR", "/data/outputs/jobs"))
@@ -413,10 +413,17 @@ def create_app() -> FastAPI:
         return {"job_id": job_id}
 
     @app.post("/jobs/{job_id}/publish")
-    def publish(job_id: str, post: str = Body("", embed=True)):
-        """게시글 하나를 인스타그램에 올린다. 첫 버전은 그 게시글의 대표 사진 한 장만 올린다."""
+    def publish(job_id: str, post: str = Body("", embed=True), angles: list[str] | None = Body(None, embed=True)):
+        """게시글 하나를 인스타그램에 올린다. angles를 주면 대표 사진 뒤에 그 각도 사진을 붙여 여러 장으로 올린다."""
         if post not in POSTS:
             bad("어느 게시글을 올릴지 알 수 없습니다.")
+        angles = angles or []
+        if angles and post != "product_photo":
+            bad("각도 사진은 제품 소개 게시글에만 있습니다.")
+        if len(set(angles)) != len(angles):
+            bad("같은 각도를 두 번 고를 수 없습니다.")
+        if len(angles) > MAX_PHOTOS - 1:
+            bad(f"사진은 게시글 하나에 {MAX_PHOTOS}장까지 올릴 수 있습니다.")
 
         def refuse(message: str):
             raise HTTPException(status_code=409, detail=message)
@@ -430,16 +437,25 @@ def create_app() -> FastAPI:
             item = job[post]
             if item["error"] or not item["image_url"] or not item["caption"]:
                 refuse("사진이나 문구가 없는 게시글은 올릴 수 없습니다.")
+            shots = {shot["angle"]: shot for shot in item.get("angle_images", [])}
+            for angle in angles:
+                if angle not in shots:
+                    bad("이 게시글에 없는 각도입니다.")
+                if not shots[angle]["image_url"]:
+                    refuse("만들지 못한 각도 사진은 올릴 수 없습니다.")
             if post in job["published"]:  # 버튼을 두 번 눌러도 같은 글이 두 번 올라가지 않게 한다
                 refuse("이미 인스타그램에 올렸거나 올리는 중인 게시글입니다.")
             job["published"][post] = None  # 올리는 중
-            photo = OUTPUT_DIR / job_id / item["image_url"].rsplit("/", 1)[-1]
+            # 대표 사진이 첫 장이고, 각도 사진은 화면에 보이는 순서(만든 순서)대로 붙인다
+            names = [item["image_url"]] + [shots[angle]["image_url"] for angle in shots if angle in angles]
+            photos = [OUTPUT_DIR / job_id / name.rsplit("/", 1)[-1] for name in names]
             caption = "\n\n".join(part for part in (item["caption"], " ".join(item["hashtags"])) if part)
 
-        url = None
+        urls = []
         try:
-            url = upload_for_instagram(photo)
-            result = publish_photo(url, caption)
+            for photo in photos:
+                urls.append(upload_for_instagram(photo))
+            result = publish_photo(urls[0], caption) if len(urls) == 1 else publish_carousel(urls, caption)
         except Exception as e:
             log.exception("%s %s 게시 실패", job_id, post)
             with lock:
@@ -447,14 +463,14 @@ def create_app() -> FastAPI:
             detail = str(e) if isinstance(e, InstagramError) else PUBLISH_FAILED
             raise HTTPException(status_code=502, detail=detail) from None
         finally:
-            if url:  # Meta가 사진을 가져간 뒤라 버킷에서 바로 지운다. 못 지워도 주소는 1시간 뒤에 닫힌다
+            for url in urls:  # Meta가 사진을 가져간 뒤라 버킷에서 바로 지운다. 못 지워도 주소는 1시간 뒤에 닫힌다
                 try:
                     delete_from_instagram_bucket(url)
                 except Exception:
                     log.exception("%s 버킷 사진을 지우지 못했습니다", job_id)
         with lock:
             job["published"][post] = result
-        log.info("%s %s 게시 %s", job_id, post, result["permalink"])
+        log.info("%s %s 게시 (사진 %d장) %s", job_id, post, len(urls), result["permalink"])
         return {"post": post, **result}
 
     @app.get("/presets")
