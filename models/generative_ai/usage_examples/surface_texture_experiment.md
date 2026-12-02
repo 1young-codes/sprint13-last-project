@@ -1,6 +1,6 @@
-# 국소 표면 질감 실험
+# 전체 사진 질감 실험
 
-실사의 재질 표면에만 렌더링처럼 보이는 결, 명암, 광택을 얹습니다. 양초의 심지·불꽃과 생선의 눈·머리는 보호합니다. 처음 비교하는 두 방식은 로컬 연산과 GPT-Image 편집입니다.
+원본 사진의 피사체와 배경을 포함해 전체 프레임에 렌더링처럼 보이는 질감을 부여합니다. 로컬 연산과 GPT-Image 편집을 같은 원본으로 비교합니다. 피사체의 구조, 생선 눈과 양초 불꽃의 형태, 구도를 보존하는 것이 목표입니다.
 
 ## 준비와 실행
 
@@ -17,19 +17,21 @@ python moss_texture_pairs.py export "$output"
 
 파일럿의 학습 이미지 30장을 음식·음료 15장, 화장품 6장, 생활용품·가전 4장, 일반 상품 3장, 매장 2장으로 고릅니다. `review/index.html`에서 A는 실사 원본, B는 로컬 열화본, C는 GPT-Image 열화본입니다. 표면 변화와 피사체 보존을 각각 확인합니다.
 
-전체 300장은 같은 명령에서 `--pilot`을 빼고 새 출력 폴더에 생성합니다. 출력 폴더는 고정된 작업 계획과 연결됩니다. 같은 작업을 다시 실행하면 이미 저장한 편집본과 라벨을 재사용합니다. 편집이나 라벨링을 제한하는 `--limit` 옵션도 있습니다. API 편집 모델은 `--image-model`로 지정합니다. 기본값은 `gpt-image-2-2026-04-21`입니다. [Images Edit](https://developers.openai.com/api/reference/python/resources/images/methods/edit) · [모델 종료 일정](https://developers.openai.com/api/docs/deprecations)
+전체 300장은 같은 명령에서 `--pilot`을 빼고 새 출력 폴더에 생성합니다. 출력 폴더는 고정된 작업 계획과 연결됩니다. 같은 작업을 다시 실행하면 이미 저장한 편집본과 라벨을 재사용합니다. 이전 실험 폴더를 `plan --reuse`에 주면 원본 해시가 일치하는 원본과 지시가 일치하는 캡션을 가져옵니다. 편집이나 라벨링 대상은 `--limit` 또는 `--id`로 좁힐 수 있습니다. API 편집 모델은 `--image-model`로 지정합니다. 기본값은 `gpt-image-2-2026-04-21`입니다. [Images Edit](https://developers.openai.com/api/reference/python/resources/images/methods/edit) · [모델 종료 일정](https://developers.openai.com/api/docs/deprecations)
 
 ## 한 사진에 두 가지 편집
 
-`texture_prompts/surface_rois.json`의 직접 지정 위치를 먼저 사용합니다. 보호 좌표가 있는 눈과 불꽃은 마스크에서 뺍니다. 나머지 사진은 윤곽에서 안쪽으로 들어간 재질 영역을 제안합니다. 제안 영역은 사진마다 확인할 수 있습니다. 로컬에서는 재질에 맞춰 미세 명암 대비를 균일하게 하거나, 기존 반사를 넓히거나, 결 또는 기공을 더 규칙적으로 만듭니다.
+로컬 편집은 프레임 모든 픽셀의 미세 대비를 처리합니다. 주변 질감에 따라 변화량을 연속적으로 조절하고, 강한 윤곽과 기존 반사의 방향을 유지합니다. 직물 결은 균일하게 하고, 광택 재질은 기존 밝은 부분을 완만하게 넓힙니다.
 
-두 편집 모두 같은 위치, 원본 크기, 마스크를 사용합니다. GPT 요청에는 해당 위치와 주변 문맥을 원래 픽셀로 잘라 보내고, API가 요구하는 캔버스 크기를 맞추는 패딩은 합성할 때 벗겨냅니다. 편집 직후의 응답은 `shared/gpt-raw`에 있습니다. 최종 쌍은 두 방식 모두 마스크 밖의 모든 픽셀을 원본에서 가져옵니다. 픽셀 변화량이 너무 작거나 재질 영역의 큰 구조가 달라진 표본은 `review`로 기록하고 편집 비교 페이지에서 확인합니다.
+GPT-Image는 프레임 전체를 한 번에 다시 그립니다. API에는 편집 마스크를 보내지 않고 결과를 원본과 합성하지 않습니다. API 크기에 맞게 전체 이미지를 비율대로 축소하거나 가장자리에 패딩을 넣을 수 있습니다. 결과에서 패딩을 제거하고 원본과 같은 픽셀 크기로 저장합니다. API가 낮은 크기에서 생성한 경우 원본의 세부 해상도를 재현한다는 의미는 아닙니다. 편집 직후 응답은 `shared/gpt-raw`에 저장합니다.
+
+프레임을 3×3으로 나눠 질감 변화의 범위를 확인하고, 전체 윤곽의 정합성도 검사합니다. 기준 미달 결과는 `review`로 기록해 비교표에 표시합니다. 전체 사진은 클릭하면 원본 크기로 열립니다. 자동 검사는 질감이 사람에게 AI처럼 보이는지 판정하지 않습니다.
 
 ## 캡션과 모델별 출력
 
 Luna는 실사 원본에서 같은 관찰 사실을 추출합니다. 코드가 공통 지시 `caption_rules.md`와 `caption_examples.md`의 모델별 예시 블록을 함께 읽어 구조화된 캡션을 받습니다. Qwen은 완성된 장면을 한 문단으로 묘사하고, FLUX는 피사체와 표면을 앞에 둡니다. MOSS는 짧은형·중간형·상세형을 저장하고 학습에는 상세형을 사용합니다. [Qwen 프롬프트 재작성](https://github.com/QwenLM/Qwen-Image-2.1/tree/main/prompt_rewrite) · [Qwen ComfyUI 구현](https://github.com/Comfy-Org/docs/blob/main/tutorials/image/qwen/qwen-image-2-1.mdx) · [BFL FLUX 가이드](https://docs.bfl.ai/guides/prompting_summary) · [FLUX.3 Klein 실행 사례](https://huggingface.co/blog/flux-3) · [SceneOS FLUX.3 비교](https://www.sceneos.io/kb/flux-3-image-prompting-guide/) · [OpenMOSS 캡셔닝 가이드](https://github.com/OpenMOSS/MOSS-Image/blob/main/USERGUIDE.md#image-captioning) · [MOSS ComfyUI 구현](https://github.com/Comfy-Org/docs/blob/main/tutorials/image/moss-image/moss-image.mdx) · [MOSS 사용자 비교](https://www.reddit.com/r/StableDiffusion/comments/1y3dstv/how_to_prompt_for_moss_image/)
 
-출력에는 `qwen-image-2.1`, `flux-3`, `moss-image-sft` 폴더가 있습니다. 각 폴더의 `style`은 실사와 해당 모델의 캡션을 넣습니다. 두 복원 실험군은 같은 목록의 `target`, `reference`, `mask`를 내보냅니다. `target/*.txt`는 복원 지시문이고 `target/*.caption`은 모델별 관찰 캡션입니다. 두 편집 결과 모두 내부 검사에 통과했고 캡션이 있는 원본만 비교 학습용에 들어갑니다.
+출력에는 `qwen-image-2.1`, `flux-3`, `moss-image-sft` 폴더가 있습니다. 각 폴더의 `style`은 실사와 해당 모델의 캡션을 넣습니다. 두 복원 실험군은 같은 목록의 `target`, `reference`를 내보냅니다. 기존 로더 호환용 `mask`는 모두 흰색이고, 사진 전체에 같은 학습 가중치를 줍니다. `target/*.txt`는 복원 지시문이고 `target/*.caption`은 모델별 관찰 캡션입니다. 두 편집 결과 모두 내부 검사에 통과했고 캡션이 있는 원본만 비교 학습용에 들어갑니다.
 
 ## 버킷과 메모리 설정
 

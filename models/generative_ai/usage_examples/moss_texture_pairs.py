@@ -8,13 +8,14 @@ import json
 import re
 import sys
 from pathlib import Path, PurePosixPath
+from shutil import copyfile
 from tempfile import NamedTemporaryFile
 
 import numpy as np
 from PIL import Image, ImageOps
 
 from surface_texture import (
-    apply_texture, blend, png_bytes, region_mask, structure_metrics, suggest_region, transport_tile,
+    apply_full_texture, full_frame_metrics, image_canvas, png_bytes,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -28,22 +29,14 @@ PILOT = {"음식·음료": 15, "화장품": 6, "생활용품·가전": 4, "일�
 GLOSS = {"스테인리스", "도자기", "용기", "육류·조리 생선", "음료·얼음"}
 GRAIN = {"면·데님", "직조 케이블", "종이·목재"}
 EDIT = {
-    "uniform": ("Make the existing fine surface relief more even and subtly molded. "
-                "Keep some fine detail and the current sheen."),
-    "gloss": ("Broaden and connect the existing highlight slightly along its existing direction. "
-              "Keep fine relief visible beneath it and retain the material and light color."),
-    "grain": ("Make the spacing and contrast of the existing fine grain slightly more regular. "
-              "Keep the local direction, coarse pattern, and object seams."),
-    "pores": ("Make the existing crumb pores within the bread cut surface slightly more alike in size. "
-              "Keep their centers, the crumb outline, and crust fixed."),
+    "uniform": "Make fine relief slightly more even, as if the surfaces were softly molded.",
+    "gloss": "Make existing reflections slightly broader and more continuous in their original direction.",
+    "grain": "Make the existing fine grain slightly more regular while following its original direction.",
+    "pores": "Make the fine relief slightly more uniform. On exposed bread crumb, make pore sizes more alike while keeping their centers.",
 }
-RESTORE = {
-    "uniform": "Restore the naturally uneven fine surface relief.",
-    "gloss": "Restore natural local variation in the strength and width of the reflection.",
-    "grain": "Restore natural variation in the spacing and contrast of the material grain.",
-    "pores": "Restore the natural variation in the size of the existing bread pores.",
-}
-KEEP = " Preserve the subject, object geometry, text, camera angle, light direction, shadows, and background."
+RESTORE = ("Restore natural photographic texture variation throughout the image. "
+           "Preserve the scene, objects, people, text, camera angle, lighting direction and composition.")
+
 
 
 def digest(data):
@@ -138,89 +131,74 @@ def record_path(root, kind, ref):
     return root / "shared" / kind / f"{ref}.json"
 
 
-def mask_for(image, box, protected):
-    mask = region_mask(np.asarray(image.crop(box)))
-    left, top, right, bottom = box
-    for boundary in protected:
-        x0, y0, x1, y1 = (round(v * image.size[i % 2]) for i, v in enumerate(boundary))
-        a, b = max(left, x0), max(top, y0)
-        c, d = min(right, x1), min(bottom, y1)
-        if c > a and d > b:
-            mask[b-top:d-top, a-left:c-left] = 0
-    return mask
-
-
-def texture_seed(ref, trait):
-    return int(digest(f"{SEED}/{ref}/{trait}".encode())[:16], 16)
-
-
-def available_texture(patch, mask, requested, ref, strength):
-    for trait in dict.fromkeys((requested, "uniform", "grain")):
+def link_asset(source, target):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.exists():
         try:
-            result = apply_texture(patch, mask, trait, strength, texture_seed(ref, trait))
-        except ValueError:
-            continue
-        if np.any(blend(patch, result, mask) != patch):
-            return trait
-    raise ValueError(f"No usable material texture in the planned region: {ref}")
+            target.hardlink_to(source)
+        except OSError:
+            copyfile(source, target)
 
 
-def plan(dataset, root, pilot, image_model, roi_file):
+def plan(dataset, root, pilot, image_model, reuse):
     rows = source_rows(dataset)
-    regions = read_json(roi_file) if roi_file else {}
-    if set(regions) - {r["ref"] for r in rows}:
-        raise ValueError("The ROI file refers to an unknown source")
     if pilot:
         rows = select_pilot(rows)
     version_files = [Path(__file__), HERE / "surface_texture.py", *sorted(PROMPTS.glob("*.md"))]
     config = {
-        "schema": 3, "pilot": pilot, "seed": SEED,
+        "schema": 4, "scope": "full-frame", "pilot": pilot, "seed": SEED,
         "dataset_sha256": digest((dataset / "검증.json").read_bytes()), "image_model": image_model,
-        "caption_model": CAPTION_MODEL, "image_quality": "high", "strength": .72,
+        "caption_model": CAPTION_MODEL, "image_quality": "high", "strength": 2.4,
         "versions": {p.name: recipe_hash(p) for p in version_files},
-        "roi_spec_sha256": recipe_hash(roi_file) if roi_file else None,
     }
     state = root / "pairs.json"
-    if state.exists():
-        existing = read_json(state)
-        if existing["config"] != config:
-            raise ValueError("Use a new output directory for a changed recipe")
-        return existing
+    if state.exists() and read_json(state)["config"] != config:
+        raise ValueError("Use a new output directory for a changed recipe")
+    previous = read_json(reuse / "pairs.json") if reuse else {"pairs": [], "config": {}}
+    previous_rows = {r["id"]: r for r in previous["pairs"]}
+    reusable_captions = (
+        previous["config"].get("caption_model") == CAPTION_MODEL and all(
+            previous["config"].get("versions", {}).get(file) == config["versions"][file]
+            for file in ("caption_examples.md", "caption_rules.md")
+        )
+    )
+    masks = {}
     pairs = []
     for index, source in enumerate(rows, 1):
         ref = source["ref"]
-        with Image.open(dataset / source["relative_path"]) as raw:
-            image = ImageOps.exif_transpose(raw).convert("RGB")
-        item = regions.get(ref)
-        box = suggest_region(image) if item is None else tuple(
-            round(v * image.size[i % 2]) for i, v in enumerate(item["box"])
-        )
-        if not (0 <= box[0] < box[2] <= image.width and 0 <= box[1] < box[3] <= image.height
-                and 32 <= box[2]-box[0] <= 640 and 32 <= box[3]-box[1] <= 640):
-            raise ValueError(f"Invalid native surface region: {ref} {box}")
-        trait = item.get("trait", texture_kind(source)) if item else texture_kind(source)
-        if trait not in EDIT:
-            raise ValueError(f"Unknown texture trait: {trait}")
-        native = png_bytes(image)
-        protected = item.get("protect", []) if item else []
-        mask = mask_for(image, box, protected)
-        requested_trait = trait
-        trait = available_texture(np.asarray(image.crop(box)), mask, trait, ref, config["strength"])
-        mask_image = Image.new("L", image.size)
-        mask_image.paste(Image.fromarray(mask), box)
-        mask_bytes = png_bytes(mask_image)
-        write_bytes(artifact_path(root, "target", ref), native)
-        write_bytes(artifact_path(root, "mask", ref), mask_bytes)
+        target = artifact_path(root, "target", ref)
+        existing = previous_rows.get(ref)
+        if existing and existing["sha256"] == source["sha256"]:
+            old_target = artifact_path(reuse, "target", ref)
+            target_sha = digest(old_target.read_bytes())
+            if target_sha != existing["target_sha256"]:
+                raise ValueError(f"Prepared source changed: {ref}")
+            link_asset(old_target, target)
+            width, height = existing["width"], existing["height"]
+            caption_path = record_path(reuse, "captions", ref)
+            if reusable_captions and caption_path.is_file():
+                caption = read_json(caption_path)
+                if caption.get("target_sha256") == target_sha and caption.get("status") == "ready":
+                    link_asset(caption_path, record_path(root, "captions", ref))
+        else:
+            with Image.open(dataset / source["relative_path"]) as raw:
+                image = ImageOps.exif_transpose(raw).convert("RGB")
+            width, height = image.size
+            native = png_bytes(image)
+            target_sha = digest(native)
+            write_bytes(target, native)
+        size = (width, height)
+        if size not in masks:
+            masks[size] = png_bytes(Image.new("L", size, 255))
+        # The existing training loader expects this sidecar. Editing never reads it.
+        mask = masks[size]
+        write_bytes(artifact_path(root, "mask", ref), mask)
         pairs.append({
             "id": ref, "ref": ref, "split": source["split"], "owner_id": source["owner_id"],
             "category": source["category"], "material": source["material"],
             "angle": source["angle"], "sha256": source["sha256"],
-            "width": image.width, "height": image.height, "box": list(box),
-            "family": trait, "level": config["strength"], "roi_source": "manual" if item else "suggested",
-            "protected": protected,
-            "requested_family": requested_trait,
-            "target_sha256": digest(native), "mask_sha256": digest(mask_bytes),
-            "restore": RESTORE[trait] + KEEP,
+            "width": width, "height": height, "family": texture_kind(source),
+            "target_sha256": target_sha, "mask_sha256": digest(mask), "restore": RESTORE,
         })
         if index % 30 == 0:
             print(f"plan {index}/{len(rows)}", flush=True)
@@ -229,13 +207,11 @@ def plan(dataset, root, pilot, image_model, roi_file):
     return document
 
 
-def bundle(root, row):
-    subject = row["id"]
-    original = artifact_path(root, "target", subject).read_bytes()
-    mask = artifact_path(root, "mask", subject).read_bytes()
-    if digest(original) != row["target_sha256"] or digest(mask) != row["mask_sha256"]:
-        raise ValueError(f"Prepared source or mask changed: {subject}")
-    return Image.open(BytesIO(original)), Image.open(BytesIO(mask))
+def load_source(root, row):
+    original = artifact_path(root, "target", row["id"]).read_bytes()
+    if digest(original) != row["target_sha256"]:
+        raise ValueError(f"Prepared source changed: {row['id']}")
+    return Image.open(BytesIO(original))
 
 
 def open_client():
@@ -248,35 +224,26 @@ def render_one(root, document, row, backend, client):
     key = row["id"]
     record = record_path(root, backend, key)
     output = artifact_path(root, backend, key)
-    saved = read_json(record) if record.exists() else None
-    if saved and saved.get("output_sha256") and output.is_file():
-        if saved["output_sha256"] == digest(output.read_bytes()):
+    saved = read_json(record) if record.exists() else {}
+    current_strength = document["config"].get("strength") if backend == "local" else None
+    if saved.get("output_sha256") and output.is_file():
+        if saved.get("scope") != "full-frame" or saved["output_sha256"] != digest(output.read_bytes()):
+            raise ValueError(f"Saved output changed: {key}")
+        if backend != "local" or saved.get("strength") == current_strength:
             return saved
-        raise ValueError(f"Saved output changed: {key}")
-    image, mask_image = bundle(root, row)
-    box = tuple(row["box"])
-    original = np.asarray(image.crop(box))
-    mask = np.asarray(mask_image.crop(box))
-    info = {"id": key, "backend": backend, "family": row["family"], "target_sha256": row["target_sha256"],
-            "mask_sha256": row["mask_sha256"]}
-    if (mask > 60).sum() < 64:
-        info.update({"status": "unusable-mask"})
-        write_json(record, info)
-        return info
+    with load_source(root, row) as photo:
+        image = photo.convert("RGB")
+    original = np.asarray(image)
+    info = {"id": key, "backend": backend, "family": row["family"], "scope": "full-frame",
+            "target_sha256": row["target_sha256"], "mask_sha256": row["mask_sha256"]}
     if backend == "local":
-        seed = texture_seed(key, row["family"])
-        try:
-            edited = apply_texture(original, mask, row["family"], row["level"], seed)
-        except ValueError as error:
-            info.update({"status": "unusable-surface", "reason": str(error)})
-            write_json(record, info)
-            return info
-        info["seed"] = seed
+        info["strength"] = current_strength
+        result = Image.fromarray(apply_full_texture(original, row["family"], current_strength))
     else:
         import base64
 
-        api_image, api_mask, roi = transport_tile(image, box, mask)
-        width, height = api_image.size
+        canvas, content = image_canvas(image)
+        width, height = canvas.size
         template = (PROMPTS / "gpt_image_edit.md").read_text(encoding="utf-8")
         prompt = template.format(material=row["material"], edit=EDIT[row["family"]])
         raw_path = artifact_path(root, "gpt-raw", key)
@@ -284,18 +251,18 @@ def render_one(root, document, row, backend, client):
         if raw_path.is_file() and raw_info.is_file():
             raw = raw_path.read_bytes()
             run = read_json(raw_info)
-            if run["raw_sha256"] != digest(raw) or run["prompt"] != prompt:
+            if run["raw_sha256"] != digest(raw) or run["prompt"] != prompt or run.get("scope") != "full-frame":
                 raise ValueError(f"Cached API response changed: {key}")
         else:
             response = client.images.edit(
                 model=document["config"]["image_model"], n=1,
-                image=("surface.png", png_bytes(api_image), "image/png"),
-                mask=("mask.png", png_bytes(api_mask), "image/png"),
+                image=("photograph.png", png_bytes(canvas), "image/png"),
                 prompt=prompt, size=f"{width}x{height}", quality=document["config"]["image_quality"],
                 output_format="png",
             )
             raw = base64.b64decode(response.data[0].b64_json, validate=True)
             run = {"model": document["config"]["image_model"], "prompt": prompt, "size": [width, height],
+                   "content_box": content, "scope": "full-frame", "mask_sent": False,
                    "request_id": response._request_id, "raw_sha256": digest(raw)}
             if response.usage is not None:
                 run["usage"] = response.usage.model_dump()
@@ -307,19 +274,13 @@ def render_one(root, document, row, backend, client):
                 info.update({"status": "wrong-api-size", "returned_size": candidate.size})
                 write_json(record, info)
                 return info
-            api_output = np.asarray(candidate.convert("RGB"))
-        api_before = np.asarray(api_image)
-        outside = np.asarray(api_mask)[..., 3] != 0
-        info["raw_outside_rms"] = round(float(np.sqrt(np.mean(
-            (api_output[outside].astype(np.float32)-api_before[outside])**2
-        ))), 4)
-        edited = api_output[roi]
-    merged = blend(original, edited, mask)
-    info.update(structure_metrics(original, merged, mask))
-    info["status"] = "ready" if info["rgb_rms"] >= .18 and info["structure_correlation"] >= .70 else "review"
-    assert np.array_equal(merged[mask == 0], original[mask == 0])
-    image.paste(Image.fromarray(merged), box)
-    encoded = png_bytes(image)
+            result = candidate.convert("RGB").crop(content).resize(image.size, Image.Resampling.LANCZOS)
+    info.update(full_frame_metrics(image, result))
+    info["status"] = "ready" if (
+        info["rgb_rms"] >= .18 and info["structure_correlation"] >= .70
+        and info["changed_grid_cells"] >= 7
+    ) else "review"
+    encoded = png_bytes(result)
     info["output_sha256"] = digest(encoded)
     write_bytes(output, encoded)
     write_json(record, info)
@@ -359,7 +320,8 @@ def caption_one(root, document, row, client, rules, examples):
     path = record_path(root, "captions", row["id"])
     if path.exists():
         return read_json(path)
-    original, _ = bundle(root, row)
+    with load_source(root, row) as source:
+        original = source.convert("RGB")
     original.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
     image_url = "data:image/png;base64," + base64.b64encode(png_bytes(original)).decode("ascii")
     word = {"type": "string"}
@@ -393,12 +355,15 @@ def verify_recipe(document):
             raise ValueError(f"Recipe changed after planning: {filename}")
 
 
-def execute(root, document, backend, workers, limit):
+def execute(root, document, backend, workers, limit, ids):
     from contextlib import nullcontext
 
     verify_recipe(document)
     rules, examples = caption_assets() if backend == "captions" else (None, None)
-    rows = document["pairs"][:limit] if limit is not None else document["pairs"]
+    rows = [r for r in document["pairs"] if not ids or r["id"] in ids]
+    if ids and set(ids) != {r["id"] for r in rows}:
+        raise ValueError("Unknown image ID")
+    rows = rows[:limit]
     results = Counter()
     with (nullcontext() if backend == "local" else open_client()) as client:
         def run(row):
@@ -407,10 +372,16 @@ def execute(root, document, backend, workers, limit):
                     return caption_one(root, document, row, client, rules, examples)
                 return render_one(root, document, row, backend, client)
             except Exception as error:
-                # Error bodies may contain request details; retain the retryable status only.
-                code = getattr(error, "status_code", None)
-                message = f'{type(error).__name__} HTTP {code}' if code else str(error)
-                return {"id": row["id"], "status": "error", "message": message}
+                http_status = getattr(error, "status_code", None)
+                code = getattr(error, "code", None)
+                message = f"{type(error).__name__} HTTP {http_status} {code}" if http_status else str(error)
+                result = {"id": row["id"], "status": "error", "message": message}
+                if backend in BACKENDS and http_status:
+                    result.update({"target_sha256": row["target_sha256"], "mask_sha256": row["mask_sha256"],
+                                   "scope": "full-frame", "http_status": http_status, "code": code,
+                                   "request_id": getattr(error, "request_id", None)})
+                    write_json(record_path(root, backend, row["id"]), result)
+                return result
         with ThreadPoolExecutor(max_workers=workers) as pool:
             jobs = [pool.submit(run, row) for row in rows]
             for completed, job in enumerate(as_completed(jobs), 1):
@@ -432,20 +403,21 @@ def main():
     planner.add_argument("output", type=Path)
     planner.add_argument("--pilot", action="store_true")
     planner.add_argument("--image-model", default=IMAGE_MODEL)
-    planner.add_argument("--rois", type=Path, default=PROMPTS / "surface_rois.json")
+    planner.add_argument("--reuse", type=Path, help="Reuse verified originals and matching captions")
     for sub in ("render", "caption", "export", "compare"):
         action = commands.add_parser(sub)
         action.add_argument("output", type=Path)
         if sub in ("render", "caption"):
             action.add_argument("--workers", type=int, default=2, choices=range(1, 33))
             action.add_argument("--limit", type=int)
+            action.add_argument("--id", action="append")
         if sub == "render":
             action.add_argument("backend", choices=BACKENDS)
     args = parser.parse_args()
     root = args.output.resolve()
     if args.command == "plan":
-        document = plan(args.dataset.resolve(), root, args.pilot, args.image_model, args.rois)
-        print(f"Planned {len(document['pairs'])} native-resolution source photos")
+        document = plan(args.dataset.resolve(), root, args.pilot, args.image_model, args.reuse)
+        print(f"Planned {len(document['pairs'])} full-frame source photos")
         return 0
     document = read_json(root / "pairs.json")
     if args.command in ("export", "compare"):
@@ -456,7 +428,9 @@ def main():
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be positive")
     target = args.backend if args.command == "render" else "captions"
-    return 0 if execute(root, document, target, args.workers, args.limit) else 1
+    if document["config"].get("scope") != "full-frame":
+        parser.error("Plan a new output directory for full-frame edits")
+    return 0 if execute(root, document, target, args.workers, args.limit, args.id) else 1
 
 
 if __name__ == "__main__":

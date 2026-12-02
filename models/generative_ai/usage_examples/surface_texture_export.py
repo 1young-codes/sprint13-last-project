@@ -140,19 +140,15 @@ def export(root, document):
     print(status)
 
 
-def review_thumbnail(root, assets, row, source, filename, zoom):
+def review_thumbnail(root, assets, row, source, filename):
     picture = artifact_path(root, source, row["id"])
     if not picture.is_file():
         return '<span class="unavailable">결과 없음</span>'
     with Image.open(picture) as image:
-        if zoom:
-            x0, y0, x1, y1 = row["box"]
-            pad = max(x1-x0, y1-y0) // 8
-            image = image.crop((max(0, x0-pad), max(0, y0-pad),
-                                min(image.width, x1+pad), min(image.height, y1+pad)))
         copy = ImageOps.contain(image.convert("RGB"), (560, 420), Image.Resampling.LANCZOS)
     copy.save(assets / filename, quality=93, subsampling=0)
-    return f'<a href="assets/{filename}"><img src="assets/{filename}" loading="lazy" alt=""></a>'
+    href = f"../shared/{source}/{row['id']}.png"
+    return f'<a href="{href}"><img src="assets/{filename}" loading="lazy" alt=""></a>'
 
 
 def compare(root, document):
@@ -176,11 +172,9 @@ def compare(root, document):
             else:
                 records[label] = "ready" if artifact_path(root, source, row["id"]).is_file() else "missing"
             slug = f"{row['id']}-{label}"
-            zoom = review_thumbnail(root, assets, row, source, f"{slug}-detail.jpg", True)
-            full = review_thumbnail(root, assets, row, source, f"{slug}-full.jpg", False)
-            columns.append(f"<div><h3>{label} · {name}</h3>{zoom}"
-                           f"<details><summary>전체 구도</summary>{full}</details></div>")
-        cards.append(f"<article><h2>{escape(row['id'])} · {escape(row['material'])}</h2>"
+            full = review_thumbnail(root, assets, row, source, f"{slug}-full.jpg")
+            columns.append(f"<div><h3>{label} · {name}</h3>{full}</div>")
+        cards.append(f'<article id="{escape(row["id"])}"><h2>{escape(row["id"])} · {escape(row["material"])}</h2>'
                      f'<div class="images">{"".join(columns)}</div></article>')
         key.append({"id": row["id"], "options": order, "statuses": records})
     page = """<!doctype html><html lang="ko"><meta charset="utf-8">
@@ -190,10 +184,10 @@ def compare(root, document):
 body{font:16px/1.5 system-ui,sans-serif;background:#f4f5f6;color:#1b2530;max-width:1240px;margin:auto;padding:24px}
 h1{font-size:28px}h2{font-size:18px}h3{margin:0 0 8px}article{background:white;border:1px solid #d8dde4;border-radius:10px;padding:16px;margin:18px 0}
 .images{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}img{width:100%;display:block;object-fit:contain}
-summary{margin-top:8px;cursor:pointer}.unavailable{display:block;padding:24px 0;color:#566272}
+.unavailable{display:block;padding:24px 0;color:#566272}
 </style>
 <h1>실사 표면 비교</h1>
-<p>A 실사 원본 · B 로컬 열화본 · C GPT-Image 열화본</p>
+<p>A 실사 원본 · B 로컬 열화본 · C GPT-Image 열화본 · 클릭하면 원본 크기로 열립니다.</p>
 """
     write_bytes(review / "index.html", (page + "".join(cards) + "</html>\n").encode("utf-8"))
     write_json(review / "comparison-key.json", key)

@@ -1,8 +1,10 @@
+import base64
 import json
 import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -10,45 +12,64 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from moss_texture_pairs import caption_assets, mask_for
-from surface_texture import apply_texture, blend, region_mask, transport_tile
+from moss_texture_pairs import artifact_path, caption_assets, digest, render_one, write_bytes
+from surface_texture import apply_full_texture, full_frame_metrics, image_canvas, png_bytes
 from surface_texture_export import compare
 
 
 class SurfaceTextureTest(unittest.TestCase):
-    def test_protected_landmark_stays_outside_the_edit_inside_a_region(self):
-        image = Image.new("RGB", (800, 400), "grey")
-        mask = mask_for(image, (300, 100, 500, 300), [[.47, .41, .53, .62]])
-        self.assertFalse(mask[64:148, 76:124].any())
-        self.assertGreater(np.count_nonzero(mask), 0)
+    def test_the_canvas_preserves_the_entire_field_of_view(self):
+        for size in ((1765, 253), (819, 1523), (3900, 3120)):
+            image = Image.new("RGB", size, (87, 120, 160))
+            image.paste((21, 40, 65), (0, 0, 50, 50))
+            canvas, content = image_canvas(image)
+            recovered = canvas.crop(content)
+            self.assertTrue(all(n % 16 == 0 for n in canvas.size))
+            self.assertGreaterEqual(canvas.width * canvas.height, 655360)
+            self.assertLessEqual(max(canvas.size) / min(canvas.size), 3)
+            self.assertEqual(recovered.getpixel((0, 0)), (21, 40, 65))
+            self.assertEqual(recovered.getpixel((recovered.width - 1, recovered.height - 1)), (87, 120, 160))
+            self.assertAlmostEqual(recovered.width / recovered.height, size[0] / size[1], delta=.03)
 
-    def test_transport_copies_native_pixels_for_wide_and_portrait_images(self):
-        for width, height in ((1765, 253), (819, 1523)):
-            yy, xx = np.mgrid[:height, :width]
-            rgb = np.stack((xx % 256, yy % 256, (xx + yy) % 256), axis=-1).astype(np.uint8)
-            box = (width - 152, height - 137, width - 22, height - 18)
-            x0, y0, x1, y1 = box
-            alpha = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
-            alpha[10:-10, 10:-10] = 128
-            tile, mask, roi = transport_tile(Image.fromarray(rgb), box, alpha)
-            self.assertTrue(all(n % 16 == 0 for n in tile.size))
-            self.assertGreaterEqual(tile.width * tile.height, 655360)
-            self.assertTrue(np.array_equal(np.asarray(tile)[roi], rgb[y0:y1, x0:x1]))
-            self.assertTrue(np.array_equal(np.asarray(mask)[roi + (3,)] == 0, alpha > 0))
-
-    def test_local_edits_preserve_pixels_outside_the_same_mask(self):
+    def test_the_deterministic_local_edit_reaches_the_frame_edges(self):
         rng = np.random.default_rng(7)
         yy, xx = np.mgrid[:219, :267]
         base = np.clip(75 + xx * .36 + np.sin(yy / 17) * 19 + rng.normal(0, 4, xx.shape), 0, 240)
-        patch = np.stack((base + 6, base, base - 9), axis=-1).astype(np.uint8)
-        mask = region_mask(patch)
-        for trait in ("uniform", "gloss", "grain"):
-            candidate = apply_texture(patch, mask, trait, .72, 14)
-            edited = blend(patch, candidate, mask)
-            self.assertEqual(edited.shape, patch.shape)
-            self.assertTrue(np.array_equal(edited[mask == 0], patch[mask == 0]))
-            self.assertTrue(np.any(edited != patch))
-            self.assertTrue(np.array_equal(candidate, apply_texture(patch, mask, trait, .72, 14)))
+        full = np.stack((base + 6, base, base - 9), axis=-1).astype(np.uint8)
+        for trait in ("uniform", "gloss", "grain", "pores"):
+            edited = apply_full_texture(full, trait, .72)
+            self.assertEqual(edited.shape, full.shape)
+            self.assertTrue(np.any(edited[0] != full[0]))
+            self.assertTrue(np.any(edited[-1] != full[-1]))
+            self.assertTrue(np.array_equal(edited, apply_full_texture(full, trait, .72)))
+            self.assertEqual(full_frame_metrics(Image.fromarray(full), Image.fromarray(edited))["changed_grid_cells"], 9)
+
+    def test_gpt_sends_no_mask_and_uses_the_response_at_every_corner(self):
+        class Images:
+            def edit(self, **kwargs):
+                self_request.update(kwargs)
+                size = tuple(map(int, kwargs["size"].split("x")))
+                raw = png_bytes(Image.new("RGB", size, (110, 130, 160)))
+                return SimpleNamespace(data=[SimpleNamespace(b64_json=base64.b64encode(raw))],
+                                       _request_id="test", usage=None)
+
+        self_request = {}
+        ref = "pair"
+        row = {"id": ref, "material": "denim", "family": "grain", "mask_sha256": "unused"}
+        original = png_bytes(Image.new("RGB", (823, 1011), (85, 100, 125)))
+        row["target_sha256"] = digest(original)
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            write_bytes(artifact_path(root, "target", ref), original)
+            result = render_one(root, {"config": {"image_model": "unused", "image_quality": "high"}},
+                                row, "gpt-image-2", SimpleNamespace(images=Images()))
+            self.assertNotIn("mask", self_request)
+            self.assertFalse(result["mask_sent"])
+            self.assertEqual(result["changed_grid_cells"], 9)
+            with Image.open(artifact_path(root, "gpt-image-2", ref)) as output:
+                self.assertEqual(output.size, (823, 1011))
+                self.assertEqual({output.getpixel(xy) for xy in ((0, 0), (822, 0), (0, 1010), (822, 1010))},
+                                 {(110, 130, 160)})
 
     def test_prompt_examples_resolve_to_distinct_model_sections(self):
         rules, examples = caption_assets()
