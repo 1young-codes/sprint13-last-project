@@ -4,7 +4,6 @@ from collections import Counter
 from hashlib import sha256
 from html import escape
 from pathlib import Path
-import random
 import shutil
 
 from PIL import Image, ImageOps
@@ -160,23 +159,30 @@ def compare(root, document):
     review = root / "review"
     assets = review / "assets"
     assets.mkdir(parents=True, exist_ok=True)
-    rng = random.Random(document["config"]["seed"])
+    columns_spec = (
+        ("A", "target", "실사 원본"),
+        ("B", "local", "로컬 열화본"),
+        ("C", "gpt-image-2", "GPT-Image 열화본"),
+    )
+    order = {label: source for label, source, _ in columns_spec}
     key, cards = [], []
     for row in document["pairs"]:
-        order = ["target", *BACKENDS]
-        rng.shuffle(order)
         columns = []
         records = {}
-        for label, source in zip("ABC", order):
+        for label, source, name in columns_spec:
             record = record_path(root, source, row["id"])
-            records[label] = read_json(record)["status"] if record.exists() else "missing"
+            if record.exists():
+                records[label] = read_json(record)["status"]
+            else:
+                records[label] = "ready" if artifact_path(root, source, row["id"]).is_file() else "missing"
             slug = f"{row['id']}-{label}"
             zoom = review_thumbnail(root, assets, row, source, f"{slug}-detail.jpg", True)
             full = review_thumbnail(root, assets, row, source, f"{slug}-full.jpg", False)
-            columns.append(f"<div><h3>{label}</h3>{zoom}<details><summary>전체 구도</summary>{full}</details></div>")
+            columns.append(f"<div><h3>{label} · {name}</h3>{zoom}"
+                           f"<details><summary>전체 구도</summary>{full}</details></div>")
         cards.append(f"<article><h2>{escape(row['id'])} · {escape(row['material'])}</h2>"
                      f'<div class="images">{"".join(columns)}</div></article>')
-        key.append({"id": row["id"], "options": dict(zip("ABC", order)), "statuses": records})
+        key.append({"id": row["id"], "options": order, "statuses": records})
     page = """<!doctype html><html lang="ko"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>실사 표면 비교</title>
@@ -187,7 +193,7 @@ h1{font-size:28px}h2{font-size:18px}h3{margin:0 0 8px}article{background:white;b
 summary{margin-top:8px;cursor:pointer}.unavailable{display:block;padding:24px 0;color:#566272}
 </style>
 <h1>실사 표면 비교</h1>
-<p>표면이 렌더링처럼 보이는 정도와 물체·인쇄·빛이 보존된 정도를 각각 평가하세요.</p>
+<p>A 실사 원본 · B 로컬 열화본 · C GPT-Image 열화본</p>
 """
     write_bytes(review / "index.html", (page + "".join(cards) + "</html>\n").encode("utf-8"))
     write_json(review / "comparison-key.json", key)

@@ -1,7 +1,7 @@
 """Prepare, render, caption and export aligned texture-restoration experiments."""
 import argparse
 from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -150,6 +150,21 @@ def mask_for(image, box, protected):
     return mask
 
 
+def texture_seed(ref, trait):
+    return int(digest(f"{SEED}/{ref}/{trait}".encode())[:16], 16)
+
+
+def available_texture(patch, mask, requested, ref, strength):
+    for trait in dict.fromkeys((requested, "uniform", "grain")):
+        try:
+            result = apply_texture(patch, mask, trait, strength, texture_seed(ref, trait))
+        except ValueError:
+            continue
+        if np.any(blend(patch, result, mask) != patch):
+            return trait
+    raise ValueError(f"No usable material texture in the planned region: {ref}")
+
+
 def plan(dataset, root, pilot, image_model, roi_file):
     rows = source_rows(dataset)
     regions = read_json(roi_file) if roi_file else {}
@@ -172,7 +187,7 @@ def plan(dataset, root, pilot, image_model, roi_file):
             raise ValueError("Use a new output directory for a changed recipe")
         return existing
     pairs = []
-    for source in rows:
+    for index, source in enumerate(rows, 1):
         ref = source["ref"]
         with Image.open(dataset / source["relative_path"]) as raw:
             image = ImageOps.exif_transpose(raw).convert("RGB")
@@ -189,6 +204,8 @@ def plan(dataset, root, pilot, image_model, roi_file):
         native = png_bytes(image)
         protected = item.get("protect", []) if item else []
         mask = mask_for(image, box, protected)
+        requested_trait = trait
+        trait = available_texture(np.asarray(image.crop(box)), mask, trait, ref, config["strength"])
         mask_image = Image.new("L", image.size)
         mask_image.paste(Image.fromarray(mask), box)
         mask_bytes = png_bytes(mask_image)
@@ -201,9 +218,12 @@ def plan(dataset, root, pilot, image_model, roi_file):
             "width": image.width, "height": image.height, "box": list(box),
             "family": trait, "level": config["strength"], "roi_source": "manual" if item else "suggested",
             "protected": protected,
+            "requested_family": requested_trait,
             "target_sha256": digest(native), "mask_sha256": digest(mask_bytes),
             "restore": RESTORE[trait] + KEEP,
         })
+        if index % 30 == 0:
+            print(f"plan {index}/{len(rows)}", flush=True)
     document = {"config": config, "pairs": pairs}
     write_json(state, document)
     return document
@@ -221,7 +241,7 @@ def bundle(root, row):
 def open_client():
     from openai import OpenAI
 
-    return OpenAI(max_retries=0, timeout=240.0)
+    return OpenAI(max_retries=2, timeout=240.0)
 
 
 def render_one(root, document, row, backend, client):
@@ -244,7 +264,7 @@ def render_one(root, document, row, backend, client):
         write_json(record, info)
         return info
     if backend == "local":
-        seed = int(digest(f'{SEED}/{key}/{row["family"]}'.encode())[:16], 16)
+        seed = texture_seed(key, row["family"])
         try:
             edited = apply_texture(original, mask, row["family"], row["level"], seed)
         except ValueError as error:
@@ -392,12 +412,16 @@ def execute(root, document, backend, workers, limit):
                 message = f'{type(error).__name__} HTTP {code}' if code else str(error)
                 return {"id": row["id"], "status": "error", "message": message}
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            for result in pool.map(run, rows):
+            jobs = [pool.submit(run, row) for row in rows]
+            for completed, job in enumerate(as_completed(jobs), 1):
+                result = job.result()
                 results[result["status"]] += 1
                 if result["status"] == "error":
                     print(result["id"], result["message"], file=sys.stderr, flush=True)
+                if completed % 20 == 0:
+                    print(f"{backend} {completed}/{len(rows)} {dict(results)}", flush=True)
     print(backend, dict(results), flush=True)
-    return not results["error"]
+    return set(results) <= {"ready", "review"}
 
 
 def main():
@@ -413,7 +437,7 @@ def main():
         action = commands.add_parser(sub)
         action.add_argument("output", type=Path)
         if sub in ("render", "caption"):
-            action.add_argument("--workers", type=int, default=2, choices=(1, 2, 3, 4))
+            action.add_argument("--workers", type=int, default=2, choices=range(1, 33))
             action.add_argument("--limit", type=int)
         if sub == "render":
             action.add_argument("backend", choices=BACKENDS)

@@ -15,7 +15,7 @@ python moss_texture_pairs.py compare "$output"
 python moss_texture_pairs.py export "$output"
 ```
 
-파일럿의 학습 이미지 30장을 음식·음료 15장, 화장품 6장, 생활용품·가전 4장, 일반 상품 3장, 매장 2장으로 고릅니다. 비교 페이지는 `review/index.html`입니다. 왼쪽부터 A·B·C에 원본과 두 열화본을 섞어 배치합니다. 해답은 `review/comparison-key.json`에 있습니다. 표면 변화와 피사체 보존을 각각 평가합니다.
+파일럿의 학습 이미지 30장을 음식·음료 15장, 화장품 6장, 생활용품·가전 4장, 일반 상품 3장, 매장 2장으로 고릅니다. `review/index.html`에서 A는 실사 원본, B는 로컬 열화본, C는 GPT-Image 열화본입니다. 표면 변화와 피사체 보존을 각각 확인합니다.
 
 전체 300장은 같은 명령에서 `--pilot`을 빼고 새 출력 폴더에 생성합니다. 출력 폴더는 고정된 작업 계획과 연결됩니다. 같은 작업을 다시 실행하면 이미 저장한 편집본과 라벨을 재사용합니다. 편집이나 라벨링을 제한하는 `--limit` 옵션도 있습니다. API 편집 모델은 `--image-model`로 지정합니다. 기본값은 `gpt-image-2-2026-04-21`입니다. [Images Edit](https://developers.openai.com/api/reference/python/resources/images/methods/edit) · [모델 종료 일정](https://developers.openai.com/api/docs/deprecations)
 

@@ -1,6 +1,9 @@
+import json
 import sys
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
@@ -9,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from moss_texture_pairs import caption_assets, mask_for
 from surface_texture import apply_texture, blend, region_mask, transport_tile
+from surface_texture_export import compare
 
 
 class SurfaceTextureTest(unittest.TestCase):
@@ -53,6 +57,19 @@ class SurfaceTextureTest(unittest.TestCase):
         self.assertIn("Short:", examples)
         self.assertIn("three-quarter product photograph", examples)
         self.assertNotIn("~~~", examples)
+
+    def test_review_keeps_the_same_labels_for_each_photo(self):
+        rows = [{"id": "one", "material": "wax"}, {"id": "two", "material": "steel"}]
+        with TemporaryDirectory() as folder, patch("surface_texture_export.review_thumbnail", return_value=""):
+            root = Path(folder)
+            compare(root, {"pairs": rows})
+            key = json.loads((root / "review/comparison-key.json").read_text(encoding="utf-8"))
+            html = (root / "review/index.html").read_text(encoding="utf-8")
+        expected = {"A": "target", "B": "local", "C": "gpt-image-2"}
+        self.assertEqual([row["options"] for row in key], [expected, expected])
+        self.assertEqual(html.count("<h3>A · 실사 원본</h3>"), 2)
+        self.assertEqual(html.count("<h3>B · 로컬 열화본</h3>"), 2)
+        self.assertEqual(html.count("<h3>C · GPT-Image 열화본</h3>"), 2)
 
 
 if __name__ == "__main__":
