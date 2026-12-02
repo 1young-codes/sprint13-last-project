@@ -161,10 +161,10 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 
 | 버튼 | 주소 | 보내는 값 | 걸리는 시간 |
 | --- | --- | --- | --- |
-| 사진 다시 만들기 (각도) | `/redo/photo` | `{ "post": "product_photo", "angle": "low_angle" }` | 약 85초 (11/30 실측 84.2초) |
-| 사진 다시 만들기 (활용 예시) | `/redo/photo` | `{ "post": "usage_example" }` | 약 5분 (11/30 실측 291.0초) |
-| 문구 고치기 | `/redo/caption` | `{ "post": "product_photo" }` 또는 `{ "post": "usage_example" }`, 요청이 있으면 `request`도 | 약 10초 (11/30 실측 9.7~10.6초) |
-| 수정 요청 | `/redo/caption` | `{ "post": "both", "request": "문구는 짧게" }` | 약 10초 |
+| 사진 다시 만들기 (각도) | `/redo/photo` | `{ "post": "product_photo", "angle": "low_angle" }` | 약 80초 (12/2 다시 만들기 실측 76.5초) |
+| 사진 다시 만들기 (활용 예시) | `/redo/photo` | `{ "post": "usage_example" }` | 약 5분 (12/2 다시 만들기 실측 291.0초) |
+| 문구 고치기 | `/redo/caption` | `{ "post": "product_photo" }` 또는 `{ "post": "usage_example" }`, 요청이 있으면 `request`도 | 약 13초 (12/2 실측 13.3초) |
+| 수정 요청 | `/redo/caption` | `{ "post": "both", "request": "문구는 짧게" }` | 약 14초 (12/2 실측 13.6초) |
 
 - 시간은 줄을 기다리는 시간을 뺀 값입니다.
 - 대표 사진은 다시 만들 수 없습니다. 보정에는 시드가 없어 다시 해도 같은 사진이 나오고, 보정이 실패해도 원본을 대표 사진으로 쓰므로 실패한 대표 사진도 없습니다(12/2 단비님과 정함).
