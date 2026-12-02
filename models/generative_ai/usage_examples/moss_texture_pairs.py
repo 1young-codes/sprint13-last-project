@@ -1,275 +1,439 @@
-"""Build aligned 1024-area pairs for the MOSS-Image-SFT texture experiment."""
-
+"""Prepare, render, caption and export aligned texture-restoration experiments."""
 import argparse
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
+from io import BytesIO
 import json
-from math import sqrt
+import re
+import sys
 from pathlib import Path, PurePosixPath
+from tempfile import NamedTemporaryFile
 
-import cv2
 import numpy as np
-from PIL import Image, ImageOps, __version__ as pillow_version
+from PIL import Image, ImageOps
 
-SIDE = 1024
+from surface_texture import (
+    apply_texture, blend, png_bytes, region_mask, structure_metrics, suggest_region, transport_tile,
+)
+
+HERE = Path(__file__).resolve().parent
+PROMPTS = HERE / "texture_prompts"
+PROFILES = ("qwen-image-2.1", "flux-3", "moss-image-sft")
+BACKENDS = ("local", "gpt-image-2")
+IMAGE_MODEL = "gpt-image-2-2026-04-21"
+CAPTION_MODEL = "gpt-6-luna"
 SEED = 20261202
-
-# Source-image annotations from the revised collection, in rendered pixels.
-# Each record starts with the preview bounds. Eye: x, y, rx, ry. Flame: x, top, wick, half-width.
-EYES = {
-    "B1-D002": ((10, 60, 400, 300), (127, 138, 9, 7)),
-    "B1-D006": ((491, 2, 277, 416), (598, 326, 12, 14)),
-    "B1-G016": ((850, 76, 400, 267), (973, 292, 11, 9)),
-    "B1-G019": ((10, 520, 400, 300), (136, 662, 17, 13)),
-    "B1-M004": ((491, 462, 277, 416), (560, 639, 9, 7)),
-    "B1-M010": ((911, 462, 277, 416), (1135, 513, 8, 10)),
-    "B1-S001": ((48, 2, 323, 416), (270, 174, 7, 6)),
-    "B1-S004": ((491, 2, 277, 416), (579, 305, 10, 9)),
-    "B2-D003": ((850, 10, 400, 400), (1147, 251, 10, 9)),
-    "B2-G016": ((10, 547, 400, 246), (71, 689, 12, 8)),
-    "B2-T001": ((491, 462, 277, 416), (632, 583, 11, 8)),
-    "B2-V001": ((883, 462, 333, 416), (927, 719, 10, 13)),
+PILOT = {"음식·음료": 15, "화장품": 6, "생활용품·가전": 4, "일반 상품": 3, "매장": 2}
+GLOSS = {"스테인리스", "도자기", "용기", "육류·조리 생선", "음료·얼음"}
+GRAIN = {"면·데님", "직조 케이블", "종이·목재"}
+EDIT = {
+    "uniform": ("Make the existing fine surface relief more even and subtly molded. "
+                "Keep some fine detail and the current sheen."),
+    "gloss": ("Broaden and connect the existing highlight slightly along its existing direction. "
+              "Keep fine relief visible beneath it and retain the material and light color."),
+    "grain": ("Make the spacing and contrast of the existing fine grain slightly more regular. "
+              "Keep the local direction, coarse pattern, and object seams."),
+    "pores": ("Make the existing crumb pores within the bread cut surface slightly more alike in size. "
+              "Keep their centers, the crumb outline, and crust fixed."),
 }
-FLAMES = {
-    "A1-M016": ((25, 2, 370, 416), (215, 116, 161, 10)),
-    "A1-M044": ((430, 10, 400, 400), (605, 144, 202, 13)),
-    "A1-M068": ((911, 2, 277, 416), (1053, 247, 282, 12)),
-    "A1-M070": ((10, 509, 400, 322), (211, 690, 717, 7)),
-    "A1-M071": ((430, 481, 400, 377), (633, 660, 688, 9)),
-    "A1-P014": ((850, 536, 400, 267), (1139, 626, 658, 10)),
-    "A1-U001": ((10, 7, 400, 406), (197, 209, 236, 6)),
-    "A1-U012": ((484, 2, 291, 416), (713, 263, 293, 6)),
+RESTORE = {
+    "uniform": "Restore the naturally uneven fine surface relief.",
+    "gloss": "Restore natural local variation in the strength and width of the reflection.",
+    "grain": "Restore natural variation in the spacing and contrast of the material grain.",
+    "pores": "Restore the natural variation in the size of the existing bread pores.",
 }
-
-PRESERVE = " Keep the subject, framing, colors, light direction, and background unchanged."
-INSTRUCTIONS = {
-    "smooth": "Restore the natural fine texture on the unnaturally smooth surface." + PRESERVE,
-    "repeat": "Remove artificial texture repetition while restoring natural local variation." + PRESERVE,
-    "gloss": "Restore natural surface reflections and fine material texture." + PRESERVE,
-    "eye": "Make the eye of the cooked whole fish look naturally cooked and less glassy." + PRESERVE,
-    "flame": "Restore a small candle flame at the wick and a natural melted wax pool." + PRESERVE,
-    "clean": "Make only necessary changes to naturalize the surface details. Preserve details that already look natural." + PRESERVE,
-}
+KEEP = " Preserve the subject, object geometry, text, camera angle, light direction, shadows, and background."
 
 
-def check_dataset(root):
-    rows = json.loads((root / "검증.json").read_text(encoding="utf-8"))["photos"]
-    if Counter(row["split"] for row in rows) != {"train": 270, "verification": 30}:
-        raise ValueError("Expected the revised 270/30 collection.")
+def digest(data):
+    return sha256(data).hexdigest()
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def recipe_hash(path):
+    return digest(path.read_text(encoding="utf-8").rstrip().encode("utf-8"))
+
+
+def write_bytes(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        temp = Path(tmp.name)
+        try:
+            tmp.write(data)
+        except BaseException:
+            tmp.close()
+            temp.unlink(missing_ok=True)
+            raise
+    try:
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def write_json(path, data):
+    write_bytes(path, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+
+
+def source_rows(dataset):
+    rows = read_json(dataset / "검증.json")["photos"]
+    if Counter(r["split"] for r in rows) != {"train": 270, "verification": 30}:
+        raise ValueError("Expected 270 train and 30 verification sources")
     if len({r["ref"] for r in rows}) != 300 or len({r["sha256"] for r in rows}) != 300:
-        raise ValueError("Duplicate source photograph or ID.")
-    result = []
-    groups = defaultdict(set)
+        raise ValueError("The source manifest contains duplicate images")
+    by_owner = defaultdict(set)
     for row in rows:
-        rel = PurePosixPath(row["relative_path"])
-        expected = "학습용" if row["split"] == "train" else "검증용"
         ref = row["ref"]
         if not ref.isascii() or not ref.replace("-", "").isalnum():
             raise ValueError(f"Invalid photo ID: {ref}")
-        if rel.parts[:1] != (expected,) or ".." in rel.parts:
-            raise ValueError(f"Split path mismatch: {ref}")
-        path = root.joinpath(*rel.parts).resolve()
-        if not path.is_relative_to(root.resolve()) or sha256(path.read_bytes()).hexdigest() != row["sha256"]:
-            raise ValueError(f"Source hash mismatch: {ref}")
-        groups[row["owner_id"]].add(row["split"])
-        result.append((row, path))
-    if any(len(splits) != 1 for splits in groups.values()):
-        raise ValueError("A photo shoot spans both splits.")
-    if {r["ref"] for r, _ in result if r.get("candidate_group")} != EYES.keys() | FLAMES.keys():
-        raise ValueError("The annotated fish and candle photographs do not match this collection.")
-    return sorted(result, key=lambda item: item[0]["ref"])
+        rel = PurePosixPath(row["relative_path"])
+        folder = "학습용" if row["split"] == "train" else "검증용"
+        path = dataset.joinpath(*rel.parts).resolve()
+        if rel.parts[0] != folder or not path.is_relative_to(dataset):
+            raise ValueError(f"Invalid source path: {ref}")
+        if digest(path.read_bytes()) != row["sha256"]:
+            raise ValueError(f"Source changed: {ref}")
+        by_owner[row["owner_id"]].add(row["split"])
+    if any(len(splits) != 1 for splits in by_owner.values()):
+        raise ValueError("A source group spans both dataset splits")
+    return sorted(rows, key=lambda row: row["ref"])
 
 
-def work_pixels(path):
-    with Image.open(path) as image:
-        image = ImageOps.exif_transpose(image)
-        if "A" in image.getbands() or "transparency" in image.info:
-            rgba = image.convert("RGBA")
-            image = Image.alpha_composite(Image.new("RGBA", rgba.size, "white"), rgba)
-        image = image.convert("RGB")
-        scale = min(1, SIDE / sqrt(image.width * image.height))
-        size = tuple(max(16, round(side * scale)) for side in image.size)
-        if size != image.size:
-            image = image.resize(size, Image.Resampling.LANCZOS)
-        return np.asarray(image)
+def select_pilot(rows):
+    # The held-out originals stay out of the prompt and strength pilot.
+    selected = []
+    for category, count in PILOT.items():
+        choices = [r for r in rows if r["split"] == "train" and r["category"] == category]
+        choices.sort(key=lambda r: digest(f'{SEED}/{r["ref"]}'.encode()))
+        if category == "음식·음료":
+            special = next(r for r in choices if r.get("candidate_group") == "B1")
+            choices.remove(special)
+            choices.insert(0, special)
+        if category == "생활용품·가전":
+            special = next(r for r in choices if r.get("candidate_group") == "A1")
+            choices.remove(special)
+            choices.insert(0, special)
+        selected.extend(choices[:count])
+    return selected
 
 
-def ellipse(x, y, cx, cy, rx, ry):
-    radius = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2
-    return np.clip(1 - radius, 0, 1) ** 1.4
+def texture_kind(row):
+    material = row["material"]
+    title = row["title"].casefold()
+    if material == "밥·빵·면" and any(word in title for word in ("sandwich bread", "sourdough", "bread crumb")):
+        return "pores"
+    if material in GRAIN:
+        return "grain"
+    return "gloss" if material in GLOSS else "uniform"
 
 
-def coordinates(annotation, width, height, flame=False):
-    (ox, oy, ow, oh), (x, y, a, b) = annotation
-    if flame:
-        return (x - ox) * width / ow, (y - oy) * height / oh, (a - oy) * height / oh, b * width / ow
-    return (x - ox) * width / ow, (y - oy) * height / oh, a * width / ow, b * height / oh
+def artifact_path(root, kind, ref):
+    return root / "shared" / kind / f"{ref}.png"
 
 
-def texture_edit(pixels, mode, rng):
-    # Suppress fine residuals while protecting strong scene edges.
-    h, w = pixels.shape[:2]
-    x, y = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
-    filtered = cv2.bilateralFilter(pixels, 13, 21.0, 5.5).astype(np.float32)
-    original = pixels.astype(np.float32)
-    residual = original - filtered
-    edge = cv2.magnitude(cv2.Sobel(filtered.mean(2), cv2.CV_32F, 1, 0) / 8,
-                         cv2.Sobel(filtered.mean(2), cv2.CV_32F, 0, 1) / 8)
-    edge_gate = np.clip((21 - edge) / 16, 0, 1)
-    mask = np.zeros((h, w), dtype=np.float32)
-    # Prefer visible texture over a flat or out-of-focus patch.
-    detail = cv2.blur(np.abs(residual).mean(axis=2), (39, 39))
-    for _ in range(3):
-        candidates_x = rng.integers(w // 6, w - w // 6, size=12)
-        candidates_y = rng.integers(h // 6, h - h // 6, size=12)
-        slot = np.argmax(detail[candidates_y, candidates_x] * rng.uniform(.8, 1.2, 12))
-        mask = np.maximum(mask, ellipse(
-            x, y, candidates_x[slot], candidates_y[slot],
-            w * rng.uniform(.13, .25), h * rng.uniform(.10, .21),
-        ))
-    mask *= edge_gate
-    strength = rng.uniform(.64, .94)
-    edit = -strength * residual
-    if mode == "repeat":
-        # Emphasize a recurrent band from the scene's own texture, with a feathered boundary.
-        period = int(rng.integers(9, 23))
-        axis = int(rng.integers(0, 2))
-        edit += np.clip(np.roll(residual, period, axis=axis), -15, 15) * rng.uniform(.55, .85)
-    elif mode == "gloss":
-        # Flatten the brightest mid-size reflections without moving the light source.
-        lum = filtered.mean(axis=2)
-        light = np.clip((lum - np.quantile(lum[mask > .15], .62, method="linear")) / 42, 0, 1)
-        edit += light[:, :, None] * rng.uniform(9, 18)
-    return original + mask[:, :, None] * edit, mask
+def record_path(root, kind, ref):
+    return root / "shared" / kind / f"{ref}.json"
 
 
-def eye_edit(pixels, ref, rng, variant):
-    h, w = pixels.shape[:2]
-    cx, cy, rx, ry = coordinates(EYES[ref], w, h)
-    x, y = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
-    mask = ellipse(x, y, cx, cy, rx, ry)
-    pupil = ellipse(x, y, cx, cy, rx * .67, ry * .66)
-    glint = ellipse(x, y, cx + rng.uniform(-.32, .08) * rx, cy - .24 * ry, rx * .25, ry * .20)
-    original = pixels.astype(np.float32)
-    darkening = .42 + .18 * variant + rng.uniform(-.06, .06)
-    edit = original * (1 - darkening * pupil[..., None]) + (85 + 38 * variant) * glint[..., None]
-    return original + mask[..., None] * (edit - original), mask
+def mask_for(image, box, protected):
+    mask = region_mask(np.asarray(image.crop(box)))
+    left, top, right, bottom = box
+    for boundary in protected:
+        x0, y0, x1, y1 = (round(v * image.size[i % 2]) for i, v in enumerate(boundary))
+        a, b = max(left, x0), max(top, y0)
+        c, d = min(right, x1), min(bottom, y1)
+        if c > a and d > b:
+            mask[b-top:d-top, a-left:c-left] = 0
+    return mask
 
 
-def flame_edit(pixels, ref, rng, variant):
-    h, w = pixels.shape[:2]
-    cx, top, wick, radius = coordinates(FLAMES[ref], w, h, flame=True)
-    length = wick - top
-    x, y = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
-    stretch = rng.uniform(1.45, 1.75) + variant * .23
-    upper = wick - length * stretch
-    old_rgb = pixels.astype(np.float32)
-    source_y = wick - (wick - y) / stretch
-    source_x = x - rng.uniform(-.17, .17) * radius * (wick - y) / max(length, 1)
-    sampled = cv2.remap(pixels, source_x, source_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
-    mask = ellipse(x, y, cx, (upper + wick) / 2, radius * 1.15, (wick - upper) * .58)
-    mask *= np.clip((wick + length * .09 - y) / (length * .20), 0, 1)
-    warmed = np.clip((sampled[:, :, 0].astype(np.float32) - .48 * sampled[:, :, 2] - 76) / 60, 0, 1)
-    mask *= warmed
-    edit = old_rgb + mask[..., None] * (sampled.astype(np.float32) - old_rgb)
-    if variant == 2:
-        # A smaller tongue appears beside the wick, making the melt line appear to burn.
-        side = int(rng.choice([-1, 1]))
-        offset = side * radius * rng.uniform(1.25, 1.6)
-        branch_y = wick - (wick - y) / .68
-        branch_x = x - offset - side * radius * .35 * (wick - y) / length
-        branch_pixels = cv2.remap(pixels, branch_x, branch_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
-        branch = ellipse(x, y, cx + offset, wick - length * .27, radius * .9, length * .47)
-        hot = np.clip((branch_pixels[:, :, 0].astype(np.float32) - 185) / 63, 0, 1)
-        branch *= .92 * hot * (y <= wick + length * .04)
-        edit += branch[..., None] * (branch_pixels.astype(np.float32) - edit)
-        mask = np.maximum(mask, branch)
-    return edit, mask
-
-
-def make_variant(pixels, ref, family, variant):
-    token = sha256(f"{SEED}/{ref}/{family}/{variant}".encode()).digest()
-    rng = np.random.default_rng(int.from_bytes(token[:8], "big"))
-    if family == "clean":
-        return pixels.copy(), np.zeros(pixels.shape[:2], dtype=bool)
-    if family == "eye":
-        distorted, mask = eye_edit(pixels, ref, rng, variant)
-    elif family == "flame":
-        distorted, mask = flame_edit(pixels, ref, rng, variant)
-    else:
-        distorted, mask = texture_edit(pixels, family, rng)
-    support = mask > 0
-    result = np.rint(np.clip(distorted, 0, 255)).astype(np.uint8)
-    result[~support] = pixels[~support]
-    changed = np.any(result != pixels, axis=2)
-    if not changed.any() or changed.mean() > .32 or np.any(changed & ~support):
-        raise ValueError(f"Unexpected pixel change: {ref}/{family}/{variant}.")
-    return result, support
-
-
-def selected_controls(items):
-    targets = [r for r, _ in items if r["split"] == "train" and r.get("candidate_group")]
-    others = [r for r, _ in items if r["split"] == "train" and not r.get("candidate_group")]
-    rank = lambda r: sha256(f"{SEED}/control/{r['ref']}".encode()).digest()
-    controls = [r for group in ("A1", "B1", "B2")
-                for r in sorted((row for row in targets if row["candidate_group"] == group), key=rank)[:2]]
-    for category in sorted({r["category"] for r in others}):
-        controls.extend(sorted((r for r in others if r["category"] == category), key=rank)[:4])
-    return {r["ref"] for r in controls}
-
-
-def build_pairs(dataset, output):
-    rows = check_dataset(dataset)
-    controls = selected_controls(rows)
-    assert len(controls) == 26
-    if output.exists():
-        raise FileExistsError(f"Use a new output folder: {output}")
-    for split in ("train", "verification"):
-        for folder in ("target", "reference", "mask"):
-            (output / split / folder).mkdir(parents=True, exist_ok=True)
-    manifest = []
-    for row, path in rows:
-        ref, split = row["ref"], row["split"]
-        if ref in EYES or ref in FLAMES:
-            family = "eye" if ref in EYES else "flame"
-            schedule = [(family, 1)] if split == "verification" else [(family, 0), (family, 1), (family, 2)]
-        else:
-            choice = int.from_bytes(sha256(f"{SEED}/{ref}".encode()).digest()[:2], "big") % 20
-            family = "smooth" if choice < 14 else "repeat" if choice < 19 else "gloss"
-            schedule = [(family, 0)]
-        if ref in controls:
-            schedule.append(("clean", 0))
-        pixels = work_pixels(path)
-        for family, variant in schedule:
-            sample = f"{ref}-{family}-{variant}"
-            reference, support = make_variant(pixels, ref, family, variant)
-            original = output / split / "target" / f"{sample}.png"
-            condition = output / split / "reference" / f"{sample}.png"
-            mask = output / split / "mask" / f"{sample}.png"
-            Image.fromarray(pixels).save(original, compress_level=2)
-            Image.fromarray(reference).save(condition, compress_level=2)
-            Image.fromarray(support.astype(np.uint8) * 255).save(mask)
-            original.with_suffix(".txt").write_text(INSTRUCTIONS[family], encoding="utf-8")
-            manifest.append({
-                "id": sample, "ref": ref, "split": split, "category": row["category"], "family": family,
-                "level": variant, "sha256": row["sha256"], "width": pixels.shape[1], "height": pixels.shape[0],
-                "mask_fraction": round(float(support.mean()), 6),
-                "changed_fraction": round(float(np.any(reference != pixels, axis=2).mean()), 6),
-            })
-    assert Counter(r["split"] for r in manifest) == {"train": 330, "verification": 30}
-    path = output / "pairs.json"
-    document = {
-        "seed": SEED, "area_side": SIDE, "pairs": manifest,
-        "dependencies": {"opencv": cv2.__version__, "numpy": np.__version__, "pillow": pillow_version},
+def plan(dataset, root, pilot, image_model, roi_file):
+    rows = source_rows(dataset)
+    regions = read_json(roi_file) if roi_file else {}
+    if set(regions) - {r["ref"] for r in rows}:
+        raise ValueError("The ROI file refers to an unknown source")
+    if pilot:
+        rows = select_pilot(rows)
+    version_files = [Path(__file__), HERE / "surface_texture.py", *sorted(PROMPTS.glob("*.md"))]
+    config = {
+        "schema": 3, "pilot": pilot, "seed": SEED,
+        "dataset_sha256": digest((dataset / "검증.json").read_bytes()), "image_model": image_model,
+        "caption_model": CAPTION_MODEL, "image_quality": "high", "strength": .72,
+        "versions": {p.name: recipe_hash(p) for p in version_files},
+        "roi_spec_sha256": recipe_hash(roi_file) if roi_file else None,
     }
-    path.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
-    return manifest
+    state = root / "pairs.json"
+    if state.exists():
+        existing = read_json(state)
+        if existing["config"] != config:
+            raise ValueError("Use a new output directory for a changed recipe")
+        return existing
+    pairs = []
+    for source in rows:
+        ref = source["ref"]
+        with Image.open(dataset / source["relative_path"]) as raw:
+            image = ImageOps.exif_transpose(raw).convert("RGB")
+        item = regions.get(ref)
+        box = suggest_region(image) if item is None else tuple(
+            round(v * image.size[i % 2]) for i, v in enumerate(item["box"])
+        )
+        if not (0 <= box[0] < box[2] <= image.width and 0 <= box[1] < box[3] <= image.height
+                and 32 <= box[2]-box[0] <= 640 and 32 <= box[3]-box[1] <= 640):
+            raise ValueError(f"Invalid native surface region: {ref} {box}")
+        trait = item.get("trait", texture_kind(source)) if item else texture_kind(source)
+        if trait not in EDIT:
+            raise ValueError(f"Unknown texture trait: {trait}")
+        native = png_bytes(image)
+        protected = item.get("protect", []) if item else []
+        mask = mask_for(image, box, protected)
+        mask_image = Image.new("L", image.size)
+        mask_image.paste(Image.fromarray(mask), box)
+        mask_bytes = png_bytes(mask_image)
+        write_bytes(artifact_path(root, "target", ref), native)
+        write_bytes(artifact_path(root, "mask", ref), mask_bytes)
+        pairs.append({
+            "id": ref, "ref": ref, "split": source["split"], "owner_id": source["owner_id"],
+            "category": source["category"], "material": source["material"],
+            "angle": source["angle"], "sha256": source["sha256"],
+            "width": image.width, "height": image.height, "box": list(box),
+            "family": trait, "level": config["strength"], "roi_source": "manual" if item else "suggested",
+            "protected": protected,
+            "target_sha256": digest(native), "mask_sha256": digest(mask_bytes),
+            "restore": RESTORE[trait] + KEEP,
+        })
+    document = {"config": config, "pairs": pairs}
+    write_json(state, document)
+    return document
+
+
+def bundle(root, row):
+    subject = row["id"]
+    original = artifact_path(root, "target", subject).read_bytes()
+    mask = artifact_path(root, "mask", subject).read_bytes()
+    if digest(original) != row["target_sha256"] or digest(mask) != row["mask_sha256"]:
+        raise ValueError(f"Prepared source or mask changed: {subject}")
+    return Image.open(BytesIO(original)), Image.open(BytesIO(mask))
+
+
+def open_client():
+    from openai import OpenAI
+
+    return OpenAI(max_retries=0, timeout=240.0)
+
+
+def render_one(root, document, row, backend, client):
+    key = row["id"]
+    record = record_path(root, backend, key)
+    output = artifact_path(root, backend, key)
+    saved = read_json(record) if record.exists() else None
+    if saved and saved.get("output_sha256") and output.is_file():
+        if saved["output_sha256"] == digest(output.read_bytes()):
+            return saved
+        raise ValueError(f"Saved output changed: {key}")
+    image, mask_image = bundle(root, row)
+    box = tuple(row["box"])
+    original = np.asarray(image.crop(box))
+    mask = np.asarray(mask_image.crop(box))
+    info = {"id": key, "backend": backend, "family": row["family"], "target_sha256": row["target_sha256"],
+            "mask_sha256": row["mask_sha256"]}
+    if (mask > 60).sum() < 64:
+        info.update({"status": "unusable-mask"})
+        write_json(record, info)
+        return info
+    if backend == "local":
+        seed = int(digest(f'{SEED}/{key}/{row["family"]}'.encode())[:16], 16)
+        try:
+            edited = apply_texture(original, mask, row["family"], row["level"], seed)
+        except ValueError as error:
+            info.update({"status": "unusable-surface", "reason": str(error)})
+            write_json(record, info)
+            return info
+        info["seed"] = seed
+    else:
+        import base64
+
+        api_image, api_mask, roi = transport_tile(image, box, mask)
+        width, height = api_image.size
+        template = (PROMPTS / "gpt_image_edit.md").read_text(encoding="utf-8")
+        prompt = template.format(material=row["material"], edit=EDIT[row["family"]])
+        raw_path = artifact_path(root, "gpt-raw", key)
+        raw_info = record_path(root, "gpt-raw", key)
+        if raw_path.is_file() and raw_info.is_file():
+            raw = raw_path.read_bytes()
+            run = read_json(raw_info)
+            if run["raw_sha256"] != digest(raw) or run["prompt"] != prompt:
+                raise ValueError(f"Cached API response changed: {key}")
+        else:
+            response = client.images.edit(
+                model=document["config"]["image_model"], n=1,
+                image=("surface.png", png_bytes(api_image), "image/png"),
+                mask=("mask.png", png_bytes(api_mask), "image/png"),
+                prompt=prompt, size=f"{width}x{height}", quality=document["config"]["image_quality"],
+                output_format="png",
+            )
+            raw = base64.b64decode(response.data[0].b64_json, validate=True)
+            run = {"model": document["config"]["image_model"], "prompt": prompt, "size": [width, height],
+                   "request_id": response._request_id, "raw_sha256": digest(raw)}
+            if response.usage is not None:
+                run["usage"] = response.usage.model_dump()
+            write_bytes(raw_path, raw)
+            write_json(raw_info, run)
+        info.update(run)
+        with Image.open(BytesIO(raw)) as candidate:
+            if candidate.size != (width, height):
+                info.update({"status": "wrong-api-size", "returned_size": candidate.size})
+                write_json(record, info)
+                return info
+            api_output = np.asarray(candidate.convert("RGB"))
+        api_before = np.asarray(api_image)
+        outside = np.asarray(api_mask)[..., 3] != 0
+        info["raw_outside_rms"] = round(float(np.sqrt(np.mean(
+            (api_output[outside].astype(np.float32)-api_before[outside])**2
+        ))), 4)
+        edited = api_output[roi]
+    merged = blend(original, edited, mask)
+    info.update(structure_metrics(original, merged, mask))
+    info["status"] = "ready" if info["rgb_rms"] >= .18 and info["structure_correlation"] >= .70 else "review"
+    assert np.array_equal(merged[mask == 0], original[mask == 0])
+    image.paste(Image.fromarray(merged), box)
+    encoded = png_bytes(image)
+    info["output_sha256"] = digest(encoded)
+    write_bytes(output, encoded)
+    write_json(record, info)
+    return info
+
+
+def caption_assets():
+    rules = (PROMPTS / "caption_rules.md").read_text(encoding="utf-8")
+    sections = {}
+    current = None
+    for line in (PROMPTS / "caption_examples.md").read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            current = line[3:]
+            if current in sections:
+                raise ValueError(f"Duplicate caption example section: {current}")
+            sections[current] = []
+        elif current:
+            sections[current].append(line)
+    if set(sections) != set(PROFILES) or not all(sections.values()):
+        raise ValueError("Caption examples must contain exactly one section per profile")
+    blocks = {name: re.findall(r"^~~~text\n(.*?)^~~~$", "\n".join(lines), re.M | re.S)
+              for name, lines in sections.items()}
+    if any(len(parts) != 1 or not parts[0].strip() for parts in blocks.values()):
+        raise ValueError("Each profile needs one nonempty fenced example block")
+    examples = "\n".join(f"PROFILE {name}\n{blocks[name][0]}" for name in PROFILES)
+    return rules, examples
+
+
+def object_schema(properties):
+    return {"type": "object", "properties": properties, "required": list(properties),
+            "additionalProperties": False}
+
+
+def caption_one(root, document, row, client, rules, examples):
+    import base64
+
+    path = record_path(root, "captions", row["id"])
+    if path.exists():
+        return read_json(path)
+    original, _ = bundle(root, row)
+    original.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
+    image_url = "data:image/png;base64," + base64.b64encode(png_bytes(original)).decode("ascii")
+    word = {"type": "string"}
+    size_fields = object_schema({style: word for style in ("short", "medium", "long")})
+    schema = object_schema({"facts": {"type": "array", "items": word},
+                            PROFILES[0]: word, PROFILES[1]: word, PROFILES[2]: size_fields})
+    response = client.responses.create(
+        model=document["config"]["caption_model"], instructions=rules, reasoning={"effort": "low"},
+        input=[{"role": "user", "content": [
+            {"type": "input_text", "text": examples},
+            {"type": "input_image", "image_url": image_url, "detail": "high"},
+        ]}], text={"format": {"type": "json_schema", "name": "texture_captions",
+                              "strict": True, "schema": schema}},
+    )
+    if response.status != "completed" or not response.output_text:
+        raise ValueError("Luna did not return a caption")
+    captions = json.loads(response.output_text)
+    strings = [captions[k] for k in PROFILES[:2]] + list(captions[PROFILES[2]].values())
+    if len(strings) != 5 or any(not isinstance(t, str) or not t.strip() for t in strings):
+        raise ValueError("Luna returned an empty caption")
+    value = {"id": row["id"], "status": "ready", "target_sha256": row["target_sha256"],
+             "model": response.model, "request_id": response._request_id, "captions": captions}
+    write_json(path, value)
+    return value
+
+
+def verify_recipe(document):
+    for filename, fingerprint in document["config"]["versions"].items():
+        path = (PROMPTS if filename.endswith(".md") else HERE) / filename
+        if recipe_hash(path) != fingerprint:
+            raise ValueError(f"Recipe changed after planning: {filename}")
+
+
+def execute(root, document, backend, workers, limit):
+    from contextlib import nullcontext
+
+    verify_recipe(document)
+    rules, examples = caption_assets() if backend == "captions" else (None, None)
+    rows = document["pairs"][:limit] if limit is not None else document["pairs"]
+    results = Counter()
+    with (nullcontext() if backend == "local" else open_client()) as client:
+        def run(row):
+            try:
+                if backend == "captions":
+                    return caption_one(root, document, row, client, rules, examples)
+                return render_one(root, document, row, backend, client)
+            except Exception as error:
+                # Error bodies may contain request details; retain the retryable status only.
+                code = getattr(error, "status_code", None)
+                message = f'{type(error).__name__} HTTP {code}' if code else str(error)
+                return {"id": row["id"], "status": "error", "message": message}
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for result in pool.map(run, rows):
+                results[result["status"]] += 1
+                if result["status"] == "error":
+                    print(result["id"], result["message"], file=sys.stderr, flush=True)
+    print(backend, dict(results), flush=True)
+    return not results["error"]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    planner = commands.add_parser("plan")
+    planner.add_argument("dataset", type=Path)
+    planner.add_argument("output", type=Path)
+    planner.add_argument("--pilot", action="store_true")
+    planner.add_argument("--image-model", default=IMAGE_MODEL)
+    planner.add_argument("--rois", type=Path, default=PROMPTS / "surface_rois.json")
+    for sub in ("render", "caption", "export", "compare"):
+        action = commands.add_parser(sub)
+        action.add_argument("output", type=Path)
+        if sub in ("render", "caption"):
+            action.add_argument("--workers", type=int, default=2, choices=(1, 2, 3, 4))
+            action.add_argument("--limit", type=int)
+        if sub == "render":
+            action.add_argument("backend", choices=BACKENDS)
+    args = parser.parse_args()
+    root = args.output.resolve()
+    if args.command == "plan":
+        document = plan(args.dataset.resolve(), root, args.pilot, args.image_model, args.rois)
+        print(f"Planned {len(document['pairs'])} native-resolution source photos")
+        return 0
+    document = read_json(root / "pairs.json")
+    if args.command in ("export", "compare"):
+        from surface_texture_export import compare, export
+
+        (export if args.command == "export" else compare)(root, document)
+        return 0
+    if args.limit is not None and args.limit < 1:
+        parser.error("--limit must be positive")
+    target = args.backend if args.command == "render" else "captions"
+    return 0 if execute(root, document, target, args.workers, args.limit) else 1
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("dataset", type=Path)
-    parser.add_argument("output", type=Path)
-    args = parser.parse_args()
-    records = build_pairs(args.dataset.resolve(), args.output.resolve())
-    print(Counter((r["split"], r["family"]) for r in records))
+    raise SystemExit(main())
