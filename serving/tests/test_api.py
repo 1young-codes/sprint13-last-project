@@ -540,3 +540,82 @@ def test_redo_photo_bad_request_is_422(client, body):
 
 def test_redo_unknown_job_is_404(client):
     assert redo(client, "nope", post="product_photo").status_code == 404
+
+
+def rewrite(client, job_id, **body):
+    return client.post(f"/jobs/{job_id}/redo/caption", json=body)
+
+
+@pytest.fixture
+def rewriter(monkeypatch):
+    calls = []
+
+    def fake(product_name, unit, price_krw, usage_example, notes="", *, target, revision_request="",
+             current_captions=None):
+        calls.append({"target": target, "request": revision_request, "current": current_captions})
+        fields = {"product_photo": ["product_caption"], "usage_example": ["usage_caption"]}.get(
+            target, ["product_caption", "usage_caption"])
+        return {field: f"새 {field}" for field in fields}
+
+    monkeypatch.setattr(api, "rewrite_product_captions", fake)
+    monkeypatch.setattr(api, "generate_hashtags", lambda *a: {"product_photo": ["#새"], "usage_example": ["#새활용"]})
+    return calls
+
+
+def test_rewrite_one_post_changes_only_its_caption_and_hashtags(client, rewriter):
+    first = wait_done(client, post(client).json()["job_id"])
+    job_id = first["job_id"]
+    assert rewrite(client, job_id, post="usage_example", request="  짧게  ").status_code == 202
+    body = wait_done(client, job_id)
+    assert rewriter == [{"target": "usage_example", "request": "짧게",
+                         "current": {"product_caption": "참도미 소개", "usage_caption": "회, 구이 활용"}}]
+    assert body["usage_example"]["caption"] == "새 usage_caption" and body["usage_example"]["hashtags"] == ["#새활용"]
+    assert body["product_photo"] == first["product_photo"]
+    assert body["redo_error"] is None
+
+
+def test_rewrite_both_changes_both_posts(client, rewriter):
+    job_id = ready_job(client)
+    rewrite(client, job_id, post="both")
+    body = wait_done(client, job_id)
+    assert rewriter[0]["target"] == "both" and rewriter[0]["request"] == ""
+    assert body["product_photo"]["caption"] == "새 product_caption" and body["product_photo"]["hashtags"] == ["#새"]
+    assert body["usage_example"]["caption"] == "새 usage_caption" and body["usage_example"]["hashtags"] == ["#새활용"]
+
+
+def test_rewrite_after_first_caption_failure_writes_fresh_and_clears_reason(client, rewriter, monkeypatch):
+    def broken(**fields):
+        raise RuntimeError("가짜 실패")
+
+    monkeypatch.setattr(api, "generate_product_captions", broken)
+    job_id = wait_done(client, post(client).json()["job_id"])["job_id"]
+    rewrite(client, job_id, post="both")
+    body = wait_done(client, job_id)
+    assert rewriter[0]["current"] == {}  # 빈 문구는 넘기지 않아 새로 쓴다
+    assert body["product_photo"]["error"] is None and body["usage_example"]["error"] is None
+
+
+def test_rewrite_failure_keeps_old_captions(client, monkeypatch):
+    def broken(*a, **k):
+        raise ValueError("가짜 실패")
+
+    monkeypatch.setattr(api, "rewrite_product_captions", broken)
+    first = wait_done(client, post(client).json()["job_id"])
+    rewrite(client, first["job_id"], post="product_photo")
+    body = wait_done(client, first["job_id"])
+    assert body["status"] == "ready" and body["redo_error"] == api.REDO_CAPTION_FAILED
+    assert body["product_photo"] == first["product_photo"] and body["usage_example"] == first["usage_example"]
+
+
+@pytest.mark.parametrize("body, detail", [
+    ({}, "어느 문구를 다시 쓸지 알 수 없습니다."),
+    ({"post": "other"}, "어느 문구를 다시 쓸지 알 수 없습니다."),
+    ({"post": "both", "request": "가" * 201}, "요청은 200자 이하로 적어 주세요."),
+])
+def test_rewrite_bad_request_is_422(client, body, detail):
+    r = rewrite(client, ready_job(client), **body)
+    assert r.status_code == 422 and r.json() == {"detail": detail}
+
+
+def test_rewrite_unknown_job_is_404(client):
+    assert rewrite(client, "nope", post="both").status_code == 404
