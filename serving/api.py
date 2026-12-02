@@ -27,7 +27,7 @@ from PIL import Image, ImageOps
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from models.generative_ai.llm.hashtags import generate_hashtags  # noqa: E402
-from models.generative_ai.llm.product_captions import generate_product_captions  # noqa: E402
+from models.generative_ai.llm.product_captions import generate_product_captions, rewrite_product_captions  # noqa: E402
 from models.generative_ai.llm.usage_suggestions import generate_usage_suggestions_with_reasons  # noqa: E402
 from instagram_photo import delete_from_instagram_bucket, upload_for_instagram  # noqa: E402
 from instagram_publish import InstagramError, publish_photo  # noqa: E402
@@ -43,6 +43,8 @@ CAPTION_FAILED = "문구를 만들지 못했습니다. 다시 시도해 주세�
 USAGE_FAILED = "활용 예시 사진을 만들지 못했습니다."
 USAGE_TIMEOUT = 600  # 모델 불러오기 약 51초 + 한 장 약 66초(민기님 기록) + 문장 인코딩. 넘으면 멈추고 실패로 둔다
 REDO_PHOTO_FAILED = "사진을 다시 만들지 못했습니다. 이전 사진은 그대로입니다."
+REDO_CAPTION_FAILED = "문구를 다시 쓰지 못했습니다. 이전 문구는 그대로입니다."
+MAX_REQUEST = 200
 PUBLISH_FAILED = "인스타그램에 올리지 못했습니다. 다시 시도해 주세요."
 POSTS = ("product_photo", "usage_example")
 
@@ -263,6 +265,28 @@ def redo_photo(job_id: str, post: str, angle: str | None, n: int) -> None:
             shots[i] = {"angle": angle, "image_url": file_url(job_id, name), "error": None}
 
 
+def redo_caption(job_id: str, post: str, request: str) -> None:
+    """고른 게시글의 문구를 다시 쓰고, 문구가 바뀐 게시글의 해시태그만 바꾼다. 실패하면 예외를 올리고 이전 문구는 그대로 둔다."""
+    job = jobs[job_id]
+    job["stage"] = "texts"
+    posts = {"product_photo": job["product_photo"], "usage_example": job["usage_example"]}
+    keys = {"product_photo": "product_caption", "usage_example": "usage_caption"}
+    current = {keys[p]: posts[p]["caption"] for p in POSTS if posts[p]["caption"]}  # 처음에 못 만든 문구(빈 문자열)는 새로 쓴다
+    started = time.perf_counter()
+    captions = {**current, **rewrite_product_captions(
+        **job["fields"], target=post, revision_request=request, current_captions=current)}
+    log.info("%s 문구 다시 쓰기 %.1f초", job_id, time.perf_counter() - started)
+    tags = generate_hashtags(job["fields"]["product_name"], job["fields"]["usage_example"],
+                             captions.get("product_caption", ""), captions.get("usage_caption", ""))
+    with lock:
+        for p in POSTS if post == "both" else (post,):
+            target = posts[p]
+            target["caption"], target["hashtags"] = captions[keys[p]], tags[p]
+            if target["error"] == CAPTION_FAILED:  # 처음 문구 실패 이유를 지운다. 활용 예시 사진이 없으면 그 이유를 남긴다
+                no_photo = p == "usage_example" and job["usage_photo"] and target["image_url"] is None
+                target["error"] = USAGE_FAILED if no_photo else None
+
+
 def worker() -> None:
     global running
     while True:
@@ -410,6 +434,23 @@ def create_app() -> FastAPI:
             job.update(status="queued", redo_error=None)
             waiting.append(job_id)
         work.put((job_id, lambda: redo_photo(job_id, post, shot, n), REDO_PHOTO_FAILED))
+        return {"job_id": job_id}
+
+    @app.post("/jobs/{job_id}/redo/caption", status_code=202)
+    def redo_caption_request(job_id: str, post: str = Body("", embed=True), request: str = Body("", embed=True)):
+        with lock:
+            job = jobs.get(job_id)
+            if job is None:
+                raise HTTPException(status_code=404, detail="없는 작업 번호입니다.")
+            if post not in (*POSTS, "both"):
+                bad("어느 문구를 다시 쓸지 알 수 없습니다.")
+            if len(request.strip()) > MAX_REQUEST:
+                bad(f"요청은 {MAX_REQUEST}자 이하로 적어 주세요.")
+            if job["status"] != "ready":
+                raise HTTPException(status_code=409, detail="지금 만드는 중이라 끝난 뒤에 다시 만들 수 있습니다.")
+            job.update(status="queued", redo_error=None)  # 문구만 쓸 때도 같은 작업의 값을 동시에 바꾸지 않게 같은 줄에 선다
+            waiting.append(job_id)
+        work.put((job_id, lambda: redo_caption(job_id, post, request.strip()), REDO_CAPTION_FAILED))
         return {"job_id": job_id}
 
     @app.post("/jobs/{job_id}/publish")
