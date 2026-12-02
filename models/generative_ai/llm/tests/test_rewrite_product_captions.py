@@ -50,6 +50,62 @@ class RewriteProductCaptionsTest(unittest.TestCase):
             "current_captions": current,
         })
 
+    def test_removes_price_from_draft_and_rewritten_product_caption(self):
+        body = "제철 도미입니다."
+        price = "1kg당 25,000원"
+        for model_caption in (body, f"{body}\n{price}", f"{body}\n{price}\n\n{price}\n"):
+            with self.subTest(model_caption=model_caption):
+                draft = f"{body}\n{price}"
+                self.set_response(product_caption=model_caption)
+
+                result = rewrite_product_captions(
+                    *self.product, target="product_photo", current_captions={"product_caption": draft}
+                )
+
+                self.assertEqual(result, {"product_caption": f"{body}\n{price}"})
+                request = json.loads(self.create.call_args.kwargs["input"])
+                self.assertEqual(request["current_captions"], {"product_caption": body})
+
+    def test_preserves_drafts_without_exact_trailing_price_line(self):
+        for body in (
+            "제철 도미입니다.",
+            "제철 도미입니다.\n1kg당 25,000원\n당일 조업했습니다.",
+            "제철 도미입니다.\n예상 가격은 1kg당 25,000원입니다.",
+        ):
+            with self.subTest(body=body):
+                self.set_response(product_caption=body)
+
+                result = rewrite_product_captions(
+                    *self.product, target="product_photo", current_captions={"product_caption": body}
+                )
+
+                request = json.loads(self.create.call_args.kwargs["input"])
+                self.assertEqual(request["current_captions"], {"product_caption": body})
+                self.assertEqual(result["product_caption"], f"{body}\n1kg당 25,000원")
+
+    def test_rewrites_both_with_price_line_only_on_product_caption(self):
+        product_body = "당일 조업한 도미입니다."
+        usage_body = "따뜻한 도미찜을 내어 보세요."
+        price = "한 마리당 25,000원"
+        stored_product = f"{product_body}\r\n{price}"
+        current = {"product_caption": stored_product, "usage_caption": usage_body}
+        self.set_response(product_caption=stored_product, usage_caption=usage_body)
+
+        result = rewrite_product_captions(
+            "도미", "한 마리", 25000, "도미찜", target="both", current_captions=current
+        )
+
+        self.assertEqual(result, {"product_caption": f"{product_body}\n{price}", "usage_caption": usage_body})
+        request = json.loads(self.create.call_args.kwargs["input"])
+        self.assertEqual(request["current_captions"], {"product_caption": product_body, "usage_caption": usage_body})
+        self.assertEqual(current["product_caption"], stored_product)
+
+    def test_rejects_product_response_containing_only_price(self):
+        self.set_response(product_caption="1kg당 25,000원")
+
+        with self.assertRaisesRegex(ValueError, "product_caption"):
+            rewrite_product_captions(*self.product, target="product_photo")
+
     def test_rewrites_both_with_one_common_revision(self):
         self.set_response(product_caption="제철 도미입니다.", usage_caption="저녁에는 도미찜을 내어 보세요.")
         result = rewrite_product_captions(*self.product, target="both", revision_request="담백한 말투로")

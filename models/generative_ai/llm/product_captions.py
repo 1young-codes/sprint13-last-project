@@ -31,7 +31,8 @@ def generate_product_captions(
     """판매자가 입력한 상품 정보로 한국어 상품 소개와 활용 원고를 생성합니다."""
     data = _product_data(product_name, unit, price_krw, usage_example, notes)
     captions = _request_captions(data, PROMPT_PATH.read_text(encoding="utf-8"), CAPTION_PROPERTIES)
-    captions["product_caption"] = _append_price(captions["product_caption"], unit.strip(), price_krw)
+    price_line = _format_price_line(unit.strip(), price_krw)
+    captions["product_caption"] = _append_price(captions["product_caption"], price_line)
     return captions
 
 
@@ -64,11 +65,16 @@ def rewrite_product_captions(
         raise ValueError("current_captions에는 기존 원고를 문자열로 넣어야 합니다.")
 
     data = _product_data(product_name, unit, price_krw, usage_example, notes)
+    price_line = _format_price_line(unit.strip(), price_krw)
+    drafts = {key: value.strip() for key, value in (current_captions or {}).items() if value.strip()}
+    if "product_caption" in drafts:
+        body = _strip_trailing_price(drafts.pop("product_caption"), price_line)
+        if body:
+            drafts["product_caption"] = body
     data.update(
         target=target,
         revision_request=revision_request.strip(),
-        current_captions={key: value.strip() for key, value in (current_captions or {}).items()
-                          if value.strip()},
+        current_captions=drafts,
     )
     properties = {field: CAPTION_PROPERTIES[field] for field in REWRITE_FIELDS[target]}
     instructions = (
@@ -88,7 +94,10 @@ def rewrite_product_captions(
         if not confirmed_uses or any(item not in generated_use for item in confirmed_uses):
             raise ValueError("usage_caption에 확정한 활용 예시가 필요합니다.")
     if "product_caption" in captions:
-        captions["product_caption"] = _append_price(captions["product_caption"], unit.strip(), price_krw)
+        body = _strip_trailing_price(captions["product_caption"], price_line)
+        if not body.strip():
+            raise ValueError("product_caption에 비어 있지 않은 문구가 필요합니다.")
+        captions["product_caption"] = _append_price(body, price_line)
     return captions
 
 
@@ -116,9 +125,21 @@ def _product_data(
     }
 
 
-def _append_price(caption: str, unit: str, price_krw: int) -> str:
+def _format_price_line(unit: str, price_krw: int) -> str:
     display_unit = "1kg" if unit == "kg" else unit
-    return f"{caption.rstrip()}\n{display_unit}당 {price_krw:,}원"
+    return f"{display_unit}당 {price_krw:,}원"
+
+
+def _append_price(caption: str, price_line: str) -> str:
+    return f"{caption.rstrip()}\n{price_line}"
+
+
+def _strip_trailing_price(caption: str, price_line: str) -> str:
+    while True:
+        body, _, last_line = caption.rstrip().rpartition("\n")
+        if last_line != price_line:
+            return caption
+        caption = body.rstrip()
 
 
 def _request_captions(data: dict, instructions: str, properties: dict) -> dict[str, str]:
