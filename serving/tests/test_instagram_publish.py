@@ -70,6 +70,35 @@ def test_never_finished_stops_before_publishing(monkeypatch):
     assert all("media_publish" not in c[1] for c in calls)
 
 
+def test_carousel_makes_children_then_bundle_then_publishes(monkeypatch):
+    calls = fake_graph(monkeypatch, [
+        {"id": "a"}, {"id": "b"}, {"status_code": "FINISHED"}, {"status_code": "IN_PROGRESS"}, {"status_code": "FINISHED"},
+        {"id": "box"}, {"status_code": "FINISHED"}, {"id": "m1"}, {"permalink": "https://www.instagram.com/p/abc/"}])
+    result = ig.publish_carousel(["https://h.example/1.jpg", "https://h.example/2.jpg"], "문구\n\n#태그")
+    assert result == {"media_id": "m1", "permalink": "https://www.instagram.com/p/abc/"}
+    # 낱장에는 글을 붙이지 않고, 묶음에만 붙인다
+    assert calls[0] == ("POST", "111/media", {"image_url": "https://h.example/1.jpg", "is_carousel_item": "true"})
+    assert calls[1] == ("POST", "111/media", {"image_url": "https://h.example/2.jpg", "is_carousel_item": "true"})
+    assert calls[5] == ("POST", "111/media", {"media_type": "CAROUSEL", "children": "a,b", "caption": "문구\n\n#태그"})
+    assert [c[1] for c in calls] == ["111/media", "111/media", "a", "b", "b", "111/media", "box", "111/media_publish", "m1"]
+    assert calls[7] == ("POST", "111/media_publish", {"creation_id": "box"})
+
+
+def test_carousel_child_error_stops_before_bundle_and_publishing(monkeypatch):
+    calls = fake_graph(monkeypatch, [{"id": "a"}, {"id": "b"}, {"status_code": "FINISHED"}, {"status_code": "ERROR"}])
+    with pytest.raises(ig.InstagramError, match="ERROR"):
+        ig.publish_carousel(["https://h.example/1.jpg", "https://h.example/2.jpg"], "문구")
+    assert all("media_publish" not in c[1] and c[2].get("media_type") != "CAROUSEL" for c in calls)
+
+
+@pytest.mark.parametrize("count", [1, ig.MAX_PHOTOS + 1])
+def test_carousel_needs_two_to_ten_photos(monkeypatch, count):
+    calls = fake_graph(monkeypatch, [])
+    with pytest.raises(ig.InstagramError, match="2장에서 10장"):
+        ig.publish_carousel([f"https://h.example/{i}.jpg" for i in range(count)], "문구")
+    assert calls == []
+
+
 @pytest.mark.parametrize("missing", ["INSTAGRAM_ACCESS_TOKEN", "INSTAGRAM_USER_ID"])
 def test_missing_setting_does_not_call_instagram(monkeypatch, missing):
     monkeypatch.delenv(missing)
