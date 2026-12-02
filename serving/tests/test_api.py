@@ -258,11 +258,13 @@ def ready_job(client):
 @pytest.fixture
 def instagram(monkeypatch):
     """버킷과 인스타그램을 실제로 부르지 않게 가짜로 바꾸고, 부른 내용을 모은다. error를 넣으면 게시가 그 이유로 실패한다."""
-    calls = {"upload": [], "publish": [], "delete": [], "error": None}
+    calls = {"upload": [], "publish": [], "carousel": [], "delete": [], "error": None}
 
     def upload(path):
         calls["upload"].append(Path(path))
-        return "https://h.example/x.jpg"
+        # 각도 사진만 파일 이름으로 구별되는 주소를 주고, 나머지는 예전 테스트와 같은 주소를 준다
+        name = Path(path).stem if Path(path).stem.startswith("angle_") else "x"
+        return f"https://h.example/{name}.jpg"
 
     def publish(url, caption):
         if calls["error"]:
@@ -270,8 +272,15 @@ def instagram(monkeypatch):
         calls["publish"].append((url, caption))
         return {"media_id": "m1", "permalink": "https://www.instagram.com/p/abc/"}
 
+    def carousel(urls, caption):
+        if calls["error"]:
+            raise calls["error"]
+        calls["carousel"].append((list(urls), caption))
+        return {"media_id": "m2", "permalink": "https://www.instagram.com/p/many/"}
+
     monkeypatch.setattr(api, "upload_for_instagram", upload)
     monkeypatch.setattr(api, "publish_photo", publish)
+    monkeypatch.setattr(api, "publish_carousel", carousel)
     monkeypatch.setattr(api, "delete_from_instagram_bucket", lambda url: calls["delete"].append(url))
     return calls
 
@@ -284,6 +293,75 @@ def test_publish_uploads_main_photo_with_caption_and_hashtags(client, instagram)
     assert instagram["upload"] == [api.OUTPUT_DIR / job_id / "product_photo.png"]
     assert instagram["publish"] == [("https://h.example/x.jpg", "참도미 소개\n\n#참도미")]
     assert instagram["delete"] == ["https://h.example/x.jpg"]  # 게시 뒤 버킷에서 지운다
+
+
+def angles_job(client, angles=("low_angle", "wide_angle", "tilt_up")):
+    """각도 사진이 있는 작업. 가짜 각도 모델은 wide_angle만 실패한다."""
+    return wait_done(client, post(client, angles=list(angles)).json()["job_id"])["job_id"]
+
+
+def test_publish_with_angles_posts_main_photo_first_then_angles_in_made_order(client, instagram):
+    job_id = angles_job(client)
+    # 화면이 보낸 순서와 달라도, 만든 순서(화면에 보이는 순서)대로 올린다
+    r = client.post(f"/jobs/{job_id}/publish", json={"post": "product_photo", "angles": ["tilt_up", "low_angle"]})
+    assert r.status_code == 200
+    assert r.json() == {"post": "product_photo", "media_id": "m2", "permalink": "https://www.instagram.com/p/many/"}
+    folder = api.OUTPUT_DIR / job_id
+    assert instagram["upload"] == [folder / "product_photo.png", folder / "angle_low_angle.png", folder / "angle_tilt_up.png"]
+    urls = ["https://h.example/x.jpg", "https://h.example/angle_low_angle.jpg", "https://h.example/angle_tilt_up.jpg"]
+    assert instagram["carousel"] == [(urls, "참도미 소개\n\n#참도미")] and instagram["publish"] == []
+    assert instagram["delete"] == urls  # 올린 사진을 모두 버킷에서 지운다
+    # 여러 장으로 올린 뒤에도 같은 게시글을 다시 올릴 수 없다
+    assert client.post(f"/jobs/{job_id}/publish", json={"post": "product_photo"}).status_code == 409
+
+
+@pytest.mark.parametrize("angles", [None, []])
+def test_publish_without_angles_still_posts_one_photo(client, instagram, angles):
+    job_id = angles_job(client)
+    body = {"post": "product_photo"} if angles is None else {"post": "product_photo", "angles": angles}
+    assert client.post(f"/jobs/{job_id}/publish", json=body).status_code == 200
+    assert instagram["upload"] == [api.OUTPUT_DIR / job_id / "product_photo.png"]
+    assert len(instagram["publish"]) == 1 and instagram["carousel"] == []
+
+
+@pytest.mark.parametrize("body, status, detail", [
+    ({"post": "product_photo", "angles": ["dutch_angle"]}, 422, "이 게시글에 없는 각도입니다."),  # 이 작업에서 안 고른 각도
+    ({"post": "product_photo", "angles": ["low_angle", "low_angle"]}, 422, "같은 각도를 두 번 고를 수 없습니다."),
+    ({"post": "usage_example", "angles": ["low_angle"]}, 422, "각도 사진은 제품 소개 게시글에만 있습니다."),
+    ({"post": "product_photo", "angles": ["wide_angle"]}, 409, "만들지 못한 각도 사진은 올릴 수 없습니다."),
+])
+def test_publish_with_bad_angles_is_refused_before_uploading(client, instagram, body, status, detail):
+    job_id = angles_job(client)
+    r = client.post(f"/jobs/{job_id}/publish", json=body)
+    assert r.status_code == status and r.json() == {"detail": detail}
+    assert instagram["upload"] == []
+    # 거절된 뒤에는 "올리는 중" 표시가 남지 않아서 바로 다시 올릴 수 있다
+    assert client.post(f"/jobs/{job_id}/publish", json={"post": "product_photo"}).status_code == 200
+
+
+def test_publish_carousel_failure_cleans_every_photo_and_allows_retry(client, instagram):
+    job_id = angles_job(client)
+    instagram["error"] = api.InstagramError("인스타그램이 게시를 받지 않았습니다. (오류 번호 36003)")
+    body = {"post": "product_photo", "angles": ["low_angle"]}
+    r = client.post(f"/jobs/{job_id}/publish", json=body)
+    assert r.status_code == 502 and r.json() == {"detail": "인스타그램이 게시를 받지 않았습니다. (오류 번호 36003)"}
+    assert instagram["delete"] == ["https://h.example/x.jpg", "https://h.example/angle_low_angle.jpg"]
+    instagram["error"] = None
+    assert client.post(f"/jobs/{job_id}/publish", json=body).status_code == 200
+
+
+def test_publish_upload_failure_midway_cleans_what_was_uploaded(client, instagram, monkeypatch):
+    job_id = angles_job(client)
+
+    def upload(path):
+        if Path(path).stem != "product_photo":
+            raise RuntimeError("gcloud 내부 오류")
+        return "https://h.example/x.jpg"
+
+    monkeypatch.setattr(api, "upload_for_instagram", upload)
+    r = client.post(f"/jobs/{job_id}/publish", json={"post": "product_photo", "angles": ["low_angle"]})
+    assert r.status_code == 502 and r.json() == {"detail": api.PUBLISH_FAILED}
+    assert instagram["delete"] == ["https://h.example/x.jpg"] and instagram["carousel"] == []
 
 
 def test_publish_twice_is_refused(client, instagram):
@@ -462,3 +540,82 @@ def test_redo_photo_bad_request_is_422(client, body):
 
 def test_redo_unknown_job_is_404(client):
     assert redo(client, "nope", post="product_photo").status_code == 404
+
+
+def rewrite(client, job_id, **body):
+    return client.post(f"/jobs/{job_id}/redo/caption", json=body)
+
+
+@pytest.fixture
+def rewriter(monkeypatch):
+    calls = []
+
+    def fake(product_name, unit, price_krw, usage_example, notes="", *, target, revision_request="",
+             current_captions=None):
+        calls.append({"target": target, "request": revision_request, "current": current_captions})
+        fields = {"product_photo": ["product_caption"], "usage_example": ["usage_caption"]}.get(
+            target, ["product_caption", "usage_caption"])
+        return {field: f"새 {field}" for field in fields}
+
+    monkeypatch.setattr(api, "rewrite_product_captions", fake)
+    monkeypatch.setattr(api, "generate_hashtags", lambda *a: {"product_photo": ["#새"], "usage_example": ["#새활용"]})
+    return calls
+
+
+def test_rewrite_one_post_changes_only_its_caption_and_hashtags(client, rewriter):
+    first = wait_done(client, post(client).json()["job_id"])
+    job_id = first["job_id"]
+    assert rewrite(client, job_id, post="usage_example", request="  짧게  ").status_code == 202
+    body = wait_done(client, job_id)
+    assert rewriter == [{"target": "usage_example", "request": "짧게",
+                         "current": {"product_caption": "참도미 소개", "usage_caption": "회, 구이 활용"}}]
+    assert body["usage_example"]["caption"] == "새 usage_caption" and body["usage_example"]["hashtags"] == ["#새활용"]
+    assert body["product_photo"] == first["product_photo"]
+    assert body["redo_error"] is None
+
+
+def test_rewrite_both_changes_both_posts(client, rewriter):
+    job_id = ready_job(client)
+    rewrite(client, job_id, post="both")
+    body = wait_done(client, job_id)
+    assert rewriter[0]["target"] == "both" and rewriter[0]["request"] == ""
+    assert body["product_photo"]["caption"] == "새 product_caption" and body["product_photo"]["hashtags"] == ["#새"]
+    assert body["usage_example"]["caption"] == "새 usage_caption" and body["usage_example"]["hashtags"] == ["#새활용"]
+
+
+def test_rewrite_after_first_caption_failure_writes_fresh_and_clears_reason(client, rewriter, monkeypatch):
+    def broken(**fields):
+        raise RuntimeError("가짜 실패")
+
+    monkeypatch.setattr(api, "generate_product_captions", broken)
+    job_id = wait_done(client, post(client).json()["job_id"])["job_id"]
+    rewrite(client, job_id, post="both")
+    body = wait_done(client, job_id)
+    assert rewriter[0]["current"] == {}  # 빈 문구는 넘기지 않아 새로 쓴다
+    assert body["product_photo"]["error"] is None and body["usage_example"]["error"] is None
+
+
+def test_rewrite_failure_keeps_old_captions(client, monkeypatch):
+    def broken(*a, **k):
+        raise ValueError("가짜 실패")
+
+    monkeypatch.setattr(api, "rewrite_product_captions", broken)
+    first = wait_done(client, post(client).json()["job_id"])
+    rewrite(client, first["job_id"], post="product_photo")
+    body = wait_done(client, first["job_id"])
+    assert body["status"] == "ready" and body["redo_error"] == api.REDO_CAPTION_FAILED
+    assert body["product_photo"] == first["product_photo"] and body["usage_example"] == first["usage_example"]
+
+
+@pytest.mark.parametrize("body, detail", [
+    ({}, "어느 문구를 다시 쓸지 알 수 없습니다."),
+    ({"post": "other"}, "어느 문구를 다시 쓸지 알 수 없습니다."),
+    ({"post": "both", "request": "가" * 201}, "요청은 200자 이하로 적어 주세요."),
+])
+def test_rewrite_bad_request_is_422(client, body, detail):
+    r = rewrite(client, ready_job(client), **body)
+    assert r.status_code == 422 and r.json() == {"detail": detail}
+
+
+def test_rewrite_unknown_job_is_404(client):
+    assert rewrite(client, "nope", post="both").status_code == 404

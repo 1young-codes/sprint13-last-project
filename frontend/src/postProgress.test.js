@@ -37,8 +37,19 @@ test('완료: 실패한 각도와 체크를 끈 사진은 게시할 사진에서
   assert.equal(all.waiting, false)
   assert.deepEqual(all.chosen.map((slide) => slide.key), ['original', 'low_angle'])
 
+  assert.deepEqual(all.publishAngles, ['low_angle']) // 실패한 각도는 보내지 않는다
+  assert.equal(postProgress(job, ['low_angle']).publishAngles.length, 0) // 체크를 끄면 대표 사진 한 장만
+
   const withoutOriginal = postProgress(job, ['original'])
   assert.deepEqual(withoutOriginal.chosen.map((slide) => slide.key), ['low_angle'])
+})
+
+test('사진이 10장을 넘으면 게시할 수 없다고 알린다', () => {
+  const angles = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8', 'a9', 'a10']
+  const product = { image_url: '/o.png', angle_images: angles.map((angle) => ({ angle, image_url: `/${angle}.png`, error: null })) }
+  const job = { status: 'ready', angles, product_photo: product, usage_example: {} }
+  assert.equal(postProgress(job).tooMany, true) // 대표 1장 + 각도 10장 = 11장
+  assert.equal(postProgress(job, ['a10']).tooMany, false)
 })
 
 test('대표 사진이 아직 없으면 게시할 사진도 없다', () => {

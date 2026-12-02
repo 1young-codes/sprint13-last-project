@@ -27,10 +27,10 @@ from PIL import Image, ImageOps
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from models.generative_ai.llm.hashtags import generate_hashtags  # noqa: E402
-from models.generative_ai.llm.product_captions import generate_product_captions  # noqa: E402
+from models.generative_ai.llm.product_captions import generate_product_captions, rewrite_product_captions  # noqa: E402
 from models.generative_ai.llm.usage_suggestions import generate_usage_suggestions_with_reasons  # noqa: E402
 from instagram_photo import delete_from_instagram_bucket, upload_for_instagram  # noqa: E402
-from instagram_publish import InstagramError, publish_photo  # noqa: E402
+from instagram_publish import MAX_PHOTOS, InstagramError, publish_carousel, publish_photo  # noqa: E402
 
 PRESETS_FILE = ROOT / "models/generative_ai/camera_angle_presets/angle_presets.toml"
 OUTPUT_DIR = Path(os.environ.get("API_OUTPUT_DIR", "/data/outputs/jobs"))
@@ -43,6 +43,8 @@ CAPTION_FAILED = "문구를 만들지 못했습니다. 다시 시도해 주세�
 USAGE_FAILED = "활용 예시 사진을 만들지 못했습니다."
 USAGE_TIMEOUT = 600  # 모델 불러오기 약 51초 + 한 장 약 66초(민기님 기록) + 문장 인코딩. 넘으면 멈추고 실패로 둔다
 REDO_PHOTO_FAILED = "사진을 다시 만들지 못했습니다. 이전 사진은 그대로입니다."
+REDO_CAPTION_FAILED = "문구를 다시 쓰지 못했습니다. 이전 문구는 그대로입니다."
+MAX_REQUEST = 200
 PUBLISH_FAILED = "인스타그램에 올리지 못했습니다. 다시 시도해 주세요."
 POSTS = ("product_photo", "usage_example")
 
@@ -263,6 +265,28 @@ def redo_photo(job_id: str, post: str, angle: str | None, n: int) -> None:
             shots[i] = {"angle": angle, "image_url": file_url(job_id, name), "error": None}
 
 
+def redo_caption(job_id: str, post: str, request: str) -> None:
+    """고른 게시글의 문구를 다시 쓰고, 문구가 바뀐 게시글의 해시태그만 바꾼다. 실패하면 예외를 올리고 이전 문구는 그대로 둔다."""
+    job = jobs[job_id]
+    job["stage"] = "texts"
+    posts = {"product_photo": job["product_photo"], "usage_example": job["usage_example"]}
+    keys = {"product_photo": "product_caption", "usage_example": "usage_caption"}
+    current = {keys[p]: posts[p]["caption"] for p in POSTS if posts[p]["caption"]}  # 처음에 못 만든 문구(빈 문자열)는 새로 쓴다
+    started = time.perf_counter()
+    captions = {**current, **rewrite_product_captions(
+        **job["fields"], target=post, revision_request=request, current_captions=current)}
+    log.info("%s 문구 다시 쓰기 %.1f초", job_id, time.perf_counter() - started)
+    tags = generate_hashtags(job["fields"]["product_name"], job["fields"]["usage_example"],
+                             captions.get("product_caption", ""), captions.get("usage_caption", ""))
+    with lock:
+        for p in POSTS if post == "both" else (post,):
+            target = posts[p]
+            target["caption"], target["hashtags"] = captions[keys[p]], tags[p]
+            if target["error"] == CAPTION_FAILED:  # 처음 문구 실패 이유를 지운다. 활용 예시 사진이 없으면 그 이유를 남긴다
+                no_photo = p == "usage_example" and job["usage_photo"] and target["image_url"] is None
+                target["error"] = USAGE_FAILED if no_photo else None
+
+
 def worker() -> None:
     global running
     while True:
@@ -412,11 +436,35 @@ def create_app() -> FastAPI:
         work.put((job_id, lambda: redo_photo(job_id, post, shot, n), REDO_PHOTO_FAILED))
         return {"job_id": job_id}
 
+    @app.post("/jobs/{job_id}/redo/caption", status_code=202)
+    def redo_caption_request(job_id: str, post: str = Body("", embed=True), request: str = Body("", embed=True)):
+        with lock:
+            job = jobs.get(job_id)
+            if job is None:
+                raise HTTPException(status_code=404, detail="없는 작업 번호입니다.")
+            if post not in (*POSTS, "both"):
+                bad("어느 문구를 다시 쓸지 알 수 없습니다.")
+            if len(request.strip()) > MAX_REQUEST:
+                bad(f"요청은 {MAX_REQUEST}자 이하로 적어 주세요.")
+            if job["status"] != "ready":
+                raise HTTPException(status_code=409, detail="지금 만드는 중이라 끝난 뒤에 다시 만들 수 있습니다.")
+            job.update(status="queued", redo_error=None)  # 문구만 쓸 때도 같은 작업의 값을 동시에 바꾸지 않게 같은 줄에 선다
+            waiting.append(job_id)
+        work.put((job_id, lambda: redo_caption(job_id, post, request.strip()), REDO_CAPTION_FAILED))
+        return {"job_id": job_id}
+
     @app.post("/jobs/{job_id}/publish")
-    def publish(job_id: str, post: str = Body("", embed=True)):
-        """게시글 하나를 인스타그램에 올린다. 첫 버전은 그 게시글의 대표 사진 한 장만 올린다."""
+    def publish(job_id: str, post: str = Body("", embed=True), angles: list[str] | None = Body(None, embed=True)):
+        """게시글 하나를 인스타그램에 올린다. angles를 주면 대표 사진 뒤에 그 각도 사진을 붙여 여러 장으로 올린다."""
         if post not in POSTS:
             bad("어느 게시글을 올릴지 알 수 없습니다.")
+        angles = angles or []
+        if angles and post != "product_photo":
+            bad("각도 사진은 제품 소개 게시글에만 있습니다.")
+        if len(set(angles)) != len(angles):
+            bad("같은 각도를 두 번 고를 수 없습니다.")
+        if len(angles) > MAX_PHOTOS - 1:
+            bad(f"사진은 게시글 하나에 {MAX_PHOTOS}장까지 올릴 수 있습니다.")
 
         def refuse(message: str):
             raise HTTPException(status_code=409, detail=message)
@@ -430,16 +478,25 @@ def create_app() -> FastAPI:
             item = job[post]
             if item["error"] or not item["image_url"] or not item["caption"]:
                 refuse("사진이나 문구가 없는 게시글은 올릴 수 없습니다.")
+            shots = {shot["angle"]: shot for shot in item.get("angle_images", [])}
+            for angle in angles:
+                if angle not in shots:
+                    bad("이 게시글에 없는 각도입니다.")
+                if not shots[angle]["image_url"]:
+                    refuse("만들지 못한 각도 사진은 올릴 수 없습니다.")
             if post in job["published"]:  # 버튼을 두 번 눌러도 같은 글이 두 번 올라가지 않게 한다
                 refuse("이미 인스타그램에 올렸거나 올리는 중인 게시글입니다.")
             job["published"][post] = None  # 올리는 중
-            photo = OUTPUT_DIR / job_id / item["image_url"].rsplit("/", 1)[-1]
+            # 대표 사진이 첫 장이고, 각도 사진은 화면에 보이는 순서(만든 순서)대로 붙인다
+            names = [item["image_url"]] + [shots[angle]["image_url"] for angle in shots if angle in angles]
+            photos = [OUTPUT_DIR / job_id / name.rsplit("/", 1)[-1] for name in names]
             caption = "\n\n".join(part for part in (item["caption"], " ".join(item["hashtags"])) if part)
 
-        url = None
+        urls = []
         try:
-            url = upload_for_instagram(photo)
-            result = publish_photo(url, caption)
+            for photo in photos:
+                urls.append(upload_for_instagram(photo))
+            result = publish_photo(urls[0], caption) if len(urls) == 1 else publish_carousel(urls, caption)
         except Exception as e:
             log.exception("%s %s 게시 실패", job_id, post)
             with lock:
@@ -447,14 +504,14 @@ def create_app() -> FastAPI:
             detail = str(e) if isinstance(e, InstagramError) else PUBLISH_FAILED
             raise HTTPException(status_code=502, detail=detail) from None
         finally:
-            if url:  # Meta가 사진을 가져간 뒤라 버킷에서 바로 지운다. 못 지워도 주소는 1시간 뒤에 닫힌다
+            for url in urls:  # Meta가 사진을 가져간 뒤라 버킷에서 바로 지운다. 못 지워도 주소는 1시간 뒤에 닫힌다
                 try:
                     delete_from_instagram_bucket(url)
                 except Exception:
                     log.exception("%s 버킷 사진을 지우지 못했습니다", job_id)
         with lock:
             job["published"][post] = result
-        log.info("%s %s 게시 %s", job_id, post, result["permalink"])
+        log.info("%s %s 게시 (사진 %d장) %s", job_id, post, len(urls), result["permalink"])
         return {"post": post, **result}
 
     @app.get("/presets")
