@@ -91,6 +91,34 @@ class RewriteProductCaptionsTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "확정한 활용 예시"):
                         rewrite_product_captions(*self.product, target=target)
 
+    def test_accepts_all_confirmed_uses_in_natural_prose(self):
+        for target in ("usage_example", "both"):
+            for uses, caption in (
+                ("회, 구이", "회로 즐기거나 노릇하게 구이로 올려 보세요."),
+                ("회·초밥", "회와 초밥으로 즐겨 보세요."),
+                ("회，，도미 찜、", "도미찜과 회로 즐겨 보세요."),
+            ):
+                with self.subTest(target=target, uses=uses):
+                    self.set_response(product_caption="제철 도미입니다.", usage_caption=caption)
+
+                    result = rewrite_product_captions("도미", "kg", 25000, uses, target=target)
+
+                    self.assertEqual(result["usage_caption"], caption)
+                    self.assertEqual(json.loads(self.create.call_args.kwargs["input"])["usage_example"], uses)
+                    expected_keys = {"usage_caption"} if target == "usage_example" else {
+                        "product_caption", "usage_caption"
+                    }
+                    self.assertEqual(set(result), expected_keys)
+
+    def test_rejects_partial_or_empty_confirmed_use_list(self):
+        for target in ("usage_example", "both"):
+            for uses in ("회, 구이", "회·초밥", ",， 、·"):
+                with self.subTest(target=target, uses=uses):
+                    self.set_response(product_caption="제철 도미입니다.", usage_caption="회로 즐겨 보세요.")
+
+                    with self.assertRaisesRegex(ValueError, "확정한 활용 예시"):
+                        rewrite_product_captions("도미", "kg", 25000, uses, target=target)
+
     def test_propagates_model_call_failure(self):
         error = OpenAIError("model unavailable")
         self.create.side_effect = error

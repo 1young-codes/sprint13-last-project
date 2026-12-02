@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from pathlib import Path
 
 from openai import OpenAI
@@ -78,9 +79,13 @@ def rewrite_product_captions(
     generated = _request_captions(data, instructions, properties)
     captions = {field: generated[field] for field in properties}
     if "usage_caption" in captions:
-        confirmed_use = "".join(data["usage_example"].split())
+        confirmed_uses = [
+            "".join(item.split())
+            for item in re.split(r"[,，、·]", data["usage_example"])
+            if item.strip()
+        ]
         generated_use = "".join(captions["usage_caption"].split())
-        if confirmed_use not in generated_use:
+        if not confirmed_uses or any(item not in generated_use for item in confirmed_uses):
             raise ValueError("usage_caption에 확정한 활용 예시가 필요합니다.")
     if "product_caption" in captions:
         captions["product_caption"] = _append_price(captions["product_caption"], unit.strip(), price_krw)
