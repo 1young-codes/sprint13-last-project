@@ -82,7 +82,7 @@ export default function ResultStep({ job, storeName, excluded, onToggle, onBack,
       {ready && (
         <p className="hint">
           게시를 누르면 팀 시연용 인스타그램 계정에 올라갑니다. 제품 소개는 대표 사진과 체크한 각도 사진이 옆으로 넘겨 보는 게시글 하나로 올라갑니다
-          {chosen.length > 1 && ` (${chosen.length}장)`}. 인스타그램은 모든 사진을 첫 장 비율에 맞춰 자릅니다.
+          {chosen.length > 1 && ` (${chosen.length}장)`}.
           {USE_SAMPLE && ' (예시 결과에서는 실제로 올리지 않습니다.)'}
         </p>
       )}
