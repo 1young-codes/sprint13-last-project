@@ -1,5 +1,14 @@
-import { useEffect, useState } from 'react'
-import { createPostJob, getPostJob, getUsageSuggestions, POLL_MS, publishPost } from '../api/postApi.js'
+import { useEffect, useRef, useState } from 'react'
+import {
+  createPostJob,
+  getPostJob,
+  getUsageSuggestions,
+  POLL_MS,
+  publishPost,
+  redoPhoto,
+  reviseCaptions,
+  rewriteCaption,
+} from '../api/postApi.js'
 import { publishPosts } from '../api/feedApi.js'
 import { EMPTY_FORM, missingFields, parsePrice, toggleUsage } from '../postForm.js'
 import { postProgress } from '../postProgress.js'
@@ -29,6 +38,9 @@ export function useCreatePost({ onPublished } = {}) {
   const [publishing, setPublishing] = useState(false)
   const [publishError, setPublishError] = useState('') // 인스타그램에 올리지 못했을 때 서버가 준 한국어 문장
   const [published, setPublished] = useState(null) // { product, usage } 각 게시글을 인스타그램에 올린 결과
+  const [redoing, setRedoing] = useState(null) // 다시 만드는 중인 것 { kind: 'photo' | 'caption' | 'revise', post, angle }
+  const [redoError, setRedoError] = useState('') // 다시 만들기를 서버가 거절했을 때의 한국어 문장
+  const redoSending = useRef(false) // 다시 만들기 요청의 답을 기다리는 중인지
   const [found, setFound] = useState({ name: '', list: [] }) // 어떤 품목으로 받은 활용 예시 후보인지
 
   // 사진이 바뀌면 미리보기 주소를 새로 만들고, 이전 주소는 정리한다.
@@ -95,6 +107,8 @@ export function useCreatePost({ onPublished } = {}) {
       })
       setJob({ jobId, status: 'queued', angles, startedAt: Date.now() }) // startedAt: 지난 시간을 보여 주려고
       setExcluded([])
+      setRedoing(null) // 새 게시글을 만들 때 이전 다시 만들기 안내가 남지 않게 (원영님 #53 리뷰)
+      setRedoError('')
       setStep(1)
     } catch (error) {
       setSubmitError(error.message)
@@ -144,6 +158,45 @@ export function useCreatePost({ onPublished } = {}) {
     }
   }
 
+  // 다시 만들기: 서버에 부탁하고, 받아 주면 작업을 다시 running으로 두어 2초마다 묻기를 다시 시작한다.
+  // 서버는 다시 만드는 부분만 비우고, 끝나면 ready로 돌아간다.
+  // 버튼을 빠르게 두 번 누르면 두 번째 요청이 409로 거절되어 빨간 안내가 남는다. 답을 기다리는 동안은 다시 보내지 않는다.
+  async function requestRedo(call, info) {
+    if (redoSending.current) return
+    redoSending.current = true
+    setRedoError('')
+    try {
+      const result = await call()
+      if (!result.ok) {
+        setRedoError(result.message)
+        return
+      }
+      setRedoing(info)
+      setJob((prev) => ({ ...prev, status: 'running', startedAt: Date.now() }))
+    } finally {
+      redoSending.current = false
+    }
+  }
+
+  // slideKey: 제품 소개는 각도 id, 활용 예시는 'usage'. 대표 사진('original')은 다시 만들 수 없다(#48)
+  function redoPhotoOf(slideKey) {
+    if (slideKey === 'original') return Promise.resolve()
+    const info = slideKey === 'usage'
+      ? { kind: 'photo', post: 'usage_example', angle: null }
+      : { kind: 'photo', post: 'product_photo', angle: slideKey }
+    return requestRedo(() => redoPhoto(job.jobId, info), info)
+  }
+
+  function rewriteCaptionOf(post, request) {
+    const info = { kind: 'caption', post, request }
+    return requestRedo(() => rewriteCaption(job.jobId, info), info)
+  }
+
+  function reviseBoth(request) {
+    const info = { kind: 'revise', request }
+    return requestRedo(() => reviseCaptions(job.jobId, request), info)
+  }
+
   function restart() {
     changePhoto(null)
     setForm(EMPTY_FORM)
@@ -152,6 +205,8 @@ export function useCreatePost({ onPublished } = {}) {
     setExcluded([])
     setPublishError('')
     setPublished(null)
+    setRedoing(null)
+    setRedoError('')
     setStep(0)
   }
 
@@ -184,6 +239,12 @@ export function useCreatePost({ onPublished } = {}) {
     publish,
     lockedSlides: LOCKED_SLIDES,
     published,
+    // 다시 만들기 (작업이 다시 ready가 되면 redoing은 null로 보인다)
+    redoing: job && (job.status === 'queued' || job.status === 'running') ? redoing : null,
+    redoError,
+    redoPhoto: redoPhotoOf,
+    rewriteCaption: rewriteCaptionOf,
+    reviseCaptions: reviseBoth,
     // ③ 게시
     restart,
   }

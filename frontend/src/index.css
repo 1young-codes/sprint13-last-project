@@ -444,6 +444,21 @@ input[type='text'] {
   cursor: pointer;
 }
 
+.rewrite {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.rewrite input {
+  flex: 1 1 220px;
+}
+
+.redo-hint {
+  margin: 6px 0 0;
+}
+
 .status-text {
   display: grid;
   gap: 2px;

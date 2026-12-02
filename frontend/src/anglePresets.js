@@ -30,6 +30,22 @@ export const USAGE_PHOTO_SECONDS = 285
 // 각도 한 장에 더해지는 시간(초). 실측 약 84초. 모델을 내렸다 올리는 시간은 요청마다 한 번이라 위 시간에 이미 들어 있다.
 export const SECONDS_PER_ANGLE = 85
 
+// 다시 만들기에 걸리는 대략적인 시간(초). 12/2 실제 서버: 각도 76.5초, 활용 예시 사진 291초,
+// 문구 13.3~13.6초(해시태그 포함). 줄을 기다리는 시간은 뺀 값이다.
+export function redoSeconds({ kind, post }) {
+  if (kind !== 'photo') return 15
+  if (post === 'usage_example') return USAGE_PHOTO_SECONDS
+  return SECONDS_PER_ANGLE
+}
+
+// 걸리는 시간을 "약 15초", "약 1분 30초", "약 5분"처럼 쓴다
+export function formatDuration(seconds) {
+  if (seconds < 60) return `약 ${Math.round(seconds)}초`
+  const minutes = Math.floor(seconds / 60)
+  const rest = Math.round((seconds % 60) / 10) * 10
+  return rest >= 30 && minutes < 3 ? `약 ${minutes}분 30초` : `약 ${Math.round(seconds / 60)}분`
+}
+
 // 고른 각도 수로 예상 시간을 "약 N분"으로 알려준다. 분은 반올림한다(305초 → 약 5분, 390초 → 약 7분).
 //   usagePhoto: 활용 예시 사진을 만드는지. 만들기 전(입력 화면)에는 알 수 없어서 만든다고 본다.
 export function estimateMinutes(angleCount, { usagePhoto = true } = {}) {

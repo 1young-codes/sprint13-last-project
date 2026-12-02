@@ -15,7 +15,7 @@ export default function Start({ onConnect, onShowGuide, connecting }) {
         </button>
         <p className="note">
           <span aria-hidden="true">🔒</span>
-          인스타그램의 공식 로그인 화면으로 이동합니다. 이 서비스는 아이디와 비밀번호를 받거나 저장하지 않습니다.
+          지금은 시연용으로, 누르면 팀 시연 계정에 연결된 것처럼 보여 줍니다. 이 서비스는 아이디와 비밀번호를 받거나 저장하지 않습니다.
         </p>
       </div>
 

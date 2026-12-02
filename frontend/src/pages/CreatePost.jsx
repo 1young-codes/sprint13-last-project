@@ -11,7 +11,7 @@ import PublishedStep from './createPost/PublishedStep.jsx'
 //   storeBio: 가게 프로필의 한 줄 소개, feed: 게시한 게시글 목록, onPublished(feed): 게시해서 피드가 바뀌었을 때, onGoTo(tab): 다른 탭으로
 export default function CreatePost({ storeName, storeBio, feed = [], onPublished, onGoTo }) {
   const post = useCreatePost({ onPublished })
-  const { step, job, excluded, toggleSlide, backToInput, publishing, publishError, publish, lockedSlides, published, restart } = post
+  const { step, job, excluded, toggleSlide, backToInput, publishing, publishError, publish, lockedSlides, published, restart, redoing, redoError, redoPhoto, rewriteCaption, reviseCaptions } = post
 
   return (
     <section className="page">
@@ -30,6 +30,11 @@ export default function CreatePost({ storeName, storeBio, feed = [], onPublished
           publishError={publishError}
           lockedSlides={lockedSlides}
           onPublish={publish}
+          redoing={redoing}
+          redoError={redoError}
+          onRedoPhoto={redoPhoto}
+          onRewrite={rewriteCaption}
+          onRevise={reviseCaptions}
         />
       )}
 

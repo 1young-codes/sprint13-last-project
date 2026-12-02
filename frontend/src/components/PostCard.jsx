@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { postSlides } from '../postSlides.js'
+import { formatDuration, redoSeconds } from '../anglePresets.js'
 
 // 인스타그램 PC 화면처럼 왼쪽 사진, 오른쪽 문구로 보여주는 게시글 카드.
 // kind: 'product'(제품 소개) 또는 'usage'(활용 예시)
@@ -7,12 +8,33 @@ import { postSlides } from '../postSlides.js'
 // 제품 소개는 사진 여러 장을 옆으로 넘겨 보고(캐러셀), 어색한 사진은 체크를 꺼서 뺀다.
 //   pendingAngles: 아직 만드는 중인 각도 id 목록, excluded: 뺀 사진 key 목록, onToggle(key)
 //   locked: 뺄 수 없는 사진 key 목록 (인스타그램에 올라가는 대표 사진)
+// 다시 만들기 (없으면 버튼이 꺼져 있다):
+//   canRedo: 지금 다시 만들 수 있는지 (다 만들어졌고 게시 중이 아닐 때)
+//   canRedoPhoto: 사진을 다시 만들 수 있는지 (활용 예시 사진을 안 만드는 서버면 활용 예시는 false)
+//   onRedoPhoto(slideKey): 지금 보고 있는 사진 다시 만들기. 활용 예시는 'usage'
+//     대표 사진은 다시 만들 수 없다(#48): 보정에 시드가 없어 같은 사진이 나오고, 보정이 실패해도 원본을 쓴다.
+//   onRewrite(request): 이 게시글 문구 고치기
+//   redoingKey: 다시 만드는 중인 사진 key, redoingCaption: 이 게시글 문구를 다시 쓰는 중인지
 const LABELS = {
   product: { badge: '제품 소개', empty: '[보정된 제품 사진]' },
   usage: { badge: '활용 예시', empty: '[제품 활용 예시 사진]' },
 }
 
-export default function PostCard({ kind, storeName, result, pendingAngles = [], excluded = [], locked = [], onToggle }) {
+export default function PostCard({
+  kind,
+  storeName,
+  result,
+  pendingAngles = [],
+  excluded = [],
+  locked = [],
+  onToggle,
+  canRedo = false,
+  canRedoPhoto = true,
+  onRedoPhoto,
+  onRewrite,
+  redoingKey = null,
+  redoingCaption = false,
+}) {
   const label = LABELS[kind]
   const slides = postSlides(result, pendingAngles)
   const [index, setIndex] = useState(0)
@@ -20,11 +42,30 @@ export default function PostCard({ kind, storeName, result, pendingAngles = [], 
   const slide = slides[current]
   const many = slides.length > 1
   const included = !excluded.includes(slide.key)
+  const [editing, setEditing] = useState(false) // 문구 고치기 칸을 열었는지
+  const [request, setRequest] = useState('')
+  const photoKey = kind === 'usage' ? 'usage' : slide.key
+  const isMainPhoto = photoKey === 'original'
+  const photoReady = canRedo && canRedoPhoto && !isMainPhoto && !slide.pending
+  const photoTime = formatDuration(
+    redoSeconds({ kind: 'photo', post: kind === 'usage' ? 'usage_example' : 'product_photo', angle: slide.key === 'original' ? null : slide.key }),
+  )
+
+  function rewrite(event) {
+    event.preventDefault()
+    onRewrite?.(request.trim())
+    setEditing(false)
+    setRequest('')
+  }
 
   return (
     <article className="post">
       <div className="post-photo">
-        <SlideView slide={slide} empty={label.empty} dimmed={many && slide.url && !included} />
+        <SlideView
+          slide={slide.key === redoingKey ? { ...slide, pending: true, redo: true, label: kind === 'usage' ? '활용 예시' : slide.key === 'original' ? '대표' : slide.label } : slide}
+          empty={label.empty}
+          dimmed={many && slide.url && !included}
+        />
 
         {many && (
           <>
@@ -83,8 +124,12 @@ export default function PostCard({ kind, storeName, result, pendingAngles = [], 
           <p className="error">{result.error}</p>
         ) : (
           <div className="post-text">
-            {result.caption ? <p>{result.caption}</p> : <p className="hint">문구를 만드는 중입니다…</p>}
-            {result.hashtags?.length > 0 && <p className="tags">{result.hashtags.join(' ')}</p>}
+            {redoingCaption || !result.caption ? (
+              <p className="hint">{redoingCaption ? '문구를 다시 쓰는 중입니다…' : '문구를 만드는 중입니다…'}</p>
+            ) : (
+              <p>{result.caption}</p>
+            )}
+            {!redoingCaption && result.hashtags?.length > 0 && <p className="tags">{result.hashtags.join(' ')}</p>}
           </div>
         )}
         <div className="post-icons" aria-hidden="true">
@@ -92,17 +137,52 @@ export default function PostCard({ kind, storeName, result, pendingAngles = [], 
           <span>💬</span>
           <span className="right">🔖</span>
         </div>
+        {editing && (
+          <form className="rewrite" onSubmit={rewrite}>
+            <input
+              type="text"
+              aria-label="문구를 어떻게 고칠까요"
+              placeholder="예: 더 짧게, 더 친근하게 (비우면 같은 조건으로 다시 써요)"
+              value={request}
+              onChange={(event) => setRequest(event.target.value)}
+              autoFocus
+            />
+            <button type="submit" className="primary">다시 쓰기</button>
+            <button type="button" className="secondary" onClick={() => setEditing(false)}>취소</button>
+          </form>
+        )}
         <div className="post-actions">
-          <button type="button" className="secondary" disabled title="이미지 생성 기능과 연결한 뒤 쓸 수 있습니다">
+          <button
+            type="button"
+            className="secondary"
+            disabled={!photoReady || !onRedoPhoto}
+            title={photoTitle({ canRedo, canRedoPhoto, isMainPhoto, photoTime })}
+            onClick={() => onRedoPhoto?.(photoKey)}
+          >
             사진 다시 만들기
           </button>
-          <button type="button" className="secondary" disabled title="문구 생성 기능과 연결한 뒤 쓸 수 있습니다">
+          <button
+            type="button"
+            className="secondary"
+            disabled={!canRedo || !onRewrite || editing}
+            title={canRedo ? '이 게시글 문구와 해시태그를 다시 씁니다 (약 15초)' : '다 만들어진 뒤에 쓸 수 있습니다'}
+            onClick={() => setEditing(true)}
+          >
             문구 고치기
           </button>
         </div>
+        {photoReady && <p className="hint redo-hint">사진 다시 만들기는 지금 보고 있는 사진만 다시 만들어요 ({photoTime}).</p>}
+        {canRedo && isMainPhoto && many && <p className="hint redo-hint">대표 사진은 다시 만들 수 없어요. 사진을 넘겨서 각도 사진을 다시 만들 수 있어요.</p>}
       </div>
     </article>
   )
+}
+
+// 사진 다시 만들기 버튼에 마우스를 올리면 나오는 설명
+function photoTitle({ canRedo, canRedoPhoto, isMainPhoto, photoTime }) {
+  if (!canRedoPhoto) return '지금 서버는 활용 예시 사진을 만들지 않습니다'
+  if (isMainPhoto) return '대표 사진은 다시 만들어도 같은 사진이 나와서 다시 만들 수 없습니다'
+  return canRedo ? `지금 보고 있는 사진을 다시 만듭니다 (${photoTime})` : '다 만들어진 뒤에 쓸 수 있습니다'
 }
 
 function SlideView({ slide, empty, dimmed }) {
@@ -110,7 +190,7 @@ function SlideView({ slide, empty, dimmed }) {
     return (
       <span className="slide-wait">
         <span className="spinner" aria-hidden="true" />
-        {slide.label} 사진을 만드는 중입니다
+        {slide.label} 사진을 {slide.redo ? '다시 ' : ''}만드는 중입니다
       </span>
     )
   }

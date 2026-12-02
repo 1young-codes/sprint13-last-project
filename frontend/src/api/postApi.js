@@ -145,7 +145,7 @@ function getSampleJob(jobId) {
     const stage = done < job.angles.length ? 'angles' : 'texts'
     return { ...base, status: 'running', stage, queue_position: null, product_photo: product, usage_example: null }
   }
-  return {
+  const result = {
     ...base,
     status: 'ready',
     queue_position: null,
@@ -157,6 +157,40 @@ function getSampleJob(jobId) {
       error: null,
     },
   }
+  return applySampleRedo(job, result)
+}
+
+// 예시 결과의 다시 만들기: 끝난 다시 만들기는 결과에 덮어쓰고, 진행 중이면 서버처럼 그 부분만 비우고 running으로 둔다.
+function applySampleRedo(job, result) {
+  const edits = job.edits ?? {}
+  if (job.redo && Date.now() >= job.redo.doneAt) {
+    const { kind, post, angle, request } = job.redo
+    const version = (edits.version ?? 1) + 1
+    if (kind === 'photo') edits[photoKey(post, angle)] = version
+    const posts = kind === 'revise' ? ['product_photo', 'usage_example'] : kind === 'caption' ? [post] : []
+    for (const name of posts) edits[`caption:${name}`] = request ? `[다시 쓴 문구 · ${request}]` : '[다시 쓴 문구]'
+    job.edits = { ...edits, version }
+    job.redo = null
+  }
+  const out = structuredClone(result)
+  const e = job.edits ?? {}
+  const withVersion = (url, key) => (url && e[key] ? `${url}#v${e[key]}` : url)
+  out.product_photo.image_url = withVersion(out.product_photo.image_url, photoKey('product_photo', null))
+  out.product_photo.angle_images = out.product_photo.angle_images.map((item) => ({ ...item, image_url: withVersion(item.image_url, photoKey('product_photo', item.angle)) }))
+  for (const name of ['product_photo', 'usage_example']) {
+    if (e[`caption:${name}`]) out[name].caption = `${e[`caption:${name}`]} ${out[name].caption.replace(/^\[다시 쓴 문구[^\]]*\] /, '')}`
+  }
+  if (!job.redo) return out
+
+  // 서버처럼 다시 만드는 동안에도 이전 결과는 그대로 두고, 상태와 단계만 바꾼다
+  const { kind, post, angle } = job.redo
+  out.status = 'running'
+  out.stage = kind !== 'photo' ? 'texts' : post === 'usage_example' ? 'usage_photo' : angle ? 'angles' : 'retouch'
+  return out
+}
+
+function photoKey(post, angle) {
+  return `photo:${post}:${angle ?? ''}`
 }
 
 // ---- 활용 예시 추천 (문서의 GET /usage-suggestions) ----
@@ -254,4 +288,56 @@ function publishSample(jobId, post, angles = []) {
       else resolve({ ok: true, permalink: null })
     }, SAMPLE_PUBLISH_MS * (1 + angles.length))
   })
+}
+
+// ---- 다시 만들기 (사진 다시 만들기, 문구 고치기, 수정 요청) ----
+// 이미 만든 작업(job_id)의 일부만 다시 만든다. 화면은 다시 만드는 동안 지금처럼 2초마다 상태를 묻는다.
+// 주소와 값은 docs/api-spec.md "다시 만들기"(#43)를 따른다. 다시 만드는 동안에도 이전 결과는 그대로 들어 있고,
+// 실패하면 이전 결과를 두고 작업의 redo_error에 이유가 온다.
+//   돌려주는 값: { ok: true } 또는 { ok: false, status, message }. 예외를 내지 않는다.
+
+const SAMPLE_REDO_MS = { photo: 1500, caption: 1000, revise: 1200 }
+
+// 사진 다시 만들기. post: 'product_photo' | 'usage_example', angle: 각도 id (제품 소개일 때 꼭 필요, 대표 사진은 다시 만들 수 없다)
+export function redoPhoto(jobId, { post, angle = null }) {
+  const body = post === 'usage_example' ? { post } : { post, angle }
+  return sendRedo(jobId, 'redo/photo', body, { kind: 'photo', post, angle })
+}
+
+// 문구 고치기 (게시글 하나). request: 사장님이 적은 요청 (비우면 같은 조건으로 다시 씀)
+export function rewriteCaption(jobId, { post, request = '' }) {
+  return sendRedo(jobId, 'redo/caption', captionBody(post, request), { kind: 'caption', post, request })
+}
+
+// 수정 요청 (두 게시글 문구에 함께 반영)
+export function reviseCaptions(jobId, request) {
+  return sendRedo(jobId, 'redo/caption', captionBody('both', request), { kind: 'revise', request })
+}
+
+// 요청은 있을 때만 보낸다 (없으면 같은 상품 정보로 새로 씀, 200자 이하)
+function captionBody(post, request) {
+  const text = request.trim().slice(0, 200)
+  return text ? { post, request: text } : { post }
+}
+
+async function sendRedo(jobId, path, body, sample) {
+  if (USE_SAMPLE) {
+    const job = sampleJobs.get(jobId)
+    if (!job) return { ok: false, status: 404, message: '작업을 찾을 수 없습니다.' }
+    if (sample.kind === 'photo' && sample.post === 'product_photo' && !sample.angle) return { ok: false, status: 422, message: '어느 사진을 다시 만들지 알 수 없습니다.' }
+    if (job.redo) return { ok: false, status: 409, message: '지금 만드는 중이라 끝난 뒤에 다시 만들 수 있습니다.' }
+    job.redo = { ...sample, doneAt: Date.now() + SAMPLE_REDO_MS[sample.kind] }
+    return { ok: true }
+  }
+  try {
+    const response = await fetch(`${API_URL}/jobs/${encodeURIComponent(jobId)}/${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    if (response.ok) return { ok: true }
+    return { ok: false, status: response.status, message: await errorMessage(response) }
+  } catch {
+    return { ok: false, status: 0, message: CONNECTION_ERROR }
+  }
 }
