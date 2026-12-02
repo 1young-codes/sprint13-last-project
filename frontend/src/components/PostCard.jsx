@@ -12,6 +12,7 @@ import { formatDuration, redoSeconds } from '../anglePresets.js'
 //   canRedo: 지금 다시 만들 수 있는지 (다 만들어졌고 게시 중이 아닐 때)
 //   canRedoPhoto: 사진을 다시 만들 수 있는지 (활용 예시 사진을 안 만드는 서버면 활용 예시는 false)
 //   onRedoPhoto(slideKey): 지금 보고 있는 사진 다시 만들기. 활용 예시는 'usage'
+//     대표 사진은 다시 만들 수 없다(#48): 보정에 시드가 없어 같은 사진이 나오고, 보정이 실패해도 원본을 쓴다.
 //   onRewrite(request): 이 게시글 문구 고치기
 //   redoingKey: 다시 만드는 중인 사진 key, redoingCaption: 이 게시글 문구를 다시 쓰는 중인지
 const LABELS = {
@@ -44,6 +45,8 @@ export default function PostCard({
   const [editing, setEditing] = useState(false) // 문구 고치기 칸을 열었는지
   const [request, setRequest] = useState('')
   const photoKey = kind === 'usage' ? 'usage' : slide.key
+  const isMainPhoto = photoKey === 'original'
+  const photoReady = canRedo && canRedoPhoto && !isMainPhoto && !slide.pending
   const photoTime = formatDuration(
     redoSeconds({ kind: 'photo', post: kind === 'usage' ? 'usage_example' : 'product_photo', angle: slide.key === 'original' ? null : slide.key }),
   )
@@ -152,8 +155,8 @@ export default function PostCard({
           <button
             type="button"
             className="secondary"
-            disabled={!canRedo || !canRedoPhoto || !onRedoPhoto}
-            title={!canRedoPhoto ? '지금 서버는 활용 예시 사진을 만들지 않습니다' : canRedo ? `지금 보고 있는 사진을 다시 만듭니다 (${photoTime})` : '다 만들어진 뒤에 쓸 수 있습니다'}
+            disabled={!photoReady || !onRedoPhoto}
+            title={photoTitle({ canRedo, canRedoPhoto, isMainPhoto, photoTime })}
             onClick={() => onRedoPhoto?.(photoKey)}
           >
             사진 다시 만들기
@@ -168,10 +171,18 @@ export default function PostCard({
             문구 고치기
           </button>
         </div>
-        {canRedo && canRedoPhoto && <p className="hint redo-hint">사진 다시 만들기는 지금 보고 있는 사진만 다시 만들어요 ({photoTime}).</p>}
+        {photoReady && <p className="hint redo-hint">사진 다시 만들기는 지금 보고 있는 사진만 다시 만들어요 ({photoTime}).</p>}
+        {canRedo && isMainPhoto && many && <p className="hint redo-hint">대표 사진은 다시 만들 수 없어요. 사진을 넘겨서 각도 사진을 다시 만들 수 있어요.</p>}
       </div>
     </article>
   )
+}
+
+// 사진 다시 만들기 버튼에 마우스를 올리면 나오는 설명
+function photoTitle({ canRedo, canRedoPhoto, isMainPhoto, photoTime }) {
+  if (!canRedoPhoto) return '지금 서버는 활용 예시 사진을 만들지 않습니다'
+  if (isMainPhoto) return '대표 사진은 다시 만들어도 같은 사진이 나와서 다시 만들 수 없습니다'
+  return canRedo ? `지금 보고 있는 사진을 다시 만듭니다 (${photoTime})` : '다 만들어진 뒤에 쓸 수 있습니다'
 }
 
 function SlideView({ slide, empty, dimmed }) {

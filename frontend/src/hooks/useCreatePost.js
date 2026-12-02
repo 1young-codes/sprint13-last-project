@@ -167,11 +167,12 @@ export function useCreatePost({ onPublished } = {}) {
     setJob((prev) => ({ ...prev, status: 'running', startedAt: Date.now() }))
   }
 
-  // slideKey: 제품 소개는 'original'(대표 사진) 또는 각도 id, 활용 예시는 'usage'
+  // slideKey: 제품 소개는 각도 id, 활용 예시는 'usage'. 대표 사진('original')은 다시 만들 수 없다(#48)
   function redoPhotoOf(slideKey) {
+    if (slideKey === 'original') return Promise.resolve()
     const info = slideKey === 'usage'
       ? { kind: 'photo', post: 'usage_example', angle: null }
-      : { kind: 'photo', post: 'product_photo', angle: slideKey === 'original' ? null : slideKey }
+      : { kind: 'photo', post: 'product_photo', angle: slideKey }
     return requestRedo(() => redoPhoto(job.jobId, info), info)
   }
 

@@ -294,7 +294,7 @@ function publishSample(jobId, post) {
 
 const SAMPLE_REDO_MS = { photo: 1500, caption: 1000, revise: 1200 }
 
-// 사진 다시 만들기. post: 'product_photo' | 'usage_example', angle: 각도 id (대표 사진이면 null)
+// 사진 다시 만들기. post: 'product_photo' | 'usage_example', angle: 각도 id (제품 소개일 때 꼭 필요, 대표 사진은 다시 만들 수 없다)
 export function redoPhoto(jobId, { post, angle = null }) {
   const body = post === 'usage_example' ? { post } : { post, angle }
   return sendRedo(jobId, 'redo/photo', body, { kind: 'photo', post, angle })
@@ -320,6 +320,7 @@ async function sendRedo(jobId, path, body, sample) {
   if (USE_SAMPLE) {
     const job = sampleJobs.get(jobId)
     if (!job) return { ok: false, status: 404, message: '작업을 찾을 수 없습니다.' }
+    if (sample.kind === 'photo' && sample.post === 'product_photo' && !sample.angle) return { ok: false, status: 422, message: '어느 사진을 다시 만들지 알 수 없습니다.' }
     if (job.redo) return { ok: false, status: 409, message: '지금 만드는 중이라 끝난 뒤에 다시 만들 수 있습니다.' }
     job.redo = { ...sample, doneAt: Date.now() + SAMPLE_REDO_MS[sample.kind] }
     return { ok: true }
