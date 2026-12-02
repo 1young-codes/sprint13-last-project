@@ -36,6 +36,6 @@ test('다시 만들기 시간: 대표 사진과 문구는 짧고, 각도는 약 
   const { redoSeconds, formatDuration } = await import('./anglePresets.js')
   assert.equal(formatDuration(redoSeconds({ kind: 'photo', post: 'product_photo', angle: 'low_angle' })), '약 1분 30초')
   assert.equal(formatDuration(redoSeconds({ kind: 'photo', post: 'usage_example' })), '약 5분')
-  assert.equal(formatDuration(redoSeconds({ kind: 'caption', post: 'product_photo' })), '약 10초')
-  assert.equal(formatDuration(redoSeconds({ kind: 'revise' })), '약 10초')
+  assert.equal(formatDuration(redoSeconds({ kind: 'caption', post: 'product_photo' })), '약 15초')
+  assert.equal(formatDuration(redoSeconds({ kind: 'revise' })), '약 15초')
 })

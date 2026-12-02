@@ -142,7 +142,7 @@ export default function PostCard({
             <input
               type="text"
               aria-label="문구를 어떻게 고칠까요"
-              placeholder="예: 더 짧게, 가격을 앞에 (비우면 같은 조건으로 다시 써요)"
+              placeholder="예: 더 짧게, 더 친근하게 (비우면 같은 조건으로 다시 써요)"
               value={request}
               onChange={(event) => setRequest(event.target.value)}
               autoFocus
@@ -165,7 +165,7 @@ export default function PostCard({
             type="button"
             className="secondary"
             disabled={!canRedo || !onRewrite || editing}
-            title={canRedo ? '이 게시글 문구와 해시태그를 다시 씁니다 (약 10초)' : '다 만들어진 뒤에 쓸 수 있습니다'}
+            title={canRedo ? '이 게시글 문구와 해시태그를 다시 씁니다 (약 15초)' : '다 만들어진 뒤에 쓸 수 있습니다'}
             onClick={() => setEditing(true)}
           >
             문구 고치기

@@ -134,14 +134,14 @@ export default function ResultStep({
             <input
               id="revise"
               type="text"
-              placeholder="예: 문구는 짧게, 가격을 앞에"
+              placeholder="예: 문구는 짧게, 더 친근하게"
               value={revise}
               disabled={!canRedo}
               onChange={(event) => setRevise(event.target.value)}
             />
             <button type="submit" className="secondary" disabled={!canRedo || !revise.trim()}>반영</button>
           </div>
-          <p className="hint">두 게시글 문구에 함께 반영됩니다(지금은 문구만, 약 10초). 하나만 고치려면 그 게시글의 "문구 고치기"를 쓰세요.</p>
+          <p className="hint">두 게시글 문구에 함께 반영됩니다(지금은 문구만, 약 15초). 하나만 고치려면 그 게시글의 "문구 고치기"를 쓰세요.</p>
         </form>
       )}
 
