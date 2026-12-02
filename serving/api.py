@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from models.generative_ai.llm.hashtags import generate_hashtags  # noqa: E402
 from models.generative_ai.llm.product_captions import generate_product_captions  # noqa: E402
-from models.generative_ai.llm.usage_suggestions import generate_usage_suggestions  # noqa: E402
+from models.generative_ai.llm.usage_suggestions import generate_usage_suggestions_with_reasons  # noqa: E402
 from instagram_photo import delete_from_instagram_bucket, upload_for_instagram  # noqa: E402
 from instagram_publish import InstagramError, publish_photo  # noqa: E402
 
@@ -398,7 +398,9 @@ def create_app() -> FastAPI:
         # 그래픽 카드를 쓰지 않는다. 실패하면 빈 목록을 돌려준다(화면은 직접 입력만 보여 준다).
         if not product_name.strip():
             bad("품목 이름을 입력해 주세요.")
-        return {"suggestions": generate_usage_suggestions(product_name)}
+        # 모델은 한 번만 부른다. suggestions(이름만)는 이유를 아직 안 읽는 화면을 위해 그대로 둔다
+        items = generate_usage_suggestions_with_reasons(product_name)
+        return {"suggestions": [item["name"] for item in items], "items": items}
 
     return app
 
