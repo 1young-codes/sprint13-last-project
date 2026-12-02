@@ -1,0 +1,111 @@
+import PhotoDrop from '../../components/PhotoDrop.jsx'
+import AnglePicker from '../../components/AnglePicker.jsx'
+import UsageSuggestions from '../../components/UsageSuggestions.jsx'
+import { estimateMinutes } from '../../anglePresets.js'
+import { usageItems } from '../../postForm.js'
+
+// 게시글 만들기 ① 입력 (컴퓨터 화면 모양). 동작은 hooks/useCreatePost.js의 값을 그대로 받는다.
+//   post: useCreatePost()가 돌려준 값
+export default function InputStep({ post }) {
+  const {
+    photoUrl,
+    changePhoto,
+    form,
+    setField,
+    suggestions,
+    suggesting,
+    pickSuggestion,
+    angles,
+    setAngles,
+    priceError,
+    missing,
+    canStart,
+    submitting,
+    submitError,
+    start,
+  } = post
+
+  return (
+    <>
+    <h1>오늘 올릴 제품을 알려주세요</h1>
+    <p className="lead">사진 한 장과 상품 정보를 넣으면 게시글 2개를 만듭니다. 하나는 제품 소개, 하나는 활용 예시입니다.</p>
+    <div className="card form">
+      <label className="field-label">제품 사진</label>
+      <PhotoDrop previewUrl={photoUrl} onChange={changePhoto} />
+
+      <div className="fields">
+        <div className="field">
+          <label className="field-label" htmlFor="productName">품목</label>
+          <input
+            id="productName"
+            type="text"
+            placeholder="예: 자연산 도미"
+            value={form.productName}
+            onChange={(event) => setField('productName', event.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label className="field-label" htmlFor="unit">단위</label>
+          <input
+            id="unit"
+            type="text"
+            placeholder="예: 1마리, kg, 500g"
+            value={form.unit}
+            onChange={(event) => setField('unit', event.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label className="field-label" htmlFor="price">가격 (원)</label>
+          <input
+            id="price"
+            type="text"
+            inputMode="numeric"
+            placeholder="예: 25000"
+            value={form.price}
+            aria-invalid={priceError}
+            onChange={(event) => setField('price', event.target.value)}
+          />
+          {priceError && <p className="error">숫자로만 적어주세요. 예: 25000</p>}
+        </div>
+      </div>
+
+      <label className="field-label" htmlFor="usageExample">활용 예시</label>
+      <textarea
+        id="usageExample"
+        rows={2}
+        placeholder="예: 회로 먹거나, 소금구이, 맑은 탕으로 끓이기"
+        value={form.usageExample}
+        onChange={(event) => setField('usageExample', event.target.value)}
+      />
+      <UsageSuggestions
+        suggestions={suggestions}
+        suggesting={suggesting}
+        picked={usageItems(form.usageExample)}
+        onPick={pickSuggestion}
+      />
+      <p className="hint">손님이 이 상품을 어떻게 먹거나 쓰면 좋은지 적어주세요. 활용 예시 게시글에 쓰입니다.</p>
+
+      <label className="field-label" htmlFor="notes">기타 <span className="optional">(선택)</span></label>
+      <textarea
+        id="notes"
+        rows={2}
+        placeholder="예: 오늘 아침 직접 받아온 것, '무첨가' 같은 표현은 빼주세요"
+        value={form.notes}
+        onChange={(event) => setField('notes', event.target.value)}
+      />
+      <p className="hint">강조하고 싶은 점이나 넣지 말았으면 하는 표현을 자유롭게 적어주세요.</p>
+
+      <AnglePicker selected={angles} onChange={setAngles} />
+    </div>
+    {submitError && <div className="card status error" role="alert">{submitError}</div>}
+    <div className="footer">
+      <span className="hint">
+        {canStart ? `다음을 누르면 게시글을 만들기 시작합니다. 약 ${estimateMinutes(angles.length)}분 걸립니다.` : `아직 안 넣은 칸: ${missing.join(', ')}`}
+      </span>
+      <button type="button" className="primary" disabled={!canStart || submitting} onClick={start}>
+        {submitting ? '보내는 중…' : '다음'}
+      </button>
+    </div>
+    </>
+  )
+}
