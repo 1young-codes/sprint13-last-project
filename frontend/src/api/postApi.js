@@ -201,20 +201,24 @@ function getSampleSuggestions(name, signal) {
 
 // ---- 인스타그램 게시 (문서의 POST /jobs/{job_id}/publish, 원영님 #37) ----
 
-const PUBLISH_TIMEOUT_MS = 120000 // 서버가 사진을 올리고 인스타그램이 가져갈 때까지 기다린다. 시간은 아직 재지 않았다.
+// 서버가 사진을 올리고 인스타그램이 가져갈 때까지 기다린다. 12/2 실측(원영님 #54): 한 장 18.5초, 두 장 약 30초(세로 30.1초, 가로 29.7초).
+// 사진 한 장마다 약 12초씩 늘어서, 120초에 각도 사진 한 장마다 30초를 더하면 열 장(약 2분 예상)이어도 넉넉하다.
+const PUBLISH_TIMEOUT_MS = 120000
+const PUBLISH_TIMEOUT_PER_ANGLE_MS = 30000
 const SAMPLE_PUBLISH_MS = 1200
 
 // 게시글 하나를 인스타그램에 올린다. post: 'product_photo' 또는 'usage_example'
+//   angles: 제품 소개에서 대표 사진 뒤에 붙일 각도 이름 목록. 있으면 옆으로 넘겨 보는 여러 장 게시글로 올라간다(#51)
 // 돌려주는 값: { ok: true, permalink } 또는 { ok: false, status, message }. 예외를 내지 않는다.
 //   permalink: 올라간 게시물 주소. 올라갔지만 주소를 못 받으면 null (원영님 안내)
-export async function publishPost(jobId, post) {
-  if (USE_SAMPLE) return publishSample(jobId, post)
+export async function publishPost(jobId, post, angles = []) {
+  if (USE_SAMPLE) return publishSample(jobId, post, angles)
   try {
     const response = await fetch(`${API_URL}/jobs/${encodeURIComponent(jobId)}/publish`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ post }),
-      signal: AbortSignal.timeout(PUBLISH_TIMEOUT_MS),
+      body: JSON.stringify(angles.length > 0 ? { post, angles } : { post }),
+      signal: AbortSignal.timeout(PUBLISH_TIMEOUT_MS + angles.length * PUBLISH_TIMEOUT_PER_ANGLE_MS),
     })
     if (!response.ok) {
       const message = await publishErrorMessage(response)
@@ -241,13 +245,13 @@ async function publishErrorMessage(response) {
 }
 
 // 예시 결과: 실제로 올리지 않는다. 활용 예시는 사진이 없어서 서버처럼 409로 거절한다.
-function publishSample(jobId, post) {
+function publishSample(jobId, post, angles = []) {
   const job = sampleJobs.get(jobId)
   return new Promise((resolve) => {
     setTimeout(() => {
       if (!job) resolve({ ok: false, status: 404, message: '없는 작업 번호입니다.' })
       else if (post === 'usage_example') resolve({ ok: false, status: 409, message: '사진이나 문구가 없는 게시글은 올릴 수 없습니다.' })
       else resolve({ ok: true, permalink: null })
-    }, SAMPLE_PUBLISH_MS)
+    }, SAMPLE_PUBLISH_MS * (1 + angles.length))
   })
 }

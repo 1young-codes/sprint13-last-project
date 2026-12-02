@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import PostCard from '../../components/PostCard.jsx'
 import { USE_SAMPLE } from '../../api/postApi.js'
 import { estimateMinutes } from '../../anglePresets.js'
-import { postProgress } from '../../postProgress.js'
+import { MAX_PHOTOS, postProgress } from '../../postProgress.js'
 import { formatElapsed } from '../../postForm.js'
 
 // 게시글 만들기 ② 결과 (컴퓨터 화면 모양): 만드는 동안 안내, 게시글 카드 2개, 게시 버튼
@@ -25,7 +25,7 @@ function ElapsedTime({ since, minutes }) {
 }
 
 export default function ResultStep({ job, storeName, excluded, onToggle, onBack, publishing, publishError, lockedSlides, onPublish }) {
-  const { waiting, ready, product, requested, pendingAngles, chosen, statusText } = postProgress(job, excluded)
+  const { waiting, ready, product, requested, pendingAngles, chosen, tooMany, statusText } = postProgress(job, excluded)
 
   return (
     <>
@@ -81,7 +81,8 @@ export default function ResultStep({ job, storeName, excluded, onToggle, onBack,
 
       {ready && (
         <p className="hint">
-          게시를 누르면 팀 시연용 인스타그램 계정에 올라갑니다. 지금은 게시글마다 대표 사진 한 장만 올라가고, 고른 각도 사진은 내 피드에만 보입니다.
+          게시를 누르면 팀 시연용 인스타그램 계정에 올라갑니다. 제품 소개는 대표 사진과 체크한 각도 사진이 옆으로 넘겨 보는 게시글 하나로 올라갑니다
+          {chosen.length > 1 && ` (${chosen.length}장)`}.
           {USE_SAMPLE && ' (예시 결과에서는 실제로 올리지 않습니다.)'}
         </p>
       )}
@@ -89,10 +90,13 @@ export default function ResultStep({ job, storeName, excluded, onToggle, onBack,
       {ready && chosen.length === 0 && (
         <p className="error">제품 소개 사진을 한 장 이상 넣어야 게시할 수 있습니다.</p>
       )}
+      {ready && tooMany && (
+        <p className="error">인스타그램에는 게시글 하나에 사진을 {MAX_PHOTOS}장까지 올릴 수 있습니다. 지금 {chosen.length}장이라 각도 사진 체크를 {chosen.length - MAX_PHOTOS}개 꺼 주세요.</p>
+      )}
       <div className="footer">
         {/* 올리는 중에는 이전으로 못 가게 한다: 끝나는 순간 완료 화면이 새 입력을 덮던 문제 */}
         <button type="button" className="secondary" disabled={publishing} onClick={() => goBack(waiting, onBack)}>이전</button>
-        <button type="button" className="primary" disabled={!ready || chosen.length === 0 || publishing} onClick={onPublish}>
+        <button type="button" className="primary" disabled={!ready || chosen.length === 0 || tooMany || publishing} onClick={onPublish}>
           {publishing ? '인스타그램에 올리는 중…' : publishError ? '다시 게시' : '게시'}
         </button>
       </div>
