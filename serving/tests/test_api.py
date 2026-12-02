@@ -20,7 +20,7 @@ def png(w=1600, h=900, fmt="PNG"):
     return buf.getvalue()
 
 
-def fake_angle(photo, angle):
+def fake_angle(photo, angle, seed=0):
     if angle == "wide_angle":
         raise RuntimeError("가짜 실패")
     return photo.rotate(10)
@@ -375,29 +375,20 @@ def redo(client, job_id, **body):
     return client.post(f"/jobs/{job_id}/redo/photo", json=body)
 
 
-def test_redo_main_photo_retouches_again_under_new_name(client, monkeypatch):
-    job_id = wait_done(client, post(client, angles=["low_angle"]).json()["job_id"])["job_id"]
-    before = client.get(f"/jobs/{job_id}").json()["product_photo"]
-    monkeypatch.setattr(api, "retouch_photo", lambda photo: Image.new("RGB", photo.size, (0, 0, 255)))
-    r = redo(client, job_id, post="product_photo", angle=None)
-    assert r.status_code == 202 and r.json() == {"job_id": job_id}
-    after = wait_done(client, job_id)
-    assert after["status"] == "ready" and after["redo_error"] is None
-    main = after["product_photo"]["image_url"]
-    assert main.endswith("product_photo_2.png") and main != before["image_url"]
-    assert Image.open(io.BytesIO(client.get(main).content)).getpixel((0, 0)) == (0, 0, 255)
-    # 각도 사진, 문구, 해시태그는 그대로다
-    assert after["product_photo"]["angle_images"] == before["angle_images"]
-    assert after["product_photo"]["caption"] == before["caption"]
-
-
 def test_redo_failed_angle_replaces_only_that_angle(client, monkeypatch):
     first = wait_done(client, post(client, angles=["low_angle", "wide_angle"]).json()["job_id"])
     job_id = first["job_id"]
     assert first["product_photo"]["angle_images"][1]["error"] == api.ANGLE_FAILED
-    monkeypatch.setattr(api, "make_angle", lambda photo, angle: photo)
+    seeds = []
+
+    def fake(photo, angle, seed=0):
+        seeds.append(seed)
+        return photo
+
+    monkeypatch.setattr(api, "make_angle", fake)
     assert redo(client, job_id, post="product_photo", angle="wide_angle").status_code == 202
     shots = wait_done(client, job_id)["product_photo"]["angle_images"]
+    assert seeds == [1]  # 두 번째로 만드니 시드를 1 더한다. 같은 사진이 나오지 않게
     assert shots[0] == first["product_photo"]["angle_images"][0]
     assert shots[1]["angle"] == "wide_angle" and shots[1]["error"] is None
     assert shots[1]["image_url"].endswith("angle_wide_angle_2.png")
@@ -408,7 +399,7 @@ def test_redo_failure_keeps_old_result_and_next_redo_clears_reason(client, monke
     first = wait_done(client, post(client, angles=["low_angle"]).json()["job_id"])
     job_id = first["job_id"]
 
-    def broken(photo, angle):
+    def broken(photo, angle, seed=0):
         raise RuntimeError("가짜 실패")
 
     monkeypatch.setattr(api, "make_angle", broken)
@@ -450,19 +441,20 @@ def test_redo_usage_photo_when_server_does_not_make_it_is_409(client):
 def test_redo_while_job_is_not_ready_is_409(client, monkeypatch):
     gate = threading.Event()
 
-    def slow(photo, angle):
+    def slow(photo, angle, seed=0):
         gate.wait(5)
         return photo
 
     monkeypatch.setattr(api, "make_angle", slow)
     job_id = post(client, angles=["low_angle"]).json()["job_id"]
-    r = redo(client, job_id, post="product_photo")
+    r = redo(client, job_id, post="product_photo", angle="low_angle")
     gate.set()
     assert r.status_code == 409 and r.json() == {"detail": "지금 만드는 중이라 끝난 뒤에 다시 만들 수 있습니다."}
     wait_done(client, job_id)
 
 
-@pytest.mark.parametrize("body", [{}, {"post": "other"}, {"post": "product_photo", "angle": "tilt_up"}])
+@pytest.mark.parametrize("body", [{}, {"post": "other"}, {"post": "product_photo", "angle": "tilt_up"},
+                                  {"post": "product_photo"}, {"post": "product_photo", "angle": None}])
 def test_redo_photo_bad_request_is_422(client, body):
     r = redo(client, ready_job(client), **body)
     assert r.status_code == 422 and r.json() == {"detail": "어느 사진을 다시 만들지 알 수 없습니다."}

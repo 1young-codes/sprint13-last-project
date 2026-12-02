@@ -66,7 +66,7 @@ lock = threading.Lock()
 work: queue.Queue = queue.Queue()
 
 
-def no_angle_model(photo: Image.Image, angle: str) -> Image.Image:
+def no_angle_model(photo: Image.Image, angle: str, seed: int = 0) -> Image.Image:
     raise RuntimeError("각도 모델을 불러오지 않았습니다 (--no-models)")
 
 
@@ -133,14 +133,17 @@ def load_retouch_model():
 def load_angle_model():
     """민기님 PR #13 방식: 모델은 한 번만 불러 두고, 각도마다 함수만 부른다."""
     from models.generative_ai.camera_angle_presets.change_camera_angle import change_camera_angle, load_models
+    from models.generative_ai.camera_angle_presets.settings import load_settings as angle_settings
 
     started = time.perf_counter()
     models = load_models(depth=True, generation=True)
     log.info("각도 모델 불러오기 %.1f초", time.perf_counter() - started)
 
-    def angle(photo, name):
-        # 한 장씩 불러야 고른 순서대로, 끝난 각도부터 화면에 보낼 수 있다
-        results, _ = change_camera_angle(photo, [name], models)
+    base_seed = angle_settings()["generation"]["seed"]
+
+    def angle(photo, name, seed=0):
+        # 한 장씩 불러야 고른 순서대로, 끝난 각도부터 화면에 보낼 수 있다. seed는 설정의 시드에 더할 값(다시 만들 때 그림을 바꾼다)
+        results, _ = change_camera_angle(photo, [name], models, seed=base_seed + seed)
         return results[0].image
 
     return angle
@@ -250,16 +253,10 @@ def redo_photo(job_id: str, post: str, angle: str | None, n: int) -> None:
             usage["image_url"] = url
             if usage["error"] == USAGE_FAILED:  # 문구 실패 이유는 남긴다
                 usage["error"] = None
-    elif angle is None:
-        job["stage"] = "retouch"
-        name = versioned("product_photo.png", n)
-        (retouch_photo(photo) if retouch_photo is not None else photo).save(folder / name)
-        with lock:
-            job["product_photo"]["image_url"] = file_url(job_id, name)
-    else:
+    else:  # 대표 사진은 다시 만들지 않는다. 보정에 시드가 없어 같은 사진이 나온다(12/2 단비님과 정함)
         job["stage"] = "angles"
         name = versioned(f"angle_{angle}.png", n)
-        make_angle(photo, angle).save(folder / name)
+        make_angle(photo, angle, n - 1).save(folder / name)
         with lock:
             shots = job["product_photo"]["angle_images"]
             i = next(i for i, shot in enumerate(shots) if shot["angle"] == angle)
@@ -401,7 +398,7 @@ def create_app() -> FastAPI:
             job = jobs.get(job_id)
             if job is None:
                 raise HTTPException(status_code=404, detail="없는 작업 번호입니다.")
-            if post not in POSTS or (post == "product_photo" and angle is not None and angle not in job["angles"]):
+            if post not in POSTS or (post == "product_photo" and angle not in job["angles"]):
                 bad("어느 사진을 다시 만들지 알 수 없습니다.")
             if job["status"] != "ready":
                 raise HTTPException(status_code=409, detail="지금 만드는 중이라 끝난 뒤에 다시 만들 수 있습니다.")
