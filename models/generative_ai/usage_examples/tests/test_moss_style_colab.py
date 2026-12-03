@@ -220,11 +220,14 @@ def test_finished_lora_is_available_in_the_streamlit_results(app, tmp_path, monk
     assert dashboard.get("download_button")[0].proto.label == "LoRA 다운로드"
 
 
-def test_notebook_embeds_its_app_and_worker_and_opens_an_authenticated_separate_tab():
+def test_notebook_embeds_its_app_and_worker_and_opens_a_separate_tab_without_login():
     notebook = Path(__file__).resolve().parents[1] / "moss_texture_colab.ipynb"
     cells = {c["id"]: "".join(c["source"]) for c in json.loads(notebook.read_text(encoding="utf-8"))["cells"]}
     assert cells["style-ui-source"].startswith("%%writefile /content/moss_style_app.py")
     assert cells["style-worker-source"].startswith("%%writefile /content/moss_style_worker.py")
     launcher = cells["style-ui-launch"]
-    assert '"--allowed-mail", email' in launcher and 'target="_blank"' in launcher
+    assert 'target="_blank"' in launcher
+    assert 'f"--server.baseUrlPath={app_path}"' in launcher
+    assert 'link = f"{public_url}/{app_path}/"' in launcher
+    assert "getpass" not in launcher and "--allowed-mail" not in launcher
     assert "NGROK_AUTHTOKEN" not in launcher
