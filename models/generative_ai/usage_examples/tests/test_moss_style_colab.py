@@ -231,3 +231,50 @@ def test_notebook_embeds_its_app_and_worker_and_opens_a_separate_tab_without_log
     assert 'link = f"{public_url}/{app_path}/"' in launcher
     assert "getpass" not in launcher and "--allowed-mail" not in launcher
     assert "NGROK_AUTHTOKEN" not in launcher
+
+
+@pytest.mark.parametrize("previous_session", [False, True])
+def test_service_cell_reports_saved_progress_and_leaves_training_running(tmp_path, monkeypatch, previous_session):
+    import ast
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    notebook = Path(__file__).resolve().parents[1] / "moss_texture_colab.ipynb"
+    cells = json.loads(notebook.read_text(encoding="utf-8"))["cells"]
+    source = "".join(next(c["source"] for c in cells if c["id"] == "style-service-monitor"))
+    tree = ast.parse(source)
+    definitions = ast.Module(
+        body=[node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom, ast.FunctionDef))],
+        type_ignores=[],
+    )
+    namespace = {}
+    exec(compile(definitions, "style-service-monitor", "exec"), namespace)
+    monkeypatch.setenv("MOSS_STYLE_SESSION", "current")
+    progress = tmp_path / "progress.json"
+    progress.write_text(json.dumps({
+        "session": "previous" if previous_session else "current",
+        "run": "first", "stage": "training", "step": 12, "total": 2304,
+        "updated": datetime.now(timezone.utc).isoformat(),
+    }), encoding="utf-8")
+    updates = []
+    namespace["display"] = lambda *args, **kwargs: SimpleNamespace(
+        update=lambda data, **kwargs: updates.append(data["text/plain"]),
+    )
+    live = SimpleNamespace(poll=lambda: None)
+    service = ("https://example.test/", [live, live])
+
+    def interrupt(seconds):
+        assert seconds == 30
+        raise KeyboardInterrupt
+
+    namespace["sleep"] = interrupt
+    namespace["watch_style_service"](service, progress)
+    assert "12 / 2,304" in updates[-1]
+    assert ("이전 런타임 기록" in updates[-1]) == previous_session
+    assert progress.is_file()
+
+    # A lost server ends the cell instead of leaving a misleading running indicator.
+    namespace["watch_style_service"](
+        (service[0], [SimpleNamespace(poll=lambda: 1), live]), progress,
+    )
+    assert "새 탭 연결 프로세스 종료" in updates[-1]
