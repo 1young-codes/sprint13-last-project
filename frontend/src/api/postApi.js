@@ -1,4 +1,5 @@
 import { readSuggestions } from '../postForm.js'
+import { createSampleJob, getSampleJob, getSampleSuggestions, publishSample, sendSampleRedo } from './sampleServer.js'
 
 // 게시글 만들기 서버와 주고받는 부분. 주소와 값은 docs/api-spec.md를 따른다.
 //
@@ -9,7 +10,7 @@ import { readSuggestions } from '../postForm.js'
 //    usage_example은 ready일 때만 들어 있다.
 //
 // 서버 주소는 frontend/.env.local의 VITE_API_URL로 정한다 (예: http://localhost:8003).
-// 비워 두면 서버 없이 문서 모양 그대로의 예시 결과를 돌려준다.
+// 비워 두면 서버 없이 문서 모양 그대로의 예시 결과를 돌려준다 (sampleServer.js).
 
 const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 export const USE_SAMPLE = API_URL === ''
@@ -51,7 +52,7 @@ async function errorMessage(response) {
 //   usageExample: 활용 예시, notes: 기타(선택), angles: 고른 각도 id 목록(비면 원본 각도 그대로)
 // 돌려주는 값: { jobId }. 입력이 잘못되면 서버의 한국어 문장을 담은 Error를 던진다.
 export async function createPostJob({ photo, productName, unit, priceKrw, usageExample, notes = '', angles = [] }) {
-  if (USE_SAMPLE) return createSampleJob({ photo, productName, angles })
+  if (USE_SAMPLE) return createSampleJob({ photo, productName, unit, priceKrw, usageExample, notes, angles })
 
   const form = new FormData()
   form.append('photo', photo)
@@ -101,102 +102,9 @@ export async function getPostJob(jobId) {
   }
 }
 
-// ---- 서버 없이 쓰는 예시 결과 (문서의 응답 모양과 순서를 그대로 흉내 낸다) ----
-
-const SAMPLE_QUEUE_MS = 800 // 순서 기다리기
-const SAMPLE_ANGLE_MS = 1200 // 각도 한 장
-const SAMPLE_TEXT_MS = 800 // 문구와 해시태그
-const sampleJobs = new Map()
-
-function createSampleJob({ photo, productName, angles }) {
-  const jobId = `sample-${Date.now()}`
-  sampleJobs.set(jobId, { startedAt: Date.now(), photoUrl: URL.createObjectURL(photo), productName, angles })
-  return { jobId }
-}
-
-function getSampleJob(jobId) {
-  const job = sampleJobs.get(jobId)
-  if (!job) return { status: 'failed', message: '작업을 찾을 수 없습니다.' }
-
-  const elapsed = Date.now() - job.startedAt
-  // 예시 결과는 활용 예시 사진을 만들지 않는다 (usage_photo: false). 단계(stage)는 서버처럼 알려 준다.
-  const base = { job_id: jobId, message: '', stage: null, usage_photo: false }
-  if (elapsed < SAMPLE_QUEUE_MS) {
-    return { ...base, status: 'queued', queue_position: 1, product_photo: null, usage_example: null }
-  }
-
-  // 각도는 고른 순서대로 끝난다. 예시에서는 원본 사진을 각도 사진 자리에 넣고, 마지막 각도 하나는 실패로 보여준다.
-  const done = Math.min(job.angles.length, Math.floor((elapsed - SAMPLE_QUEUE_MS) / SAMPLE_ANGLE_MS))
-  const angleImages = job.angles.slice(0, done).map((angle, index) => {
-    const failed = job.angles.length > 1 && index === job.angles.length - 1
-    return failed
-      ? { angle, image_url: null, error: '이 각도는 만들지 못했습니다.' }
-      : { angle, image_url: job.photoUrl, error: null }
-  })
-  const ready = elapsed >= SAMPLE_QUEUE_MS + job.angles.length * SAMPLE_ANGLE_MS + SAMPLE_TEXT_MS
-  const product = {
-    image_url: job.photoUrl,
-    angle_images: angleImages,
-    caption: ready ? `[예시 문구] ${job.productName} 소개 문구가 여기에 나옵니다. 문구가 길어도 이 칸 안에서 끝까지 볼 수 있습니다.` : '',
-    hashtags: ready ? ['#예시해시태그', '#제품소개'] : [],
-    error: null,
-  }
-  if (!ready) {
-    const stage = done < job.angles.length ? 'angles' : 'texts'
-    return { ...base, status: 'running', stage, queue_position: null, product_photo: product, usage_example: null }
-  }
-  const result = {
-    ...base,
-    status: 'ready',
-    queue_position: null,
-    product_photo: product,
-    usage_example: {
-      image_url: null,
-      caption: `[예시 문구] ${job.productName}을(를) 어떻게 쓰거나 즐기는지 보여주는 글입니다.`,
-      hashtags: ['#활용예시'],
-      error: null,
-    },
-  }
-  return applySampleRedo(job, result)
-}
-
-// 예시 결과의 다시 만들기: 끝난 다시 만들기는 결과에 덮어쓰고, 진행 중이면 서버처럼 그 부분만 비우고 running으로 둔다.
-function applySampleRedo(job, result) {
-  const edits = job.edits ?? {}
-  if (job.redo && Date.now() >= job.redo.doneAt) {
-    const { kind, post, angle, request } = job.redo
-    const version = (edits.version ?? 1) + 1
-    if (kind === 'photo') edits[photoKey(post, angle)] = version
-    const posts = kind === 'revise' ? ['product_photo', 'usage_example'] : kind === 'caption' ? [post] : []
-    for (const name of posts) edits[`caption:${name}`] = request ? `[다시 쓴 문구 · ${request}]` : '[다시 쓴 문구]'
-    job.edits = { ...edits, version }
-    job.redo = null
-  }
-  const out = structuredClone(result)
-  const e = job.edits ?? {}
-  const withVersion = (url, key) => (url && e[key] ? `${url}#v${e[key]}` : url)
-  out.product_photo.image_url = withVersion(out.product_photo.image_url, photoKey('product_photo', null))
-  out.product_photo.angle_images = out.product_photo.angle_images.map((item) => ({ ...item, image_url: withVersion(item.image_url, photoKey('product_photo', item.angle)) }))
-  for (const name of ['product_photo', 'usage_example']) {
-    if (e[`caption:${name}`]) out[name].caption = `${e[`caption:${name}`]} ${out[name].caption.replace(/^\[다시 쓴 문구[^\]]*\] /, '')}`
-  }
-  if (!job.redo) return out
-
-  // 서버처럼 다시 만드는 동안에도 이전 결과는 그대로 두고, 상태와 단계만 바꾼다
-  const { kind, post, angle } = job.redo
-  out.status = 'running'
-  out.stage = kind !== 'photo' ? 'texts' : post === 'usage_example' ? 'usage_photo' : angle ? 'angles' : 'retouch'
-  return out
-}
-
-function photoKey(post, angle) {
-  return `photo:${post}:${angle ?? ''}`
-}
-
 // ---- 활용 예시 추천 (문서의 GET /usage-suggestions) ----
 
 const SUGGEST_TIMEOUT_MS = 25000 // 이보다 늦으면 추천 없이 직접 입력만 보여 준다 (12/1 실제 서버, 이유 포함 13.9~18.4초)
-const SAMPLE_SUGGEST_MS = 600
 
 // 품목 이름으로 활용 예시 후보(최대 3개)를 [{ name, reason }]으로 받는다. 실패하거나 늦으면 빈 목록. 예외를 내지 않는다.
 //   reason: 추천 이유(#44). 이유가 없는 후보는 빈 문자열
@@ -217,29 +125,12 @@ export async function getUsageSuggestions(productName, { signal } = {}) {
   }
 }
 
-const SAMPLE_SUGGESTIONS = [
-  { name: '[예시] 구이', reason: '간단한 반찬이나 술안주로 잘 어울립니다.' },
-  { name: '[예시] 찜', reason: '가족 저녁 식탁에 올리기 좋습니다.' },
-  { name: '[예시] 샐러드', reason: '가볍게 먹고 싶은 점심에 어울립니다.' },
-]
-
-function getSampleSuggestions(name, signal) {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(SAMPLE_SUGGESTIONS), SAMPLE_SUGGEST_MS)
-    signal?.addEventListener('abort', () => {
-      clearTimeout(timer)
-      resolve([])
-    })
-  })
-}
-
 // ---- 인스타그램 게시 (문서의 POST /jobs/{job_id}/publish, 원영님 #37) ----
 
 // 서버가 사진을 올리고 인스타그램이 가져갈 때까지 기다린다. 12/2 실측(원영님 #54): 한 장 18.5초, 두 장 약 30초(세로 30.1초, 가로 29.7초).
 // 사진 한 장마다 약 12초씩 늘어서, 120초에 각도 사진 한 장마다 30초를 더하면 열 장(약 2분 예상)이어도 넉넉하다.
 const PUBLISH_TIMEOUT_MS = 120000
 const PUBLISH_TIMEOUT_PER_ANGLE_MS = 30000
-const SAMPLE_PUBLISH_MS = 1200
 
 // 게시글 하나를 인스타그램에 올린다. post: 'product_photo' 또는 'usage_example'
 //   angles: 제품 소개에서 대표 사진 뒤에 붙일 각도 이름 목록. 있으면 옆으로 넘겨 보는 여러 장 게시글로 올라간다(#51)
@@ -278,25 +169,11 @@ async function publishErrorMessage(response) {
   return '인스타그램에 올리지 못했습니다. 다시 눌러 주세요.'
 }
 
-// 예시 결과: 실제로 올리지 않는다. 활용 예시는 사진이 없어서 서버처럼 409로 거절한다.
-function publishSample(jobId, post, angles = []) {
-  const job = sampleJobs.get(jobId)
-  return new Promise((resolve) => {
-    setTimeout(() => {
-      if (!job) resolve({ ok: false, status: 404, message: '없는 작업 번호입니다.' })
-      else if (post === 'usage_example') resolve({ ok: false, status: 409, message: '사진이나 문구가 없는 게시글은 올릴 수 없습니다.' })
-      else resolve({ ok: true, permalink: null })
-    }, SAMPLE_PUBLISH_MS * (1 + angles.length))
-  })
-}
-
 // ---- 다시 만들기 (사진 다시 만들기, 문구 고치기, 수정 요청) ----
 // 이미 만든 작업(job_id)의 일부만 다시 만든다. 화면은 다시 만드는 동안 지금처럼 2초마다 상태를 묻는다.
 // 주소와 값은 docs/api-spec.md "다시 만들기"(#43)를 따른다. 다시 만드는 동안에도 이전 결과는 그대로 들어 있고,
 // 실패하면 이전 결과를 두고 작업의 redo_error에 이유가 온다.
 //   돌려주는 값: { ok: true } 또는 { ok: false, status, message }. 예외를 내지 않는다.
-
-const SAMPLE_REDO_MS = { photo: 1500, caption: 1000, revise: 1200 }
 
 // 사진 다시 만들기. post: 'product_photo' | 'usage_example', angle: 각도 id (제품 소개일 때 꼭 필요, 대표 사진은 다시 만들 수 없다)
 export function redoPhoto(jobId, { post, angle = null }) {
@@ -321,14 +198,7 @@ function captionBody(post, request) {
 }
 
 async function sendRedo(jobId, path, body, sample) {
-  if (USE_SAMPLE) {
-    const job = sampleJobs.get(jobId)
-    if (!job) return { ok: false, status: 404, message: '작업을 찾을 수 없습니다.' }
-    if (sample.kind === 'photo' && sample.post === 'product_photo' && !sample.angle) return { ok: false, status: 422, message: '어느 사진을 다시 만들지 알 수 없습니다.' }
-    if (job.redo) return { ok: false, status: 409, message: '지금 만드는 중이라 끝난 뒤에 다시 만들 수 있습니다.' }
-    job.redo = { ...sample, doneAt: Date.now() + SAMPLE_REDO_MS[sample.kind] }
-    return { ok: true }
-  }
+  if (USE_SAMPLE) return sendSampleRedo(jobId, sample)
   try {
     const response = await fetch(`${API_URL}/jobs/${encodeURIComponent(jobId)}/${path}`, {
       method: 'POST',

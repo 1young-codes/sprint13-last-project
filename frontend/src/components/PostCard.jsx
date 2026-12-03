@@ -142,13 +142,14 @@ export default function PostCard({
             <input
               type="text"
               aria-label="문구를 어떻게 고칠까요"
-              placeholder="예: 더 짧게, 더 친근하게 (비우면 같은 조건으로 다시 써요)"
+              placeholder="예: 더 짧게, 더 친근하게"
               value={request}
               onChange={(event) => setRequest(event.target.value)}
               autoFocus
             />
             <button type="submit" className="primary">다시 쓰기</button>
             <button type="button" className="secondary" onClick={() => setEditing(false)}>취소</button>
+            <p className="hint rewrite-hint">비워 두면 같은 조건으로 다시 써요.</p>
           </form>
         )}
         <div className="post-actions">
