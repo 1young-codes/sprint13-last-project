@@ -233,6 +233,28 @@ def test_notebook_embeds_its_app_and_worker_and_opens_a_separate_tab_without_log
     assert "NGROK_AUTHTOKEN" not in launcher
 
 
+def test_bf16_reaches_both_launcher_and_training_script():
+    import argparse
+    import ast
+
+    notebook = Path(__file__).resolve().parents[1] / "moss_texture_colab.ipynb"
+    cells = json.loads(notebook.read_text(encoding="utf-8"))["cells"]
+    source = "".join(next(c["source"] for c in cells if c["id"] == "style-worker-source"))
+    tree = ast.parse(source.split("\n", 1)[1])
+    assignment = next(node for node in ast.walk(tree) if isinstance(node, ast.Assign)
+                      and any(isinstance(t, ast.Name) and t.id == "args" for t in node.targets))
+    # Read the actual command's precision arguments on each side of the script path.
+    argv = [node.value if isinstance(node, ast.Constant) else "placeholder"
+            for node in assignment.value.elts]
+    script = argv.index("moss_image_train_network.py")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mixed_precision", default="no")
+    launch, _ = parser.parse_known_args(argv[:script])
+    training, _ = parser.parse_known_args(argv[script + 1:])
+    assert launch.mixed_precision == "bf16"
+    assert training.mixed_precision == "bf16"
+
+
 @pytest.mark.parametrize("previous_session", [False, True])
 def test_service_cell_reports_saved_progress_and_leaves_training_running(tmp_path, monkeypatch, previous_session):
     import ast
