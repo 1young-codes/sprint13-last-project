@@ -152,6 +152,93 @@ body {
   }
 }
 
+/* ---------- 휴대폰 틀 (mobile/MobileApp.jsx) ---------- */
+/* 위쪽 줄은 한 줄로 짧게, 탭은 아래쪽에 고정. 아이폰 홈 막대 자리(safe-area)만큼 띄운다. */
+.m-app {
+  --m-tabs-height: 60px;
+  min-height: 100dvh;
+}
+
+.m-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  padding-top: max(10px, env(safe-area-inset-top));
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.m-topbar .brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-disconnect {
+  flex-shrink: 0;
+  padding: 6px 0;
+  font-size: 14px;
+}
+
+.m-content {
+  padding: 16px 16px 24px;
+}
+
+.m-app.with-tabs .m-content {
+  padding-bottom: calc(var(--m-tabs-height) + env(safe-area-inset-bottom) + 24px);
+}
+
+.m-tabs {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  height: calc(var(--m-tabs-height) + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+
+.m-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.m-tab.active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* 게시글 만들기의 입력·결과 단계 맨 아래 버튼(다음, 게시)은 아래쪽 탭 바로 위에 붙여 늘 보이게 한다 */
+.m-app.with-tabs .page > .footer:not(.end) {
+  position: sticky;
+  bottom: calc(var(--m-tabs-height) + env(safe-area-inset-bottom));
+  z-index: 10;
+  margin: 20px -16px 0;
+  padding: 12px 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+
 /* ---------- 버튼과 입력 ---------- */
 button {
   font: inherit;
