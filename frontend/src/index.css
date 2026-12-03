@@ -336,7 +336,10 @@ input[type='text'] {
   font-size: 14px;
 }
 
+/* 칸에 꽉 채워 가운데 정사각형을 보여 준다. 칸 안에 붙여 두지 않으면 세로 사진이 아래로 넘쳐 위쪽만 보인다. */
 .post-photo img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -618,10 +621,19 @@ input[type='text'] {
   text-align: center;
 }
 
+/* 결과 카드 사진과 같은 이유로 칸 안에 붙여 둔다 */
 .tile img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+/* 사진을 칸 안에 붙이면 사진이 위에 그려지므로, 표시는 사진 위로 올린다 */
+.tile-badge,
+.tile-many {
+  z-index: 1;
 }
 
 .tile.empty {
