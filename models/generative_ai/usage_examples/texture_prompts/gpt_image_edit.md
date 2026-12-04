@@ -1,0 +1,5 @@
+Re-render the entire supplied photograph, from edge to edge, with a restrained AI-generated photographic surface finish. Apply the treatment consistently to the subject, its surroundings, and the background. Adapt subtly to the properties of each visible material. The main material in this image is {material}. Give the whole photo slightly more even micro-contrast, more regular fine detail, and subtly more continuous highlights where reflections already exist.
+
+{edit}
+
+Preserve the exact framing, placement, body and object shapes, expressions, poses, text, marks, existing light direction, shadow geometry, and camera perspective. Preserve all existing seams, contours, and object counts. Keep areas that are already smooth naturally smooth. Retain fine detail while making the image feel subtly more synthetic and evenly rendered. Use a continuous finish without retouched zones, hard edit boundaries, text changes, blur, added grain, filters, or new objects. Render the original scene, with a change in surface finish across the entire picture.
