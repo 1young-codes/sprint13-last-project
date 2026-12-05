@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanSuggestions, EMPTY_FORM, missingFields, parsePrice, toggleUsage, usageItems } from './postForm.js'
+import { cleanSuggestions, EMPTY_FORM, formatElapsed, missingFields, parsePrice, readSuggestions, toggleUsage, usageItems } from './postForm.js'
 
 test('가격: 쉼표, 빈칸, "원"을 붙여 써도 숫자만 읽는다', () => {
   assert.equal(parsePrice('25000'), 25000)
@@ -51,4 +51,36 @@ test('추천 후보: 후보 안의 쉼표는 가운뎃점으로 바꿔서, 눌�
 
 test('추천 후보: 빈 후보와 겹치는 후보는 뺀다', () => {
   assert.deepEqual(cleanSuggestions(['회', ' ', '회', '구이']), ['회', '구이'])
+})
+
+test('추천 응답: 이유(items)가 있으면 이름과 이유를 함께 읽는다', () => {
+  const body = {
+    suggestions: ['참도미 소금구이', '회, 초밥'],
+    items: [
+      { name: '참도미 소금구이', reason: ' 술안주로 좋습니다. ' },
+      { name: '회, 초밥', reason: '' },
+      { name: '참도미 소금구이', reason: '겹친 후보' },
+    ],
+  }
+  assert.deepEqual(readSuggestions(body), [
+    { name: '참도미 소금구이', reason: '술안주로 좋습니다.' },
+    { name: '회·초밥', reason: '' },
+  ])
+})
+
+test('추천 응답: 이유가 없는 예전 서버나 이상한 값도 받는다', () => {
+  assert.deepEqual(readSuggestions({ suggestions: ['회', '구이'] }), [
+    { name: '회', reason: '' },
+    { name: '구이', reason: '' },
+  ])
+  assert.deepEqual(readSuggestions({ suggestions: [], items: [] }), [])
+  assert.deepEqual(readSuggestions({ items: [{ reason: '이름 없음' }, null, { name: 3 }] }), [])
+  assert.deepEqual(readSuggestions(null), [])
+})
+
+test('지난 시간: 분과 초로 읽기 쉽게 쓴다', () => {
+  assert.equal(formatElapsed(0), '0초')
+  assert.equal(formatElapsed(45_900), '45초')
+  assert.equal(formatElapsed(133_000), '2분 13초')
+  assert.equal(formatElapsed(-5), '0초')
 })

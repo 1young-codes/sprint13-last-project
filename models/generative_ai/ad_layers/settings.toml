@@ -1,0 +1,160 @@
+# 레이어 광고 만들기 설정입니다. 경로는 프로젝트 루트 기준입니다.
+
+[paths]
+output_dir = "outputs/ad_layers"
+font_dir = "data/fonts"                   # 폰트를 처음 쓸 때 여기로 내려받습니다
+
+[canvas]
+width = 1024
+height = 1024
+background_color = "#808080"              # 배경 생성에 넘기는 빈 캔버스 색
+
+[product]
+max_share = 0.55                          # 제품이 캔버스 가로·세로에서 차지할 최대 비율
+center_x = 0.5                            # 제품 가운데의 가로 위치 (캔버스 대비)
+bottom_y = 0.85                           # 제품 바닥의 세로 위치 (캔버스 대비)
+mask_threshold = 0.5                      # 이보다 진한 마스크를 제품으로 봅니다
+
+[text_layout]
+font_limits = { title = 0.10, subtitle = 0.036, price = 0.05 }
+
+# 캔버스 대비 [왼쪽, 위, 가로, 세로]. 제품 위 빈 공간에 배치합니다.
+[[template]]
+role = "title"
+box = [0.08, 0.05, 0.84, 0.11]
+[[template]]
+role = "subtitle"
+box = [0.12, 0.17, 0.76, 0.04]
+[[template]]
+role = "price"
+box = [0.30, 0.22, 0.40, 0.06]
+
+[generation]
+seed = 0
+steps = 25
+background_prompt = "Turn this blank canvas into a photograph of an empty setting. {view} Setting: {scene} Keep the center and the full upper third clear. The continuous surface must extend through the center without a seam. No foreground object, food, product, lettering, logo or watermark. Any decor stays at the far edges."
+overhead_view = "Photograph the flat tabletop from directly above. Only the horizontal surface is visible."
+angled_view = "Show a continuous surface below and behind the foreground, with empty space above. Keep the surface unobstructed at the horizontal center, about 85 percent down the frame."
+
+# 분위기 3종. idea는 사장님 한 줄이 없을 때 쓰는 기본 장면, style은 장면 설명과 문구에 참고할 분위기, fonts는 역할별 고정 폰트입니다.
+[moods.minimal]
+label = "미니멀 스튜디오"
+idea = "단색 배경의 깔끔한 스튜디오, 부드러운 조명"
+style = "clean minimal studio advertisement, modern sans-serif type, lots of empty space"
+fonts = { title = "noto_sans_kr_black", subtitle = "noto_sans_kr", price = "noto_sans_kr_black", cta = "noto_sans_kr" }
+
+[moods.lifestyle]
+label = "생활 연출"
+idea = "제품을 실제로 쓰는 자연스러운 생활 공간"
+style = "warm lifestyle magazine advertisement, elegant serif headline"
+fonts = { title = "noto_serif_kr", subtitle = "noto_sans_kr", price = "noto_sans_kr_black", cta = "noto_sans_kr" }
+
+[moods.sale]
+label = "계절·행사 세일"
+idea = "계절 행사 분위기의 밝고 활기찬 세일 장면"
+style = "bold seasonal sale advertisement, big heavy headline, eye-catching price"
+fonts = { title = "black_han_sans", subtitle = "noto_sans_kr", price = "black_han_sans", cta = "noto_sans_kr_black" }
+
+# 고정 폰트. 모두 SIL 오픈 폰트 라이선스라 상업 광고에 쓸 수 있습니다.
+[fonts.noto_sans_kr]
+url = "https://github.com/google/fonts/raw/main/ofl/notosanskr/NotoSansKR%5Bwght%5D.ttf"
+file = "NotoSansKR.ttf"
+weight = 500
+
+[fonts.noto_sans_kr_black]
+url = "https://github.com/google/fonts/raw/main/ofl/notosanskr/NotoSansKR%5Bwght%5D.ttf"
+file = "NotoSansKR.ttf"
+weight = 900
+
+[fonts.noto_serif_kr]
+url = "https://github.com/google/fonts/raw/main/ofl/notoserifkr/NotoSerifKR%5Bwght%5D.ttf"
+file = "NotoSerifKR.ttf"
+weight = 700
+
+[fonts.black_han_sans]
+url = "https://github.com/google/fonts/raw/main/ofl/blackhansans/BlackHanSans-Regular.ttf"
+file = "BlackHanSans-Regular.ttf"
+weight = 400
+
+[fonts.pretendard]
+url = "https://github.com/orioncactus/pretendard/raw/main/packages/pretendard/dist/public/variable/PretendardVariable.ttf"
+file = "PretendardVariable.ttf"
+weight = 500
+
+[fonts.gasoek_one]
+url = "https://github.com/google/fonts/raw/main/ofl/gasoekone/GasoekOne-Regular.ttf"
+file = "GasoekOne-Regular.ttf"
+weight = 400
+
+[fonts.nanum_myeongjo]
+url = "https://github.com/google/fonts/raw/main/ofl/nanummyeongjo/NanumMyeongjo-ExtraBold.ttf"
+file = "NanumMyeongjo-ExtraBold.ttf"
+weight = 800
+
+[fonts.nanum_brush]
+url = "https://github.com/google/fonts/raw/main/ofl/nanumbrushscript/NanumBrushScript-Regular.ttf"
+file = "NanumBrushScript-Regular.ttf"
+weight = 400
+
+[fonts.do_hyeon]
+url = "https://github.com/google/fonts/raw/main/ofl/dohyeon/DoHyeon-Regular.ttf"
+file = "DoHyeon-Regular.ttf"
+weight = 400
+
+[fonts.gowun_batang]
+url = "https://github.com/google/fonts/raw/main/ofl/gowunbatang/GowunBatang-Bold.ttf"
+file = "GowunBatang-Bold.ttf"
+weight = 700
+
+# 서체 체계. 언어모델은 tone 하나만 고르고, 크기와 위치는 typeset.py가 사진의 빈 자리에서 계산합니다.
+# 크기 비율은 모두 제목 글자 크기 기준이고, margin·gap·headline_*·info_*는 캔버스 짧은 변 기준입니다.
+[type]
+margin = 0.07          # 가장자리 여백
+gap = 0.035            # 상품 윤곽과 글자 사이 최소 간격
+headline_min = 0.06    # 이보다 작은 제목밖에 못 넣는 자리는 버림
+headline_max = 0.2
+lead_ratio = 0.36      # 도입 문구 크기
+lead_gap = 0.28        # 도입 문구와 제목 사이
+info_ratio = 0.3       # 상품명·가격 크기
+info_min = 0.03
+info_max = 0.045
+info_gap = 0.55        # 제목 바로 아래에 둘 때 제목과 판매 정보 사이
+busy = 0.07            # 이보다 결이 센 곳은 글자 자리에서 뺌
+edge = 0.12            # 밝기(세제곱근)가 이만큼 한 번에 바뀌는 경계선은 글자가 넘지 않음
+edge_min = 0.001       # 이보다 작은(격자 칸 비율) 경계 조각은 선이 아니라 점이므로 막지 않음
+
+[type.tones.bold]
+label = "굵고 힘 있는 고딕. 음식, 할인, 패스트푸드, 활기찬 상품"
+headline = { font = "black_han_sans", tracking = -0.01, line_height = 1.08, scale = 1.0 }
+lead = { font = "pretendard", weight = 600, tracking = 0.02 }
+info = { font = "pretendard", weight = 600, tracking = 0.0 }
+
+[type.tones.heavy]
+label = "아주 두꺼운 포스터 고딕. 한 단어로 세게 외치는 광고, 매운맛, 대용량"
+headline = { font = "gasoek_one", tracking = -0.02, line_height = 1.02, scale = 1.0 }
+lead = { font = "pretendard", weight = 700, tracking = 0.04 }
+info = { font = "pretendard", weight = 600, tracking = 0.0 }
+
+[type.tones.modern]
+label = "단정한 현대 고딕. 화장품, 전자제품, 생활용품, 깔끔한 스튜디오 사진"
+headline = { font = "pretendard", weight = 800, tracking = -0.035, line_height = 1.1, scale = 1.0 }
+lead = { font = "pretendard", weight = 400, tracking = 0.06 }
+info = { font = "pretendard", weight = 600, tracking = 0.0 }
+
+[type.tones.elegant]
+label = "세련된 명조. 디저트, 향초, 와인, 고급 식재료, 차분한 저녁 분위기"
+headline = { font = "noto_serif_kr", weight = 500, tracking = -0.03, line_height = 1.14, scale = 1.0 }
+lead = { font = "pretendard", weight = 400, tracking = 0.12 }
+info = { font = "pretendard", weight = 500, tracking = 0.02 }
+
+[type.tones.classic]
+label = "전통적인 굵은 명조. 한식, 제철 식재료, 오래된 가게, 정성"
+headline = { font = "nanum_myeongjo", tracking = -0.04, line_height = 1.12, scale = 1.0 }
+lead = { font = "pretendard", weight = 500, tracking = 0.08 }
+info = { font = "pretendard", weight = 600, tracking = 0.0 }
+
+[type.tones.handwritten]
+label = "붓글씨 손글씨. 수제, 시장, 따뜻한 집밥, 손맛"
+headline = { font = "nanum_brush", tracking = -0.02, line_height = 0.95, scale = 1.25 }
+lead = { font = "pretendard", weight = 600, tracking = 0.04 }
+info = { font = "pretendard", weight = 600, tracking = 0.0 }

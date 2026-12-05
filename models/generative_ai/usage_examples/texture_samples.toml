@@ -1,0 +1,81 @@
+# 분야마다 소재 10개 × 조명 2종 × 구도 2종 × 시드 2개를 생성합니다.
+first_seed = 20261130
+seeds_per_prompt = 2
+followup_count = 100
+
+[generation]
+width = 1216
+height = 832
+steps = 50
+cfg = 3.0
+negative_prompt = ""
+
+[lighting]
+window = "Soft daylight comes from a nearby window."
+indoor = "The scene is lit by an ordinary overhead indoor light."
+
+[framing]
+detail = "A tight detail photo showing the surfaces and small details clearly."
+context = "A wider photo that includes the immediate surroundings."
+
+[subjects]
+food = [
+    "A bowl of bibimbap with warm rice, bean sprouts, and gochujang on a restaurant table.",
+    "Soy-braised mackerel with radish slices in a shallow ceramic dish at a small eatery.",
+    "A slice of sourdough bread with an open crumb beside the loaf on a bakery counter.",
+    "A slice of strawberry shortcake with whipped cream on a cafe plate.",
+    "A scoop of vanilla ice cream softening in a chilled dessert bowl.",
+    "An iced latte with milk and coffee swirling in a clear tumbler on a cafe table.",
+    "A lemon soda with bubbles and melting ice in a glass at a lunch counter.",
+    "Raw oyster mushrooms with visible gills in a bowl on a kitchen prep counter.",
+    "Whole strawberries and a halved strawberry on a produce stall tray.",
+    "Raw marbled beef slices on a tray at a butcher counter.",
+]
+cosmetic = [
+    "An open round jar of face cream with a small smear on its lid on a vanity.",
+    "A clear glass serum bottle and dropper with a bead of serum on the tip by a sink.",
+    "An uncapped brick-red lipstick in a matte tube on a dressing table.",
+    "An open pressed-powder compact with a dusting of powder beside it on a vanity.",
+    "A lightly creased sunscreen squeeze tube beside a small ceramic tray in a bathroom.",
+    "A translucent pump bottle of cleansing gel with small bubbles on a bathroom shelf.",
+    "A small amber glass facial oil bottle on a wooden vanity with its cap beside it.",
+    "An open tin of lip balm with a shallow scoop mark on a dressing table.",
+    "An eyeshadow palette with loose flecks around the pans on a makeup counter.",
+    "A frosted glass perfume bottle with a brushed metal cap on a bedroom shelf.",
+]
+household = [
+    "A glazed ceramic mug with small speckles and a turned foot on a kitchen counter.",
+    "A folded cotton bath towel with visible terry loops on a bathroom shelf.",
+    "An oak cutting board with faint knife marks on a kitchen worktop.",
+    "A brushed stainless steel kettle on a home kitchen counter.",
+    "A small toaster with a matte housing and polished lever on a kitchen counter.",
+    "A partly burned wax candle in a ceramic holder on a living room side table.",
+    "A table lamp with a lightly textured linen shade and a ceramic base on a shelf.",
+    "A borosilicate glass measuring jug with water droplets beside a kitchen sink.",
+    "A clear storage box with a translucent lid on a utility room workbench.",
+    "A woven rattan basket with a folded dishcloth on a dining table.",
+]
+product = [
+    "A folded heavyweight cotton T-shirt with a visible neckline seam on a shop counter.",
+    "A pair of washed denim jeans with creased knees on a clothing shop display.",
+    "A brown leather card holder with visible grain and edge stitching on a counter.",
+    "A canvas tote bag with a double-stitched handle on a wooden shop bench.",
+    "An open kraft paper notebook with unprinted pages on a stationery counter.",
+    "A stack of textured paper envelopes next to a pencil on a shop counter.",
+    "A braided charging cable gently coiled on an electronics shop counter.",
+    "A matte plastic wireless mouse on a desk with a fabric mouse mat.",
+    "A pair of translucent acetate eyeglass frames on an optician's display tray.",
+    "A brushed silver pendant on a fine chain in a small fabric-lined jewelry tray.",
+]
+store = [
+    "A neighborhood cafe counter with stacked mugs, a wood front, and an espresso machine.",
+    "A bakery display case with bread trays and a tiled counter behind the glass.",
+    "A small noodle shop with worn wooden tables and stainless steel utensil holders.",
+    "A produce stand with fruit in crates lined up along a shop window.",
+    "A small clothing shop with cotton shirts on hangers beside a linen curtain.",
+    "A stationery shop shelf with paper goods, shallow drawers, and a glass display cabinet.",
+    "A ceramics workshop with unglazed bowls drying on a wooden rack.",
+    "A florist's work area with galvanized buckets, stems, and wrapping paper.",
+    "A tailor's worktable with folded fabrics beside a sewing machine.",
+    "A neighborhood home goods shop with glassware and metal kitchen tools on wooden shelves.",
+]

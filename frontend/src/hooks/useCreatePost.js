@@ -1,5 +1,14 @@
-import { useEffect, useState } from 'react'
-import { createPostJob, getPostJob, getUsageSuggestions, POLL_MS } from '../api/postApi.js'
+import { useEffect, useRef, useState } from 'react'
+import {
+  createPostJob,
+  getPostJob,
+  getUsageSuggestions,
+  POLL_MS,
+  publishPost,
+  redoPhoto,
+  reviseCaptions,
+  rewriteCaption,
+} from '../api/postApi.js'
 import { publishPosts } from '../api/feedApi.js'
 import { EMPTY_FORM, missingFields, parsePrice, toggleUsage } from '../postForm.js'
 import { postProgress } from '../postProgress.js'
@@ -13,6 +22,9 @@ import { postProgress } from '../postProgress.js'
 // 품목 입력이 멈추고 이만큼 지나면 추천을 묻는다 (글자마다 묻지 않게)
 const SUGGEST_DELAY_MS = 700
 
+// 인스타그램 게시글의 첫 장은 늘 대표 사진이다(#37, #51). 그래서 대표 사진은 체크를 꺼서 뺄 수 없다.
+export const LOCKED_SLIDES = ['original']
+
 export function useCreatePost({ onPublished } = {}) {
   const [step, setStep] = useState(0) // 0 입력, 1 결과, 2 게시
   const [photo, setPhoto] = useState(null)
@@ -24,6 +36,11 @@ export function useCreatePost({ onPublished } = {}) {
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('') // 서버가 돌려준 한국어 문장
   const [publishing, setPublishing] = useState(false)
+  const [publishError, setPublishError] = useState('') // 인스타그램에 올리지 못했을 때 서버가 준 한국어 문장
+  const [published, setPublished] = useState(null) // { product, usage } 각 게시글을 인스타그램에 올린 결과
+  const [redoing, setRedoing] = useState(null) // 다시 만드는 중인 것 { kind: 'photo' | 'caption' | 'revise', post, angle }
+  const [redoError, setRedoError] = useState('') // 다시 만들기를 서버가 거절했을 때의 한국어 문장
+  const redoSending = useRef(false) // 다시 만들기 요청의 답을 기다리는 중인지
   const [found, setFound] = useState({ name: '', list: [] }) // 어떤 품목으로 받은 활용 예시 후보인지
 
   // 사진이 바뀌면 미리보기 주소를 새로 만들고, 이전 주소는 정리한다.
@@ -38,7 +55,7 @@ export function useCreatePost({ onPublished } = {}) {
     if (!job || (job.status !== 'queued' && job.status !== 'running')) return undefined
     const timer = setTimeout(async () => {
       const next = await getPostJob(job.jobId)
-      setJob({ jobId: job.jobId, angles: job.angles, ...next })
+      setJob({ jobId: job.jobId, angles: job.angles, startedAt: job.startedAt, ...next })
     }, POLL_MS)
     return () => clearTimeout(timer)
   }, [job])
@@ -88,8 +105,10 @@ export function useCreatePost({ onPublished } = {}) {
         notes: form.notes.trim(),
         angles,
       })
-      setJob({ jobId, status: 'queued', angles })
+      setJob({ jobId, status: 'queued', angles, startedAt: Date.now() }) // startedAt: 지난 시간을 보여 주려고
       setExcluded([])
+      setRedoing(null) // 새 게시글을 만들 때 이전 다시 만들기 안내가 남지 않게 (원영님 #53 리뷰)
+      setRedoError('')
       setStep(1)
     } catch (error) {
       setSubmitError(error.message)
@@ -99,26 +118,83 @@ export function useCreatePost({ onPublished } = {}) {
   }
 
   function toggleSlide(key) {
+    if (LOCKED_SLIDES.includes(key)) return
     setExcluded((prev) => (prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key]))
   }
 
-  // 고른 사진과 문구를 피드에 올리고 ③ 게시로 넘어간다.
+  // 인스타그램에 제품 소개, 활용 예시 순서로 올리고, 내 피드에 저장한 뒤 ③ 게시로 넘어간다.
+  // 제품 소개는 대표 사진 뒤에 체크가 켜진 각도 사진을 붙여 여러 장으로 올린다.
+  // 제품 소개를 못 올리면 결과 화면에 남아서 다시 누를 수 있게 한다.
+  // 활용 예시는 사진이 없으면(서버 409) 인스타그램에는 건너뛰고 내 피드에만 저장한다.
   async function publish() {
     setPublishing(true)
+    setPublishError('')
     try {
-      const { chosen } = postProgress(job, excluded)
+      const { chosen, publishAngles } = postProgress(job, excluded)
+      const product = await publishPost(job.jobId, 'product_photo', publishAngles)
+      if (!product.ok) {
+        setPublishError(product.message)
+        return
+      }
+      const usageReady = Boolean(job.usage_example?.image_url && job.usage_example?.caption)
+      let usage = usageReady ? await publishPost(job.jobId, 'usage_example') : { ok: false, status: 409 }
+      if (!usage.ok && usage.status === 409 && !usageReady) {
+        usage = { ...usage, skipped: true, message: '활용 예시 사진이 아직 없어서 인스타그램에는 올리지 않았습니다.' }
+      }
+
       const feed = await publishPosts({
         productName: form.productName.trim(),
         productImages: chosen.map((slide) => slide.url),
         product: job.product_photo,
         usage: job.usage_example,
+        permalinks: { product: product.permalink, usage: usage.ok ? usage.permalink : null },
       })
       onPublished?.(feed)
+      setPublished({ product, usage })
       // 올리는 동안 다른 단계로 갔다면 그 화면을 덮지 않는다 (게시글은 피드에 저장된다)
       setStep((current) => (current === 1 ? 2 : current))
     } finally {
       setPublishing(false)
     }
+  }
+
+  // 다시 만들기: 서버에 부탁하고, 받아 주면 작업을 다시 running으로 두어 2초마다 묻기를 다시 시작한다.
+  // 서버는 다시 만드는 부분만 비우고, 끝나면 ready로 돌아간다.
+  // 버튼을 빠르게 두 번 누르면 두 번째 요청이 409로 거절되어 빨간 안내가 남는다. 답을 기다리는 동안은 다시 보내지 않는다.
+  async function requestRedo(call, info) {
+    if (redoSending.current) return
+    redoSending.current = true
+    setRedoError('')
+    try {
+      const result = await call()
+      if (!result.ok) {
+        setRedoError(result.message)
+        return
+      }
+      setRedoing(info)
+      setJob((prev) => ({ ...prev, status: 'running', startedAt: Date.now() }))
+    } finally {
+      redoSending.current = false
+    }
+  }
+
+  // slideKey: 제품 소개는 각도 id, 활용 예시는 'usage'. 대표 사진('original')은 다시 만들 수 없다(#48)
+  function redoPhotoOf(slideKey) {
+    if (slideKey === 'original') return Promise.resolve()
+    const info = slideKey === 'usage'
+      ? { kind: 'photo', post: 'usage_example', angle: null }
+      : { kind: 'photo', post: 'product_photo', angle: slideKey }
+    return requestRedo(() => redoPhoto(job.jobId, info), info)
+  }
+
+  function rewriteCaptionOf(post, request) {
+    const info = { kind: 'caption', post, request }
+    return requestRedo(() => rewriteCaption(job.jobId, info), info)
+  }
+
+  function reviseBoth(request) {
+    const info = { kind: 'revise', request }
+    return requestRedo(() => reviseCaptions(job.jobId, request), info)
   }
 
   function restart() {
@@ -127,6 +203,10 @@ export function useCreatePost({ onPublished } = {}) {
     setAngles([])
     setJob(null)
     setExcluded([])
+    setPublishError('')
+    setPublished(null)
+    setRedoing(null)
+    setRedoError('')
     setStep(0)
   }
 
@@ -155,7 +235,16 @@ export function useCreatePost({ onPublished } = {}) {
     toggleSlide,
     backToInput: () => setStep(0),
     publishing,
+    publishError,
     publish,
+    lockedSlides: LOCKED_SLIDES,
+    published,
+    // 다시 만들기 (작업이 다시 ready가 되면 redoing은 null로 보인다)
+    redoing: job && (job.status === 'queued' || job.status === 'running') ? redoing : null,
+    redoError,
+    redoPhoto: redoPhotoOf,
+    rewriteCaption: rewriteCaptionOf,
+    reviseCaptions: reviseBoth,
     // ③ 게시
     restart,
   }

@@ -3,7 +3,8 @@
 // 서버에 저장하게 되면 이 파일만 바꾼다. 화면(컴퓨터, 휴대폰)은 그대로 쓴다.
 //
 // 저장하는 게시글 하나의 모양 (최신이 앞):
-//   { id, kind: 'product' | 'usage', productName, createdAt, images: [사진 주소...], caption, hashtags: [...] }
+//   { id, kind: 'product' | 'usage', productName, createdAt, images: [사진 주소...], caption, hashtags: [...], permalink }
+//   permalink: 인스타그램에 올라간 게시물 주소. 올리지 않았거나 주소를 못 받았으면 null
 // 사진은 작게 줄여서 글자(data 주소)로 저장한다. 서버 사진 주소나 예시 결과의 임시 주소는
 // 서버가 다시 켜지거나 새로 고침하면 사라지기 때문이다.
 
@@ -58,7 +59,8 @@ function toThumbnail(url) {
 
 // 게시글 2개(제품 소개, 활용 예시)를 피드 맨 앞에 넣고, 새 목록을 돌려준다.
 //   productName: 품목, productImages: 고른 제품 소개 사진 주소들, product/usage: 서버 결과의 product_photo, usage_example
-export async function publishPosts({ productName, productImages, product, usage }) {
+//   permalinks: { product, usage } 인스타그램 게시물 주소 (없으면 null)
+export async function publishPosts({ productName, productImages, product, usage, permalinks = {} }) {
   const createdAt = new Date().toISOString()
   const stamp = Date.now()
   const [productThumbs, usageThumb] = await Promise.all([
@@ -75,6 +77,7 @@ export async function publishPosts({ productName, productImages, product, usage 
       images: usageThumb ? [usageThumb] : [],
       caption: usage?.caption ?? '',
       hashtags: usage?.hashtags ?? [],
+      permalink: permalinks.usage ?? null,
     },
     {
       id: `${stamp}-product`,
@@ -84,6 +87,7 @@ export async function publishPosts({ productName, productImages, product, usage 
       images: productThumbs.filter(Boolean),
       caption: product?.caption ?? '',
       hashtags: product?.hashtags ?? [],
+      permalink: permalinks.product ?? null,
     },
   ]
   return writeFeed([...added, ...loadFeed()])

@@ -40,3 +40,30 @@ export function cleanSuggestions(list) {
   const cleaned = list.map((item) => item.replace(/\s*[,，、]\s*/g, '·').trim()).filter(Boolean)
   return [...new Set(cleaned)]
 }
+
+// 추천 응답을 화면에서 쓰는 모양 [{ name, reason }]으로 바꾼다.
+// items(이름과 추천 이유, #44)가 있으면 그것을 쓰고, 없으면 이름만 담은 suggestions를 쓴다(이유는 빈 문자열).
+// 이름은 cleanSuggestions와 같이 정리하고, 겹치면 처음 것만 남긴다.
+export function readSuggestions(body) {
+  const items = Array.isArray(body?.items) ? body.items : []
+  const named = items.length
+    ? items.filter((item) => typeof item?.name === 'string')
+    : (Array.isArray(body?.suggestions) ? body.suggestions : []).filter((item) => typeof item === 'string').map((name) => ({ name }))
+  const seen = new Set()
+  const list = []
+  for (const item of named) {
+    const [name] = cleanSuggestions([item.name])
+    if (!name || seen.has(name)) continue
+    seen.add(name)
+    list.push({ name, reason: typeof item.reason === 'string' ? item.reason.trim() : '' })
+  }
+  return list
+}
+
+// 지난 시간을 "2분 13초", "45초"처럼 읽기 쉽게 쓴다 (만드는 동안 보여 줌)
+export function formatElapsed(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000))
+  const minutes = Math.floor(total / 60)
+  const seconds = total % 60
+  return minutes > 0 ? `${minutes}분 ${seconds}초` : `${seconds}초`
+}
