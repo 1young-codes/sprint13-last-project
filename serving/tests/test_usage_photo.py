@@ -21,17 +21,73 @@ def test_usage_photo_passes_negative_prompt_to_generator(tmp_path, monkeypatch):
             assert usage == "구이"
             return {"options": [option]}
 
+        def check(self, photo, selected):
+            assert selected == option
+            return {"matches": True, "defects": []}
+
     def generate(jobs, folder, conditions):
         assert jobs[0]["negative_prompt"] == option["negative_prompt"]
         result = folder / conditions[0]
         result.mkdir(parents=True)
-        Image.new("RGB", (8, 8)).save(result / "usage.png")
+        Image.new("RGB", (8, 8)).save(result / f"{jobs[0]['id']}.png")
 
     monkeypatch.setattr(usage_photo, "Planner", Planner)
     monkeypatch.setattr(usage_photo, "generate", generate)
     assert usage_photo.main(tmp_path, "구이").is_file()
     saved = json.loads((tmp_path / "usage_plan.json").read_text(encoding="utf-8"))
     assert saved["options"][0] == option
+    checks = json.loads((tmp_path / "usage_checks.json").read_text(encoding="utf-8"))
+    assert len(checks) == 1 and checks[0]["matches"] and checks[0]["file"] == usage_photo.RAW
+
+
+@pytest.mark.parametrize("verdicts", [[False, True], [False, False, True], [False, False, False]])
+def test_usage_photo_retries_clear_mismatches_and_never_returns_rejected_image(tmp_path, monkeypatch, verdicts):
+    import json
+    from PIL import Image
+    from serving import usage_photo
+
+    Image.new("RGB", (8, 8)).save(tmp_path / "input.png")
+    answers = iter(verdicts)
+    generated = []
+    option = {"prompt": "One boneless ribeye", "negative_prompt": "bones"}
+
+    class Planner:
+        def plan(self, photo, usage):
+            return {"options": [option]}
+
+        def check(self, photo, selected):
+            assert not (tmp_path / usage_photo.RAW).exists()
+            assert selected == option  # 지시문 수정으로 원래 요청의 검사 기준까지 바뀌지 않습니다.
+            matches = next(answers)
+            return {"matches": matches, "defects": [] if matches else ["갈비뼈가 보임"]}
+
+        def revise(self, selected, defects):
+            assert defects == ["갈비뼈가 보임"]
+            return {**selected, "prompt": selected["prompt"] + " revised"}
+
+    def generate(jobs, folder, conditions):
+        job = jobs[0]
+        assert job["negative_prompt"] == "bones"
+        generated.append(job)
+        target = folder / conditions[0]
+        target.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (8, 8), (len(generated), 0, 0)).save(target / f"{job['id']}.png")
+
+    monkeypatch.setattr(usage_photo, "Planner", Planner)
+    monkeypatch.setattr(usage_photo, "generate", generate)
+    if any(verdicts):
+        result = usage_photo.main(tmp_path, "스테이크")
+        assert Image.open(result).getpixel((0, 0)) == (len(verdicts), 0, 0)
+    else:
+        with pytest.raises(ValueError, match="3번"):
+            usage_photo.main(tmp_path, "스테이크")
+        assert not (tmp_path / usage_photo.RAW).exists()
+    assert len(generated) == len(verdicts)
+    assert len({job["id"] for job in generated}) == len(verdicts)
+    assert len({job["seed"] for job in generated}) == len(verdicts)
+    assert [job["prompt"] for job in generated] == [option["prompt"] + " revised" * i for i in range(len(verdicts))]
+    checks = json.loads((tmp_path / "usage_checks.json").read_text(encoding="utf-8"))
+    assert [entry["matches"] for entry in checks] == verdicts
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="부모가 죽으면 같이 끝나기는 리눅스에서만 된다")

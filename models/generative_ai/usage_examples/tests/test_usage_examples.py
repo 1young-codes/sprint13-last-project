@@ -44,6 +44,72 @@ def test_whole_fish_guidance_depends_on_usage_not_raw_photo(usage, whole):
     assert (planner.prompts["plan"]["whole_fish_hint"] in calls[-1][2]) == whole
 
 
+@pytest.mark.parametrize("defects", [[], ["무뼈 요청인데 갈비뼈가 보임"]])
+def test_usage_check_uses_generated_photo_and_bounded_review_model(defects):
+    def ask(step, images, text, **kwargs):
+        assert step == "usage_check" and len(images) == 1
+        assert "One boneless ribeye serving." in text
+        assert kwargs == {"model": "review-model", "max_completion_tokens": 2048}
+        return json.dumps({"defects": defects})
+
+    planner = plan_module.Planner.__new__(plan_module.Planner)
+    planner.ai = SimpleNamespace(ask=ask, settings={"review_model": "review-model"})
+    planner.prompts = plan_module.read_toml("prompts.toml")
+    result = planner.check(Image.new("RGB", (8, 8)), {"prompt": "One boneless ribeye serving."})
+    assert result == {"matches": not defects, "defects": defects}
+
+
+@pytest.mark.parametrize("answer", [{}, {"defects": "없음"}, {"defects": [1]}, {"defects": [""]}])
+def test_usage_check_rejects_malformed_verdict(answer):
+    planner = plan_module.Planner.__new__(plan_module.Planner)
+    planner.ai = SimpleNamespace(ask=lambda *args, **kwargs: json.dumps(answer),
+                                 settings={"review_model": "review-model"})
+    planner.prompts = plan_module.read_toml("prompts.toml")
+    with pytest.raises(ValueError, match="defects"):
+        planner.check(Image.new("RGB", (8, 8)), {"prompt": "One cooked serving."})
+
+
+def test_interpreter_forwards_review_limit_without_changing_other_calls():
+    from models.generative_ai.photo_retouch.interpret import Interpreter
+
+    calls = []
+    def create(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(usage=None, choices=[SimpleNamespace(message=SimpleNamespace(content="{}"))])
+
+    ai = Interpreter.__new__(Interpreter)
+    ai.settings = {"image_long_side": 1024, "model": "planning-model"}
+    ai.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    ai.usage = []
+    ai.ask("check", [], "check", model="review-model", max_completion_tokens=2048)
+    ai.ask("plan", [], "plan")
+    assert calls[0]["model"] == "review-model" and calls[0]["max_completion_tokens"] == 2048
+    assert calls[1]["model"] == "planning-model" and "max_completion_tokens" not in calls[1]
+
+
+@pytest.mark.parametrize("answer", [
+    {"prompt": "Overhead cooked beef meat portion.", "negative_prompt": "bones"},
+    {"prompt": "", "negative_prompt": "bones"},
+    {"prompt": "Cooked beef.", "negative_prompt": ["bones"]},
+])
+def test_revision_uses_observed_defects_without_original_photo(answer):
+    def ask(step, images, text, **kwargs):
+        assert step == "usage_revise" and images == []
+        assert "One boneless ribeye" in text and "갈비뼈가 보임" in text
+        assert kwargs == {"model": "review-model", "max_completion_tokens": 2048}
+        return json.dumps(answer)
+
+    planner = plan_module.Planner.__new__(plan_module.Planner)
+    planner.ai = SimpleNamespace(ask=ask, settings={"review_model": "review-model"})
+    planner.prompts = plan_module.read_toml("prompts.toml")
+    if answer["prompt"] and isinstance(answer["negative_prompt"], str):
+        revised = planner.revise({"prompt": "One boneless ribeye"}, ["갈비뼈가 보임"])
+        assert revised["prompt"] == answer["prompt"] and revised["negative_prompt"] == "bones"
+    else:
+        with pytest.raises(ValueError):
+            planner.revise({"prompt": "One boneless ribeye"}, ["갈비뼈가 보임"])
+
+
 def test_scene_negative_prompt_reaches_generation_job():
     answer = {"category": "food", "options": [{"name_ko": "구이", "prompt": "One grilled fillet.",
                                               "negative_prompt": " fish heads, split panels "}]}

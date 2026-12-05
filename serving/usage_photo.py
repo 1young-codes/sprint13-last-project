@@ -1,4 +1,4 @@
-"""활용 예시 사진 한 장: 해석(GPT 두 번) → MOSS 생성. 민기님 PR #17 함수를 그대로 부른다.
+"""활용 예시 사진 한 장: 해석 → MOSS 생성 → 손질·사용 형태 검사.
 
 API 서버가 작업마다 별도 프로세스로 실행한다. 끝나면 프로세스와 함께 그래픽 메모리가 돌아간다.
 각도와 업스케일은 빼고, 보정은 서버에 올려 둔 보정 모델로 한다(AD-61).
@@ -9,6 +9,7 @@ API 서버가 작업마다 별도 프로세스로 실행한다. 끝나면 프로
 """
 import sys
 import json
+import uuid
 from pathlib import Path
 
 
@@ -38,22 +39,37 @@ from models.generative_ai.usage_examples.plan import Planner  # noqa: E402
 from models.generative_ai.usage_examples.settings import load_settings  # noqa: E402
 
 RAW = "usage_raw.png"
+MAX_ATTEMPTS = 3
 
 
 def main(folder: Path, usage: str, seed: int = 0) -> Path:
-    plan = Planner().plan(Image.open(folder / "input.png").convert("RGB"), usage)
+    planner = Planner()
+    plan = planner.plan(Image.open(folder / "input.png").convert("RGB"), usage)
     (folder / "usage_plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
     settings = load_settings()["generation"]
     condition = settings["default_condition"]
     # 가로(1216×832, 약 1.46:1)만 쓴다. 세로(832×1216)는 인스타그램 API 비율(4:5~1.91:1)을 벗어난다
     option = plan["options"][0]
-    job = {"id": "usage", "prompt": option["prompt"],
-           "negative_prompt": option.get("negative_prompt", settings["negative_prompt"]),
-           "orientation": "landscape", "seed": settings["seed"] + seed}
-    generate([job], folder / "moss", [condition])
     out = folder / RAW
-    (folder / "moss" / condition / "usage.png").replace(out)
-    return out
+    checks = []
+    for attempt in range(MAX_ATTEMPTS):
+        # 다시 만들 때 남아 있는 후보를 기존 결과로 재사용하지 않게 이름을 분리합니다.
+        job = {"id": f"usage-{uuid.uuid4().hex[:12]}", "prompt": option["prompt"],
+               "negative_prompt": option.get("negative_prompt", settings["negative_prompt"]),
+               "orientation": "landscape", "seed": settings["seed"] + seed + attempt}
+        generate([job], folder / "moss", [condition])
+        candidate = folder / "moss" / condition / f"{job['id']}.png"
+        check = planner.check(Image.open(candidate).convert("RGB"), plan["options"][0])
+        checks.append({"attempt": attempt + 1, "seed": job["seed"], **check,
+                       "option": option,
+                       "file": RAW if check["matches"] else str(candidate.relative_to(folder))})
+        (folder / "usage_checks.json").write_text(json.dumps(checks, ensure_ascii=False, indent=2), encoding="utf-8")
+        if check["matches"]:
+            candidate.replace(out)
+            return out
+        if attempt + 1 < MAX_ATTEMPTS:
+            option = planner.revise(option, check["defects"])
+    raise ValueError(f"요청한 손질·사용 형태를 맞추지 못해 {MAX_ATTEMPTS}번 생성한 뒤 중단했습니다")
 
 
 if __name__ == "__main__":

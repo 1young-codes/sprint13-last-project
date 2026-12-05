@@ -6,6 +6,7 @@
    생성 모델도 사진 없이 이 묘사만 보므로, 2번도 사진 없이 묘사만 보게 해서 둘이 같은 정보를 쓰게 합니다.
 """
 
+import json
 import re
 
 from PIL import Image
@@ -64,3 +65,23 @@ class Planner:
         if usage.strip():
             text += self.prompts["plan"]["usage_hint"].format(usage=usage.strip())
         return clean_plan(seen, parse_json(self.ai.ask("plan", [], text)), categories)
+
+    def check(self, photo: Image.Image, option: dict) -> dict:
+        """완성 사진의 명확한 형태 불일치만 검사합니다. 작은 질감 차이는 재생성 사유가 아닙니다."""
+        text = self.prompts["check"]["text"].format(prompt=option["prompt"])
+        answer = parse_json(self.ai.ask("usage_check", [to_array(photo)], text,
+                                       model=self.ai.settings["review_model"], max_completion_tokens=2048))
+        defects = answer.get("defects")
+        if not isinstance(defects, list) or any(not isinstance(item, str) or not item.strip() for item in defects):
+            raise ValueError("활용 사진 검사 결과의 defects는 문자열 목록이어야 합니다")
+        return {"matches": not defects, "defects": defects}
+
+    def revise(self, option: dict, defects: list[str]) -> dict:
+        """실제로 확인된 실패를 반영하되 요청한 요리와 부위는 유지합니다."""
+        text = self.prompts["revise"]["text"].format(
+            option=json.dumps(option, ensure_ascii=False), defects=json.dumps(defects, ensure_ascii=False))
+        answer = parse_json(self.ai.ask("usage_revise", [], text,
+                                       model=self.ai.settings["review_model"], max_completion_tokens=2048))
+        if not isinstance(answer.get("negative_prompt"), str):
+            raise ValueError("수정한 장면의 negative_prompt는 문자열이어야 합니다")
+        return clean_plan({}, {"options": [answer]}, load_categories())["options"][0]

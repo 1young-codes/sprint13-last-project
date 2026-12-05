@@ -49,3 +49,22 @@ The shop owner chose this usage example (in Korean): "{usage}". Make the first o
 # 통구이를 요청했을 때만 붙여 일반 구이의 손질 형태와 섞이지 않게 합니다.
 whole_fish_hint = """
 If this scene is a whole grilled fish, keep its head and tail and describe it as fully cooked: dry browned skin with uneven roasted patches, crisp fin tips and cloudy pale cooked eyes. Show a normal serving from above rather than a close-up of a fresh-looking head. This explicitly requested whole-fish preparation overrides the default headless fillet. Keep the desired head and tail out of negative_prompt."""
+
+[revise]
+text = """Revise an image-generation scene after these defects were actually observed.
+Previous scene: {option}
+Observed defects: {defects}
+Keep the same ingredient species, edible cut, requested preparation, raw/cooked state, dish count and product operating state. Do not solve a mismatch by changing the request. Make a concrete change in wording or composition that addresses the observed defect, rather than merely adding more adjectives or repeating the failed prompt. For boneless ribeye, describe the cooked beef meat portion first, prepared from boneless ribeye, with its outer edge formed entirely by seared meat and soft rendered fat. An overhead view helps show the full edge. Do not introduce slicing unless already requested. Keep positive content in the English prompt and exclusions in negative_prompt. Preserve every required dish; when any dish is raw, never exclude raw or translucent fish flesh. Avoid exaggerated cross-sections and geometric repeated textures. Keep ordinary portions and a single coherent photograph.
+Return JSON only: {{"name_ko": "short Korean scene name", "prompt": "60-110 English words describing the revised visible scene", "negative_prompt": "English comma-separated visual exclusions"}}."""
+
+[check]
+text = """Check this generated usage-example photo against the intended scene:
+{prompt}
+Judge only clear mismatches in the main item, preparation, serving count, or physical anatomy:
+- A headless boneless fish portion must not contain a head, eye, mouth, gill cover, tail or exposed bones. A requested whole grilled fish must keep its head and tail and look cooked.
+- For boneless beef, inspect the entire outer edge carefully. A long rigid rib bone, a bone end or exposed marrow is a mismatch even if the rest looks like a good steak. Natural fat seams and charred meat alone are not bones.
+- Keep every requested dish. Sashimi alongside a grilled fillet intentionally combines raw and cooked fish. Count prepared servings and main products, not raw ingredients or every overlapping slice.
+- A closed bottle must have its cap attached and seated; detached or clearly raised caps are a mismatch.
+- Reject an extra raw animal used as a prop, clearly fused anatomy, floating main objects, or separate photo panels instead of a shared scene.
+Do not reject minor material variation, normal repeated muscle grain, slight plate-rim cropping, props, lighting or photographic style. If a supposed defect is not clearly visible, do not invent it. Inspect the actual picture, not whether its prompt sounds correct.
+Return JSON only: {{"defects": ["short Korean descriptions of clear visible mismatches"]}}. An empty list means the main requested scene matches."""
