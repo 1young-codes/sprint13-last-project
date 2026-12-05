@@ -20,10 +20,12 @@ import gc
 import hashlib
 import importlib.util
 import itertools
+from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import torch
 from PIL import Image
 
@@ -181,10 +183,50 @@ class MossImageModel:
         # 리스트를 넣으면 MagCache 없이 모든 단계를 계산하며, 생성마다 긍정 갈래의 단계별 크기 비율을 붙입니다
         self.calibration: list[list[float]] | None = None
 
+    def encode_image(self, image: Image.Image) -> torch.Tensor:
+        """그림을 생성 모델의 잠재 공간으로 바꿉니다. 공식 파이프라인 끝의 복원(정규화 되돌리기, 2×2 펼치기)의 역순입니다."""
+        vae = self.pipe.vae
+        pixels = torch.from_numpy(np.asarray(image.convert("RGB"), np.float32) / 127.5 - 1)
+        z = vae.encode(pixels.permute(2, 0, 1)[None].to(DEVICE, vae.dtype)).latent_dist.mode()
+        b, c, h, w = z.shape
+        z = z.reshape(b, c, h // 2, 2, w // 2, 2).permute(0, 1, 3, 5, 2, 4).reshape(b, c * 4, h // 2, w // 2)
+        bn, eps = vae.bn, vae.config.batch_norm_eps
+        return ((z - bn.running_mean.view(1, -1, 1, 1)) / (bn.running_var.view(1, -1, 1, 1) + eps).sqrt()).float()
+
+    @contextmanager
+    def keep_known(self, image: Image.Image, known: Image.Image, seed: int):
+        """빈 곳 채우기: 단계마다 known(흰 곳)의 잠재값을 원래 그림에 그 단계만큼 잡음을 섞은 값으로 되돌립니다.
+        돌려주는 잡음으로 생성을 시작해야 합니다. 경계의 잠재 칸은 다시 그려 이음새가 남지 않게 합니다.
+        ponytail: 단계별 섞기(RePaint 없이 한 번)라 경계 색이 어긋날 수 있다. 티가 나면 되돌리기 반복이나 채우기 전용 모델을 본다."""
+        scheduler = self.pipe.scheduler
+        original = self.encode_image(image)
+        mask = torch.from_numpy(np.asarray(known.convert("L"), np.float32) / 255)[None, None].to(DEVICE)
+        keep = (-torch.nn.functional.max_pool2d(-mask, 16) > 0.99).float()  # 16×16 화소가 모두 알려진 칸만 지킴
+        noise = torch.randn(original.shape, generator=torch.Generator(device="cpu").manual_seed(seed)).to(DEVICE)
+        step = scheduler.step
+
+        def blended(prediction, timestep, sample, **kwargs):
+            latents = step(prediction, timestep, sample, **kwargs)[0]
+            sigma = scheduler.sigmas[scheduler.step_index].to(latents)  # step이 끝나 다음 단계의 잡음 크기
+            return (latents * (1 - keep) + ((1 - sigma) * original + sigma * noise) * keep,)
+
+        scheduler.step = blended
+        try:
+            yield noise
+        finally:
+            del scheduler.step
+
     @torch.inference_mode()
     def generate(self, embeds: torch.Tensor, negative: torch.Tensor, width: int, height: int, seed: int,
-                 steps: int, cfg: float) -> Image.Image:
-        """embeds, negative: encode_prompts()로 저장한 인코딩 [토큰, 4096]."""
+                 steps: int, cfg: float, fill: tuple[Image.Image, Image.Image] | None = None) -> Image.Image:
+        """embeds, negative: encode_prompts()로 저장한 인코딩 [토큰, 4096].
+        fill: (그림, 알려진 곳 마스크). 주면 마스크의 흰 곳은 두고 나머지만 그립니다. 크기는 width×height와 같아야 합니다."""
+        if fill is not None:
+            with self.keep_known(*fill, seed) as noise:
+                return self._generate(embeds, negative, width, height, seed, steps, cfg, noise)
+        return self._generate(embeds, negative, width, height, seed, steps, cfg)
+
+    def _generate(self, embeds, negative, width, height, seed, steps, cfg, latents=None) -> Image.Image:
         from diffusers.hooks import HookRegistry
         from diffusers.hooks.hooks import CacheContext, _set_cache_context  # diffusers 0.43 방식
         from diffusers.hooks.mag_cache import _MAG_CACHE_BLOCK_HOOK, _MAG_CACHE_LEADER_BLOCK_HOOK, apply_mag_cache
@@ -208,7 +250,7 @@ class MossImageModel:
         transformer.forward = forward
         try:
             image = self.pipe(prompt_embeds=embeds[None].to(DEVICE), negative_prompt_embeds=negative[None].to(DEVICE),
-                              width=width, height=height, num_inference_steps=steps, guidance_scale=cfg,
+                              width=width, height=height, num_inference_steps=steps, guidance_scale=cfg, latents=latents,
                               generator=torch.Generator(device="cpu").manual_seed(seed)).images[0]
         finally:
             del transformer.forward
