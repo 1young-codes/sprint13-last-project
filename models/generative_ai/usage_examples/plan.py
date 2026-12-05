@@ -24,9 +24,15 @@ def category_listing(categories: dict) -> str:
 def clean_plan(seen: dict, answer: dict, categories: dict) -> dict:
     """두 답을 합쳐 다듬습니다. 모르는 업종은 상품으로, 빈 후보는 버립니다. 후보가 하나도 없으면 오류."""
     category = answer.get("category") if answer.get("category") in categories else FALLBACK_CATEGORY
-    options = [{"name_ko": str(o.get("name_ko") or "").strip(), "prompt": o["prompt"].strip()}
-               for o in answer.get("options") or []
-               if isinstance(o, dict) and isinstance(o.get("prompt"), str) and o["prompt"].strip()]
+    options = []
+    for raw in answer.get("options") or []:
+        if not isinstance(raw, dict) or not isinstance(raw.get("prompt"), str) or not raw["prompt"].strip():
+            continue
+        negative = raw.get("negative_prompt", load_settings()["generation"]["negative_prompt"])
+        if not isinstance(negative, str):
+            raise ValueError("장면의 negative_prompt는 문자열이어야 합니다")
+        options.append({"name_ko": str(raw.get("name_ko") or "").strip(), "prompt": raw["prompt"].strip(),
+                        "negative_prompt": negative.strip()})
     if not options:
         raise ValueError(f"해석 모델이 장면 후보를 내지 않았습니다: {answer}")
     return {"name_ko": str(seen.get("name_ko") or ""), "state": str(seen.get("state") or ""),

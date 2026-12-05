@@ -8,6 +8,7 @@ API 서버가 작업마다 별도 프로세스로 실행한다. 끝나면 프로
 <작업 폴더>/input.png를 읽어 <작업 폴더>/usage_raw.png를 만든다.
 """
 import sys
+import json
 from pathlib import Path
 
 
@@ -41,10 +42,14 @@ RAW = "usage_raw.png"
 
 def main(folder: Path, usage: str, seed: int = 0) -> Path:
     plan = Planner().plan(Image.open(folder / "input.png").convert("RGB"), usage)
+    (folder / "usage_plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
     settings = load_settings()["generation"]
     condition = settings["default_condition"]
     # 가로(1216×832, 약 1.46:1)만 쓴다. 세로(832×1216)는 인스타그램 API 비율(4:5~1.91:1)을 벗어난다
-    job = {"id": "usage", "prompt": plan["options"][0]["prompt"], "orientation": "landscape", "seed": settings["seed"] + seed}
+    option = plan["options"][0]
+    job = {"id": "usage", "prompt": option["prompt"],
+           "negative_prompt": option.get("negative_prompt", settings["negative_prompt"]),
+           "orientation": "landscape", "seed": settings["seed"] + seed}
     generate([job], folder / "moss", [condition])
     out = folder / RAW
     (folder / "moss" / condition / "usage.png").replace(out)

@@ -2,6 +2,8 @@
 
 import csv
 import json
+import sys
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -10,6 +12,7 @@ from models.generative_ai.usage_examples import plan as plan_module
 from models.generative_ai.usage_examples.__main__ import (assign_orientation, calibration_plans, command_plan,
                                                            read_photos)
 from models.generative_ai.usage_examples.plan import clean_plan
+from models.generative_ai.usage_examples.__main__ import jobs_of
 from models.generative_ai.usage_examples.review_page import CSV_FIELDS, build, summarize
 from models.generative_ai.usage_examples.settings import condition_prompt, conditions, load_categories, load_settings
 
@@ -17,6 +20,53 @@ from models.generative_ai.usage_examples.settings import condition_prompt, condi
 def test_every_category_has_scene_direction():
     for rule in load_categories().values():
         assert rule["example_scene"]
+
+
+def test_scene_negative_prompt_reaches_generation_job():
+    answer = {"category": "food", "options": [{"name_ko": "구이", "prompt": "One grilled fillet.",
+                                              "negative_prompt": " fish heads, split panels "}]}
+    result = clean_plan({}, answer, load_categories())
+    job = jobs_of([{"id": "fish", "option": result["options"][0], "orientation": "landscape", "seed": 1}])[0]
+    assert job["negative_prompt"] == "fish heads, split panels"
+    del answer["options"][0]["negative_prompt"]
+    assert clean_plan({}, answer, load_categories())["options"][0]["negative_prompt"] == ""
+    answer["options"][0]["negative_prompt"] = ["heads"]
+    with pytest.raises(ValueError, match="negative_prompt"):
+        clean_plan({}, answer, load_categories())
+
+
+def test_generation_uses_each_jobs_negative_and_legacy_default(tmp_path, monkeypatch):
+    from models.generative_ai.usage_examples import generate as module
+
+    received = []
+    encoded = []
+
+    def encode(prompts, folder):
+        encoded.extend(prompts)
+        return {text: text for text in prompts}
+
+    class Model:
+        name, merged_layers, ratios = "base", 0, None
+
+        def __init__(self, *args):
+            pass
+
+        def generate(self, positive, negative, *args):
+            received.append((positive, negative))
+            return Image.new("RGB", (8, 8))
+
+    cuda = SimpleNamespace(reset_peak_memory_stats=lambda: None, max_memory_allocated=lambda: 0,
+                           empty_cache=lambda: None)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda, load=lambda path: path))
+    monkeypatch.setitem(sys.modules, "models.generative_ai.fast_image_generation.moss_image_model",
+                        SimpleNamespace(MossImageModel=Model, encode_prompts=encode))
+    monkeypatch.setattr(module, "project_path", lambda name: tmp_path)
+    jobs = [{"id": str(i), "prompt": "One fillet", "orientation": "landscape", "seed": i, **extra}
+            for i, extra in enumerate([{"negative_prompt": "heads"}, {"negative_prompt": ""}, {}])]
+    module.generate(jobs, tmp_path / "images", ["original"])
+    default = load_settings()["generation"]["negative_prompt"]
+    assert received == [("One fillet", "heads"), ("One fillet", ""), ("One fillet", default)]
+    assert "heads" in encoded
 
 
 def test_conditions_and_trigger_word():
