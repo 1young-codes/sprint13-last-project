@@ -6,6 +6,8 @@
    생성 모델도 사진 없이 이 묘사만 보므로, 2번도 사진 없이 묘사만 보게 해서 둘이 같은 정보를 쓰게 합니다.
 """
 
+import re
+
 from PIL import Image
 
 from ..photo_retouch.adjustments import to_array
@@ -57,6 +59,8 @@ class Planner:
         text = self.prompts["plan"]["text"].format(name_ko=seen.get("name_ko", ""), state=seen.get("state", ""),
                                                    description=seen["description"], options=OPTIONS,
                                                    categories=category_listing(categories))
+        if re.search(r"통구이|통째|통으로|\bwhole\s+(?:grilled\s+)?fish\b", usage, flags=re.IGNORECASE):
+            text += self.prompts["plan"]["whole_fish_hint"]
         if usage.strip():
             text += self.prompts["plan"]["usage_hint"].format(usage=usage.strip())
         return clean_plan(seen, parse_json(self.ai.ask("plan", [], text)), categories)

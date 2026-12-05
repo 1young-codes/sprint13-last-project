@@ -22,6 +22,28 @@ def test_every_category_has_scene_direction():
         assert rule["example_scene"]
 
 
+@pytest.mark.parametrize("usage,whole", [("", False), ("구이", False), ("회, 구이", False),
+                                       ("껍질 있는 필레 구이", False), ("도미 통구이", True),
+                                       ("통째로 구운 도미", True), ("도미를 통으로 구이", True),
+                                       ("whole grilled fish", True)])
+def test_whole_fish_guidance_depends_on_usage_not_raw_photo(usage, whole):
+    calls = []
+
+    def ask(step, images, text):
+        calls.append((step, len(images), text))
+        if step == "recognize":
+            return json.dumps({"name_ko": "도미", "state": "raw ingredient",
+                               "description": "A whole fish with head and tail on a plate."})
+        return json.dumps({"category": "food", "options": [{"name_ko": "구이", "prompt": "A cooked serving."}]})
+
+    planner = plan_module.Planner.__new__(plan_module.Planner)
+    planner.ai = SimpleNamespace(ask=ask)
+    planner.prompts = plan_module.read_toml("prompts.toml")
+    planner.plan(Image.new("RGB", (8, 8)), usage)
+    assert [(step, count) for step, count, _ in calls] == [("recognize", 1), ("plan", 0)]
+    assert (planner.prompts["plan"]["whole_fish_hint"] in calls[-1][2]) == whole
+
+
 def test_scene_negative_prompt_reaches_generation_job():
     answer = {"category": "food", "options": [{"name_ko": "구이", "prompt": "One grilled fillet.",
                                               "negative_prompt": " fish heads, split panels "}]}
