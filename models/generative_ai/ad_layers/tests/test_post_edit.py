@@ -200,3 +200,107 @@ def test_revert_moves_back_without_deleting(ad):
     assert router.text_roles(current(ad))["price"] == "5,900원"
     run.revert(ad, "original")
     assert router.text_roles(current(ad))["price"] == "6,500원" and (ad / "edits" / "v1").is_dir()
+
+
+# ── 사진 분기 (생성 모델은 가짜) ─────────────────────────────
+
+from models.generative_ai.ad_layers.post_edit import image_edits  # noqa: E402
+from models.generative_ai.photo_retouch import product_mask as mask_module, studio_light  # noqa: E402
+
+
+class FakeQwen:
+    """사진 전체를 파랗게 칠하고, product_box가 있으면 그 자리에 빨간 상품을 그립니다."""
+
+    def __init__(self, product_box=None):
+        self.product_box, self.prompts = product_box, []
+
+    def use_lora(self, *args):
+        pass
+
+    def edit(self, image, prompt, seed, steps, size=None):
+        self.prompts.append(prompt)
+        out = Image.new("RGB", size or image.size, (20, 60, 200))
+        if self.product_box:
+            out.paste((200, 40, 50), self.product_box)
+        return out
+
+
+def red_mask(model, image):
+    return ((image[..., 0] > 0.6) & (image[..., 2] < 0.4)).astype(np.float32)
+
+
+def photo_edit(folder, branch, tools, **arguments):
+    label = router.load_branches()[branch]["label"]
+    return run.apply_plan(folder, [{"branch": branch, "label": label, "arguments": arguments}], tools, branch)
+
+
+def fake_tools(**models):
+    tools = image_edits.Tools()
+    tools.loaded.update(models)
+    return tools
+
+
+def pixels(folder, name="scene.png"):
+    return np.asarray(Image.open(run.version_folder(folder, run.load_history(folder)["current"]) / name), np.float32)
+
+
+def test_background_keeps_product_and_leaves_text_layers_alone(ad):
+    texts = {path.name: path.read_bytes() for path in ad.glob("text_*.png")}
+    photo_edit(ad, "image_background", fake_tools(qwen=FakeQwen()), scene="a sunny beach")
+    scene, after = pixels(ad), run.version_folder(ad, "v1")
+
+    assert np.allclose(scene[500:780, 270:530], [200, 40, 50], atol=2)  # 상품 화소는 원본 그대로
+    assert np.allclose(scene[50, 50], [20, 60, 200], atol=2)  # 배경만 새로
+    assert {path.name: path.read_bytes() for path in after.glob("text_*.png")} == texts  # 글자는 그대로
+
+
+def test_tone_needs_no_gpu(ad):
+    before = pixels(ad).mean()
+    photo_edit(ad, "image_tone", fake_tools(), brightness=2, warmth=0, saturation=0, contrast=0)
+    assert pixels(ad).mean() > before
+
+
+def test_composition_zoom_out_fills_border_and_moves_mask(ad):
+    fake = FakeQwen()
+    photo_edit(ad, "image_composition", fake_tools(qwen=fake), zoom=0.8, position="center")
+    mask = pixels(ad, "foreground.png") > 128
+    x0, y0, x1, y1 = image_edits.bbox(mask)
+
+    assert (x1 - x0) == pytest.approx(300 * 0.8, abs=3)  # 제품이 작아지고
+    assert abs((x0 + x1) / 2 - 400) < 3 and abs((y0 + y1) / 2 - 500) < 3  # 가운데로
+    assert np.allclose(pixels(ad)[5, 5], [20, 60, 200], atol=2) and len(fake.prompts) == 1  # 드러난 테두리만 생성
+    photo_edit(ad, "image_composition", fake_tools(qwen=fake), zoom=1.6, position="keep")
+    with pytest.raises(ValueError, match="잘려요"):  # 더 키워 위로 올리면 제품 윗부분이 잘리므로 하지 않습니다
+        photo_edit(ad, "image_composition", fake_tools(qwen=fake), zoom=1.6, position="top")
+
+
+def test_product_change_warns_but_keeps_background(ad, monkeypatch):
+    monkeypatch.setattr(mask_module, "product_mask", red_mask)
+    result = photo_edit(ad, "image_product", fake_tools(qwen=FakeQwen((180, 300, 620, 800)), mask=object()),
+                        instruction="make it much bigger")
+    scene = pixels(ad)
+
+    assert result["notes"] and "실물과 달라" in result["notes"][0]
+    assert np.allclose(scene[30, 30], [40, 30, 25], atol=2)  # 제품 둘레 밖 배경은 원본
+    assert (pixels(ad, "foreground.png") > 128).sum() > 300 * 350  # 마스크도 새 모양으로
+
+
+def test_lighting_moves_light_without_redrawing_background(ad, monkeypatch):
+    def fake_relight(relighter, image, subject, prompt, rule):
+        assert rule["light_direction"] == "left"
+        ramp = np.linspace(1.6, 0.6, image.shape[1], dtype=np.float32)[None, :, None]
+        return np.clip(image * ramp, 0, 1)
+
+    monkeypatch.setattr(studio_light, "relight", fake_relight)
+    before = pixels(ad)
+    photo_edit(ad, "image_lighting", fake_tools(relighter=object()), direction="left", prompt="warm window light")
+    after = pixels(ad)
+
+    assert after[50, 60].mean() > before[50, 60].mean() > after[50, 740].mean()  # 왼쪽이 밝아짐
+    assert np.corrcoef(after[:300].mean(axis=2).ravel() + 1e-3 * np.arange(300 * 800),
+                       before[:300].mean(axis=2).ravel() + 1e-3 * np.arange(300 * 800))[0, 1] > 0.5
+
+
+def test_angle_needs_original_photo(ad):
+    with pytest.raises(ValueError, match="제품 사진"):
+        photo_edit(ad, "image_angle", fake_tools(), viewpoint="orbit_left")

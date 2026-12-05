@@ -42,8 +42,10 @@ SELECT = """You route a shop owner's edit requests for the finished Korean ad po
 For each part, choose exactly one branch from that part's candidates and fill every argument of that branch.
 Respect each argument's choices when given. Read colors as #RRGGBB. Use the current texts to resolve which role
 the owner means ("제목" is headline, "가격" is price, "상품명" is product_name).
-If a part is vague about what to change (for example "더 예쁘게", "고급스럽게") or two candidates fit equally well,
-do not guess: put it in clarify with one short Korean question and the 2-3 candidate keys worth offering.
+If a part is vague about which kind of change it wants (for example "더 예쁘게", "고급스럽게") or two candidates
+fit equally well, do not guess: put it in clarify with one short Korean question and the 2-3 candidate keys worth
+offering, best first. Do not ask back only because a named object, word or color is not in this poster: route the
+kind of change and fill the arguments from the owner's words. The editor reports anything it cannot find.
 summary is one plain Korean sentence telling the owner what will change.
 Return JSON {"steps": [{"part": index, "branch": key, "arguments": {...}, "summary": "..."}],
 "clarify": [{"part": index, "question": "...", "choices": [key, ...]}]}."""

@@ -60,7 +60,8 @@ key = "image_composition"
 layer = "image"
 label = "구도·크롭"
 guide = "사진 안에서 제품이 차지하는 크기와 여백, 확대와 축소, 잘리는 범위를 바꿉니다. 제품을 크게 보이게, 여백 넓게, 가운데로."
-arguments = { instruction = "English description of the new framing: how large the product appears, where the empty space goes, zoom in or out." }
+arguments = { zoom = "How much larger the product appears, from 0.6 (zoom out) to 1.6 (zoom in); 1 keeps the size.", position = "Where the product should sit in the photo." }
+choices = { position = ["keep", "center", "left", "right", "top", "bottom"] }
 examples = [
   "제품을 더 크게 보이게 해줘",
   "좀 더 확대해 주세요",

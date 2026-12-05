@@ -254,22 +254,22 @@ def retext(stage, layout: dict) -> list[str]:
     return notes
 
 
-# ── 분기별 실행기: (단계 폴더, layout, 인자, 언어모델) → 사장님께 알릴 말 목록 ─────────────
+# ── 분기별 실행기: (단계 폴더, layout, 인자, 도구) → 사장님께 알릴 말 목록 ─────────────
 
 def headline_text(layout: dict) -> str:
     return layout["fields"].get("headline") or next(t["text"] for t in layout["texts"] if t["role"] == "headline")
 
 
-def rewrite(stage, layout, arguments, ai):
+def rewrite(stage, layout, arguments, tools):
     role, text = arguments["role"], arguments["text"].strip()
     current = {t["role"]: t["text"] for t in layout["texts"]} | {e["role"]: e["text"] for e in overrides(layout)["extras"]}
     if role not in current:
         raise ValueError("고칠 글자를 찾지 못했어요")
     if not text:
-        if ai is None:
+        if tools.ai is None:
             raise ValueError("새 문구를 직접 알려 주세요")
         facts = {key: layout["fields"].get(key) for key in ("product_name", "unit", "price_krw", "usage_example")}
-        text = required_text(ask_stage(ai, "post_edit_rewrite", REWRITE,
+        text = required_text(ask_stage(tools.ai, "post_edit_rewrite", REWRITE,
                                        {"role": role, "current": current[role], "instruction": arguments["instruction"],
                                         "product": facts}), "text", "문구 다시 쓰기")
     fields = layout["fields"]
@@ -291,7 +291,7 @@ def rewrite(stage, layout, arguments, ai):
     return retext(stage, layout)
 
 
-def add_remove(stage, layout, arguments, ai):
+def add_remove(stage, layout, arguments, tools):
     o = overrides(layout)
     if arguments["action"] == "add":
         if not arguments["text"].strip():
@@ -311,12 +311,12 @@ def add_remove(stage, layout, arguments, ai):
     return retext(stage, layout)
 
 
-def font(stage, layout, arguments, ai):
+def font(stage, layout, arguments, tools):
     layout["typeset"]["tone"] = arguments["tone"]
     return retext(stage, layout)
 
 
-def size(stage, layout, arguments, ai):
+def size(stage, layout, arguments, tools):
     factor = arguments["scale"]
     if type(factor) not in (int, float) or not 0.3 <= factor <= 3:
         raise ValueError("크기 배율을 알 수 없어요")
@@ -325,7 +325,7 @@ def size(stage, layout, arguments, ai):
     return retext(stage, layout)
 
 
-def position(stage, layout, arguments, ai):
+def position(stage, layout, arguments, tools):
     o, role = overrides(layout), arguments["role"]
     if role in ("headline", "all"):
         o["position"] = arguments["position"]
@@ -338,7 +338,7 @@ def position(stage, layout, arguments, ai):
     return retext(stage, layout)
 
 
-def break_align(stage, layout, arguments, ai):
+def break_align(stage, layout, arguments, tools):
     if arguments["role"] != "headline":
         raise ValueError("줄바꿈과 정렬은 제목에만 쓸 수 있어요")
     headline, first = headline_text(layout), " ".join(arguments["first_line"].split())
@@ -355,7 +355,7 @@ def break_align(stage, layout, arguments, ai):
     return retext(stage, layout)
 
 
-def color(stage, layout, arguments, ai):
+def color(stage, layout, arguments, tools):
     ImageColor.getrgb(arguments["color"])  # 잘못된 색 이름이면 여기서 멈춥니다
     colors = overrides(layout)["color"]
     if arguments["role"] == "all":
@@ -364,7 +364,7 @@ def color(stage, layout, arguments, ai):
     return retext(stage, layout)
 
 
-def emphasis(stage, layout, arguments, ai):
+def emphasis(stage, layout, arguments, tools):
     phrase = arguments["phrase"].strip()
     if phrase:
         if phrase not in headline_text(layout):

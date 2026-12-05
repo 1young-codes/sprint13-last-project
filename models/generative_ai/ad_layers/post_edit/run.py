@@ -5,6 +5,9 @@ edits/history.json은 버전마다 부모 버전, 요청, 실행한 단계, 사�
 되돌리기는 current만 옮기므로 어떤 버전도 지워지지 않습니다. 원래 광고는 "original"입니다.
 
     python -m models.generative_ai.ad_layers.post_edit.run 광고폴더 "제목 더 크게, 배경은 바다로"
+    python -m models.generative_ai.ad_layers.post_edit.run 광고폴더 "위에서 본 각도로" --photo 제품.png --idea "카페 테이블"
+
+사진 분기는 그래픽 카드가 필요합니다(색감 제외). 각도 분기는 처음 올린 제품 사진(--photo)이 있어야 합니다.
 """
 
 import argparse
@@ -14,12 +17,16 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from PIL import Image
+
 from ..layers import PROJECT_ROOT, compose, load_layout, save_layout
+from ..typeset import subject_mask
+from .image_edits import EDITS as IMAGE_EDITS, Tools
 from .router import load_branches
-from .text_edits import EDITS as TEXT_EDITS, retext
+from .text_edits import EDITS as TEXT_EDITS, collides, lines_of, retext
 
 ORIGINAL = "original"
-EDITS = dict(TEXT_EDITS)
+EDITS = IMAGE_EDITS | TEXT_EDITS
 
 
 def history_path(folder: Path) -> Path:
@@ -39,8 +46,17 @@ def version_folder(folder: Path, version: str) -> Path:
     return folder if version == ORIGINAL else folder / "edits" / version
 
 
-def apply_plan(folder: Path, steps: list[dict], ai=None, request: str = "") -> dict:
+def needs_retext(stage: Path, layout: dict, branches: list[str]) -> bool:
+    """사진만 고친 뒤 글자를 다시 앉혀야 하는지. 새 시점으로 다시 만들었거나, 글자가 바뀐 제품을 가릴 때입니다.
+    그 밖에는 글자 레이어를 그대로 둬서 사진 수정이 글자에 영향을 주지 않게 합니다."""
+    if "typeset" not in layout:
+        return False
+    return "image_angle" in branches or collides(lines_of(layout["texts"], "all"), subject_mask(stage, layout), [])
+
+
+def apply_plan(folder: Path, steps: list[dict], tools: Tools | None = None, request: str = "") -> dict:
     """steps(라우터가 만든 순서)를 지금 버전에 차례로 적용해 새 버전을 만듭니다. 하나라도 실패하면 새 버전은 없습니다."""
+    tools = tools or Tools()
     unknown = [step["label"] for step in steps if step["branch"] not in EDITS]
     if unknown:
         raise ValueError(f"아직 준비되지 않은 수정이에요: {', '.join(unknown)}")
@@ -54,10 +70,11 @@ def apply_plan(folder: Path, steps: list[dict], ai=None, request: str = "") -> d
         shutil.copytree(source, stage, ignore=shutil.ignore_patterns("edits"))
         layout = load_layout(stage)
         for step in steps:
-            notes += EDITS[step["branch"]](stage, layout, step["arguments"], ai) or []
-        layers = [load_branches()[step["branch"]]["layer"] for step in steps]
-        if "image" in layers and "text" not in layers and "typeset" in layout:
-            notes += retext(stage, layout)  # 사진이 바뀌면 빈 자리도 바뀌므로 글자를 다시 앉힙니다
+            notes += EDITS[step["branch"]](stage, layout, step["arguments"], tools) or []
+        branches = [step["branch"] for step in steps]
+        layers = {load_branches()[branch]["layer"] for branch in branches}
+        if layers == {"image"} and needs_retext(stage, layout, branches):
+            notes += retext(stage, layout)
         compose(layout, stage).save(stage / "ad.png")
         save_layout(layout, stage)
         stage.rename(folder / "edits" / new_id)
@@ -85,6 +102,9 @@ def main() -> None:
     p.add_argument("folder", type=Path, help="광고 결과 폴더(layout.json, ad.png)")
     p.add_argument("request", help="사장님 수정 요청")
     p.add_argument("--yes", action="store_true", help="해석 결과를 묻지 않고 실행")
+    p.add_argument("--photo", type=Path, help="처음 올린 제품 사진(각도 분기)")
+    p.add_argument("--idea", default="", help="처음 광고를 만들 때의 장면 아이디어(각도 분기)")
+    p.add_argument("--low-vram", action="store_true", help="생성 모델 가중치를 나눠 그래픽 카드로 옮김")
     args = p.parse_args()
     ai = Interpreter()
     retriever = Retriever(openai_embedder(ai.client), PROJECT_ROOT / "data" / "post_edit")
@@ -102,7 +122,8 @@ def main() -> None:
     for step in steps:
         print(f"- {step['summary']} ({step['label']})")
     if steps and (args.yes or input("이대로 고칠까요? (y/n) ").strip().lower() == "y"):
-        done = apply_plan(args.folder, steps, ai, args.request)
+        photo = Image.open(args.photo).convert("RGB") if args.photo else None
+        done = apply_plan(args.folder, steps, Tools(ai, photo, args.idea, args.low_vram), args.request)
         print(done["version"], *done["notes"], sep="\n")
 
 

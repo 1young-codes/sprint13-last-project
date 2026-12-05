@@ -1,0 +1,346 @@
+"""후수정 사진 분기. 글자 레이어는 건드리지 않고 사진(artwork)과 피사체 마스크(foreground.png)만 고칩니다.
+
+제품을 바꾸지 않는 분기(배경, 소품, 그림자)는 생성 뒤 원래 제품 화소를 마스크로 다시 붙여 제품이 그대로 남습니다.
+사진이 바뀐 뒤 글자가 제품을 가리게 되면 run.apply_plan이 글자를 서체 체계로 다시 앉힙니다.
+그래픽 카드에는 모델을 한 번에 하나만 올립니다(L4 24GB). Tools.model()이 앞 모델을 내리고 다음 모델을 올립니다.
+색감 분기만 그래픽 카드 없이 돕니다.
+"""
+
+import gc
+import shutil
+
+import numpy as np
+from PIL import Image, ImageOps
+from scipy.ndimage import binary_dilation, binary_erosion, gaussian_filter
+
+from ...photo_retouch.adjustments import apply as adjust, linear_to_srgb, luminance, srgb_to_linear, to_image
+from ...photo_retouch.fidelity import structure_map, to_lab
+from ...photo_retouch.settings import load_settings as retouch_settings
+from ..creative_brief import ask_stage, required_text
+from ..layers import load_layout, load_settings, save_layout, to_float
+
+NO_TEXT = "Add no lettering, logo or watermark."
+
+TEXTURE = """Describe this cropped product photograph for a text-to-image model, the way a detailed photo caption
+does: the subject, its materials and surface, the light, the background and the camera view, in 3-5 English
+sentences. Describe the visible surface as {trait} in a concrete, realistic way. Do not mention text or logos.
+Return JSON {{"caption": "..."}}."""
+
+
+def load_qwen(tools):
+    from ...fast_image_generation.qwen_image_model import QwenImageModel
+
+    return QwenImageModel(low_vram=tools.low_vram)
+
+
+def load_mask(tools):
+    from ...photo_retouch.product_mask import load_mask_model
+
+    return load_mask_model(low_vram=tools.low_vram)
+
+
+def load_relighter(tools):
+    from ...photo_retouch.studio_light import Relighter
+
+    return Relighter()
+
+
+def texture_lora():
+    from ...fast_image_generation.model_files import sha256_of
+    from ...usage_examples.settings import project_path
+
+    rule = load_settings()["post_edit"]
+    path = project_path("lora_dir") / rule["texture_lora"]
+    if not path.is_file():
+        raise FileNotFoundError(f"질감 로라가 없습니다: {path}")
+    if sha256_of(path) != rule["texture_lora_sha256"]:
+        raise ValueError(f"{path.name}의 해시가 settings.toml과 다릅니다. 팀이 정한 버전인지 확인하세요")
+    return path
+
+
+def load_moss(tools):
+    from ...fast_image_generation.moss_image_model import MossImageModel
+
+    return MossImageModel(texture_lora(), load_settings()["post_edit"]["texture_lora_strength"])
+
+
+def load_scene_models(tools):
+    from ..make_ad import load_models
+
+    return load_models(low_vram=tools.low_vram) | {"ai": tools.ai}
+
+
+LOADERS = {"qwen": load_qwen, "mask": load_mask, "relighter": load_relighter, "moss": load_moss,
+           "scene": load_scene_models}
+
+
+class Tools:
+    """실행기에 넘기는 도구: 언어모델, 각도 분기가 쓰는 원본 제품 사진과 장면 아이디어, 그래픽 카드 모델."""
+
+    def __init__(self, ai=None, photo=None, idea="", low_vram=False):
+        self.ai, self.photo, self.idea, self.low_vram = ai, photo, idea, low_vram
+        self.loaded = {}
+
+    def model(self, name):
+        if name not in self.loaded:
+            self.free()
+            self.loaded[name] = LOADERS[name](self)
+        return self.loaded[name]
+
+    def free(self):
+        if not self.loaded:
+            return
+        self.loaded.clear()
+        gc.collect()
+        try:
+            import torch
+        except ImportError:
+            return
+        torch.cuda.empty_cache()
+
+
+# ── 공통 ────────────────────────────────────────────────
+
+def scene_path(stage, layout):
+    return stage / layout["artwork"]["file"]
+
+
+def read_scene(stage, layout) -> Image.Image:
+    with Image.open(scene_path(stage, layout)) as image:
+        return image.convert("RGB")
+
+
+def read_subject(stage, size) -> np.ndarray:
+    """피사체 마스크 0~1 (사진 크기)."""
+    with Image.open(stage / "foreground.png") as mask:
+        return np.asarray(mask.convert("L").resize(size, Image.Resampling.BILINEAR), np.float32) / 255
+
+
+def save_subject(stage, subject: np.ndarray) -> None:
+    Image.fromarray(((subject > 0.5) * 255).astype(np.uint8)).save(stage / "foreground.png")
+
+
+def blend(top: np.ndarray, bottom: np.ndarray, weight: np.ndarray) -> np.ndarray:
+    return top * weight[..., None] + bottom * (1 - weight[..., None])
+
+
+def keep_product(new: Image.Image, old: Image.Image, subject: np.ndarray, feather: float = 1.5) -> Image.Image:
+    """새 사진 위에 원래 제품 화소를 다시 붙입니다. 경계는 feather 화소만큼 부드럽게."""
+    weight = np.clip(gaussian_filter(subject, feather), 0, 1)
+    return to_image(blend(to_float(old), to_float(new), weight))
+
+
+def qwen_edit(tools, scene: Image.Image, prompt: str) -> Image.Image:
+    model = tools.model("qwen")
+    model.use_lora(None, 0)
+    rule = load_settings()["generation"]
+    edited = model.edit(scene, prompt, rule["seed"], rule["steps"], size=scene.size)
+    return ImageOps.fit(edited.convert("RGB"), scene.size, Image.Resampling.LANCZOS)
+
+
+def bbox(mask: np.ndarray) -> tuple[int, int, int, int]:
+    ys, xs = np.nonzero(mask)
+    if not len(xs):
+        raise ValueError("사진에서 제품을 찾지 못했어요")
+    return int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+
+
+# ── 분기별 실행기: (단계 폴더, layout, 인자, 도구) → 사장님께 알릴 말 목록 ─────────────
+
+def background(stage, layout, arguments, tools):
+    scene = read_scene(stage, layout)
+    prompt = (f"Replace everything around the product with this setting: {arguments['scene']}. Keep the product "
+              "exactly as it is, at the same position, size and angle, with a natural contact shadow on the new "
+              f"surface. Light the new setting consistently with the product. {NO_TEXT}")
+    new = qwen_edit(tools, scene, prompt)
+    keep_product(new, scene, read_subject(stage, scene.size)).save(scene_path(stage, layout))
+    return []
+
+
+def props(stage, layout, arguments, tools):
+    scene = read_scene(stage, layout)
+    where = f" {arguments['position']}" if arguments["position"] else ""
+    if arguments["action"] == "add":
+        prompt = (f"Add {arguments['object']}{where or ' near the product'} as a natural part of the scene, "
+                  f"matching its light and perspective. Do not cover or change the product. {NO_TEXT}")
+    else:
+        prompt = (f"Remove {arguments['object']}{where} and fill the area with the surrounding background. "
+                  f"Keep everything else unchanged. {NO_TEXT}")
+    new = qwen_edit(tools, scene, prompt)
+    keep_product(new, scene, read_subject(stage, scene.size)).save(scene_path(stage, layout))
+    return []
+
+
+def shadow(stage, layout, arguments, tools):
+    scene = read_scene(stage, layout)
+    prompt = (f"Change only the shadow and reflection under the product: {arguments['instruction']}. Keep the product, "
+              f"the background and the lighting otherwise unchanged. {NO_TEXT}")
+    new = qwen_edit(tools, scene, prompt)
+    keep_product(new, scene, read_subject(stage, scene.size)).save(scene_path(stage, layout))
+    return []
+
+
+def product_change(before: np.ndarray, after: np.ndarray, old: np.ndarray, new: np.ndarray) -> dict:
+    """제품 영역의 겹침(iou), 무늬 구조, 평균 색 차이. evaluation/product_fidelity.py와 같은 지표입니다."""
+    a, b = old > 0.5, new > 0.5
+    sigma = retouch_settings()["fidelity"]["structure_sigma_px"]
+    return {"iou": float((a & b).sum() / max(1, (a | b).sum())),
+            "structure": float(structure_map(luminance(before), luminance(after), sigma)[a].mean()),
+            "delta_e": float(np.linalg.norm(to_lab(after) - to_lab(before), axis=-1)[a].mean())}
+
+
+def product(stage, layout, arguments, tools):
+    """제품 모양을 생성으로 고칩니다. 제품 둘레 밖은 원본을 지키고, 원본과 많이 다르면 경고만 합니다."""
+    scene = read_scene(stage, layout)
+    subject = read_subject(stage, scene.size)
+    prompt = (f"Change only the product itself: {arguments['instruction']}. Keep the background, the surface, the "
+              f"camera angle and the lighting identical. {NO_TEXT}")
+    new = to_float(qwen_edit(tools, scene, prompt))
+    rule = load_settings()["post_edit"]
+    near = binary_dilation(subject > 0.5, iterations=max(1, round(rule["product_margin"] * max(scene.size))))
+    mixed = blend(new, to_float(scene), np.clip(gaussian_filter(near.astype(np.float32), 3), 0, 1))
+    from ...photo_retouch.product_mask import product_mask
+
+    found = product_mask(tools.model("mask"), mixed)
+    to_image(mixed).save(scene_path(stage, layout))
+    save_subject(stage, found)
+    change, warn = product_change(to_float(scene), mixed, subject, found), rule["product_warn"]
+    if change["iou"] < warn["iou"] or change["structure"] < warn["structure"] or change["delta_e"] > warn["delta_e"]:
+        return [f"제품이 실물과 달라 보일 수 있어요(모양 겹침 {change['iou']:.2f}, 무늬 {change['structure']:.2f}, "
+                f"색 차이 {change['delta_e']:.1f}). 꼭 확인해 주세요."]
+    return []
+
+
+def lighting(stage, layout, arguments, tools):
+    """제품은 조명 모델로 다시 비추고, 배경에는 새 조명의 큰 밝기·색 분포만 곱해 내용은 그대로 둡니다."""
+    from ...photo_retouch.studio_light import relight
+
+    scene = read_scene(stage, layout)
+    image, subject = to_float(scene), read_subject(stage, scene.size)
+    light = retouch_settings()["studio_light"] | {"light_direction": arguments["direction"]}
+    lit = relight(tools.model("relighter"), image, subject, arguments["prompt"], light)
+    rule = load_settings()["post_edit"]
+    sigma = rule["light_sigma"] * max(scene.size)
+    before, after = srgb_to_linear(image), srgb_to_linear(lit)
+    ratio = np.stack([gaussian_filter(after[..., c], sigma) / np.maximum(gaussian_filter(before[..., c], sigma), 1e-4)
+                      for c in range(3)], axis=-1)
+    background = linear_to_srgb(np.clip(before * np.clip(ratio, *rule["light_ratio"]), 0, 1))
+    to_image(blend(lit, background, subject)).save(scene_path(stage, layout))
+    return []
+
+
+def texture(stage, layout, arguments, tools):
+    """제품 둘레를 잘라 팀의 MOSS 질감 로라로 제품 부분만 다시 그립니다."""
+    import torch
+
+    from ...fast_image_generation.moss_image_model import encode_prompts
+    from ...usage_examples.settings import project_path
+
+    strength = arguments["strength"]
+    if type(strength) not in (int, float) or not 0.3 <= strength <= 1:
+        raise ValueError("질감 강도를 알 수 없어요")
+    rule = load_settings()["post_edit"]
+    scene = read_scene(stage, layout)
+    subject = read_subject(stage, scene.size)
+    x0, y0, x1, y1 = bbox(subject > 0.5)
+    pad = round(rule["texture_pad"] * max(x1 - x0, y1 - y0))
+    box = (max(0, x0 - pad), max(0, y0 - pad), min(scene.width, x1 + pad), min(scene.height, y1 + pad))
+    crop = scene.crop(box)
+    scale = rule["texture_long_side"] / max(crop.size)
+    work = tuple(max(16, round(side * scale / 16) * 16) for side in crop.size)
+    caption = required_text(ask_stage(tools.ai, "post_edit_texture", TEXTURE.format(trait=arguments["trait"]), {},
+                                      [to_float(crop)]), "caption", "질감")
+    region = subject[box[1]:box[3], box[0]:box[2]]
+    inside = Image.fromarray((binary_dilation(region > 0.5, iterations=3) * 255).astype(np.uint8))
+    tools.free()  # 문장 인코더(약 17GB)를 올리기 전에 다른 모델을 내립니다
+    files = encode_prompts([caption, ""], project_path("output_dir") / "embeddings")
+    low, high = rule["texture_denoise"]
+    repainted = tools.model("moss").repaint(
+        crop.resize(work, Image.Resampling.LANCZOS), inside.resize(work), torch.load(files[caption]),
+        torch.load(files[""]), load_settings()["generation"]["seed"], rule["texture_steps"], rule["texture_cfg"],
+        low + (high - low) * (strength - 0.3) / 0.7)
+    patch = to_float(repainted.convert("RGB").resize(crop.size, Image.Resampling.LANCZOS))
+    weight = np.clip(gaussian_filter(region, 1.5), 0, 1)
+    pixels = to_float(scene)
+    pixels[box[1]:box[3], box[0]:box[2]] = blend(patch, pixels[box[1]:box[3], box[0]:box[2]], weight)
+    to_image(pixels).save(scene_path(stage, layout))
+    return []
+
+
+def tone(stage, layout, arguments, tools):
+    step = load_settings()["post_edit"]["tone_step"]
+    params = {"exposure_ev": step["brightness"] * arguments["brightness"],
+              "temperature": step["warmth"] * arguments["warmth"],
+              "saturation": step["saturation"] * arguments["saturation"],
+              "contrast": step["contrast"] * arguments["contrast"]}
+    scene = read_scene(stage, layout)
+    to_image(adjust(to_float(scene), params, retouch_settings()["ops"])).save(scene_path(stage, layout))
+    return []
+
+
+def composition(stage, layout, arguments, tools):
+    """사진을 확대·이동해 제품 크기와 자리를 바꿉니다. 사진 밖으로 드러난 테두리만 생성으로 이어 그립니다."""
+    zoom = arguments["zoom"]
+    if type(zoom) not in (int, float) or not 0.6 <= zoom <= 1.6:
+        raise ValueError("확대 배율은 0.6~1.6 사이여야 해요")
+    scene = read_scene(stage, layout)
+    width, height = scene.size
+    subject = read_subject(stage, scene.size)
+    x0, y0, x1, y1 = bbox(subject > 0.5)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    tx, ty = {"keep": (cx, cy), "center": (width / 2, height / 2), "left": (width * 0.3, cy),
+              "right": (width * 0.7, cy), "top": (cx, height * 0.35), "bottom": (cx, height * 0.65)}[arguments["position"]]
+    left, top = round(tx - cx * zoom), round(ty - cy * zoom)
+    size = (round(width * zoom), round(height * zoom))
+    if not (0 <= left + x0 * zoom and left + x1 * zoom <= width and 0 <= top + y0 * zoom and top + y1 * zoom <= height):
+        raise ValueError("제품이 사진 밖으로 잘려요. 덜 키우거나 다른 위치를 골라 주세요")
+
+    def moved(image, fill):
+        canvas = Image.new(image.mode, (width, height), fill)
+        canvas.paste(image.resize(size, Image.Resampling.LANCZOS), (left, top))
+        return canvas
+
+    canvas = moved(scene, (128, 128, 128))
+    covered = np.asarray(moved(Image.new("L", scene.size, 255), 0)) > 128
+    if not covered.all():
+        filled = qwen_edit(tools, canvas, "Extend the photograph into the flat gray border so the whole frame is one "
+                                          f"continuous, natural photo. Keep everything else unchanged. {NO_TEXT}")
+        weight = np.clip(gaussian_filter(binary_erosion(covered, iterations=4).astype(np.float32), 2), 0, 1)
+        canvas = to_image(blend(to_float(canvas), to_float(filled), weight))
+    canvas.save(scene_path(stage, layout))
+    save_subject(stage, np.asarray(moved(Image.fromarray((subject * 255).astype(np.uint8)), 0), np.float32) / 255)
+    return []
+
+
+def angle(stage, layout, arguments, tools):
+    """새 촬영 시점으로 광고를 처음부터 다시 만듭니다. 문구와 글자 수정 기록은 이어받습니다."""
+    from ...camera_angle_presets.settings import load_angle_presets
+    from ..scene_ad import make_scene_ad
+
+    if tools.photo is None:
+        raise ValueError("각도를 바꾸려면 처음 올린 제품 사진이 필요해요")
+    viewpoint = arguments["viewpoint"]
+    label = load_angle_presets()[viewpoint].label
+    save_layout(layout, stage)  # 앞 단계에서 고친 값이 있으면 새 광고의 기준에 넣습니다
+    fresh = stage.parent / f"{stage.name}-angle"
+    make_scene_ad(tools.photo, layout["fields"], tools.idea, tools.model("scene"), fresh, previous=stage,
+                  feedback=f"Show the same scene from the {label} ({viewpoint}) camera viewpoint.", viewpoint=viewpoint)
+    renewed = load_layout(fresh)
+    kept_choice = {key: layout["typeset"][key] for key in ("tone", "lead", "punch", "break_after", "lines")
+                   if key in layout.get("typeset", {})}
+    renewed["typeset"] = renewed.get("typeset", {}) | kept_choice
+    if "post_edit_text" in layout:
+        renewed["post_edit_text"] = layout["post_edit_text"]
+    for path in stage.iterdir():
+        shutil.rmtree(path) if path.is_dir() else path.unlink()
+    for path in fresh.iterdir():
+        shutil.move(str(path), stage / path.name)
+    fresh.rmdir()
+    layout.clear()
+    layout.update(renewed)
+    return [f"{label} 시점으로 광고를 새로 만들었어요. 문구는 그대로예요."]
+
+
+EDITS = {"image_angle": angle, "image_background": background, "image_composition": composition,
+         "image_product": product, "image_props": props, "image_shadow": shadow, "image_lighting": lighting,
+         "image_texture": texture, "image_tone": tone}
