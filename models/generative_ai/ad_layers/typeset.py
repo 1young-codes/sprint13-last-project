@@ -313,6 +313,10 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
         words = copy["punch"].split()
         natural = [" ".join(words[:cut]), " ".join(words[cut:])]
         options = [option for option in options if len(option) == 1 or option == natural] or options
+        if copy.get("lines") == 2:  # 사장님이 이 자리에서 나눠 달라고 한 줄바꿈
+            options = [natural]
+    if copy.get("lines") == 1:
+        options = [[copy["punch"]]]
     lines = {line for option in options for line in option}
     head_weight = head.get("weight", fonts[head["font"]]["weight"])
     keys = [(line, head["font"], head_weight, head["tracking"]) for line in lines]
@@ -596,8 +600,17 @@ def grouped(texts: list[dict], headline: str) -> list[dict]:
     return [parent] + [t for t in texts if t not in lines]
 
 
-def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = None) -> dict:
-    """folder의 사진 레이어는 그대로 두고 글자 레이어만 서체 체계로 다시 그립니다. layout을 고쳐 돌려줍니다."""
+PLACES = {"top": (0.5, 0.12, "center"), "bottom": (0.5, 0.88, "center"), "left": (0.15, 0.5, "left"),
+          "right": (0.85, 0.5, "right"), "center": (0.5, 0.5, "center"), "top_left": (0.15, 0.12, "left"),
+          "top_right": (0.85, 0.12, "right"), "bottom_left": (0.15, 0.88, "left"), "bottom_right": (0.85, 0.88, "right")}
+
+
+def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = None, *, position: str | None = None,
+                  render: bool = True) -> dict:
+    """folder의 사진 레이어는 그대로 두고 글자 레이어만 서체 체계로 다시 그립니다. layout을 고쳐 돌려줍니다.
+
+    position(PLACES의 키)을 주면 디자인이 계획한 자리 대신 그 자리에 제목을 우선 놓습니다(후수정의 글자 위치).
+    render=False면 글자 그림은 그리지 않고 배치만 계산합니다(뒤에서 더 고친 뒤 한 번에 그릴 때)."""
     base = compose(layout | {"texts": []}, folder)
     fields = layout["fields"]
     headline = fields.get("headline") or next(t["text"] for t in layout["texts"] if t["role"] == "headline")
@@ -605,9 +618,9 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
         choice = (layout.get("typeset") or {}) if ai is None else choose_tone(ai, base, headline, fields["product_name"])
     choice = {"tone": choice.get("tone", "bold"), "lead": choice.get("lead", ""),
               "punch": choice.get("punch", headline), "break_after": choice.get("break_after"),
-              "reason": choice.get("reason", "")}
+              "lines": choice.get("lines"), "reason": choice.get("reason", "")}
     copy = {"lead": choice["lead"], "punch": choice["punch"], "break_after": choice["break_after"],
-            "product_name": fields["product_name"],
+            "lines": choice["lines"], "product_name": fields["product_name"],
             "price": f"{fields['price_krw']:,}원"}
     # 디자인 단계가 처음 계획한 제목 자리(캔버스 %). 장식 막대나 색면이 이 자리에 맞춰져 있습니다.
     design = layout.get("design") or {}
@@ -616,6 +629,9 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
     width, height = layout["size"]
     intent = ({"align": align, "center": ((box[0] + box[2] / 2) * width / 100, (box[1] + box[3] / 2) * height / 100)}
               if box and align else None)
+    if position:
+        px, py, align = PLACES[position]
+        intent = {"align": align, "center": (px * width, py * height)}
     subject = subject_mask(folder, layout)
     art = layout.get("artwork")
     if art:
@@ -653,7 +669,7 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
                                          or whole_placed["headline_px"] > placed["headline_px"]):
             texts, placed = whole_texts, whole_placed
             choice = choice | {"lead": "", "punch": headline, "break_after": whole["break_after"]}
-    if intent is not None and not strong(texts, placed):
+    if intent is not None and not position and not strong(texts, placed):  # 사장님이 고른 자리는 지킵니다
         # 디자인이 고른 자리에서 기준에 못 미치면(치킨 23차: 젓가락 왼쪽 좁은 자리, 폭 45% 미만) 자리를 정하지 않고
         # 다시 앉혀 봅니다. 기준을 넘거나 제목이 더 크면 그 배치를 씁니다.
         tries = [{key: choice[key] for key in ("lead", "punch", "break_after")}]
@@ -668,9 +684,10 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
                 texts, placed, choice = free_texts, free_placed, choice | option
                 if strong(texts, placed):
                     break
-    for old in folder.glob("text_*.png"):
-        old.unlink()
-    render_texts(texts, tuple(layout["size"]), folder)
+    if render:
+        for old in folder.glob("text_*.png"):
+            old.unlink()
+        render_texts(texts, tuple(layout["size"]), folder)
     layout["texts"] = grouped(texts, headline)
     layout["typeset"] = choice | placed
     return layout

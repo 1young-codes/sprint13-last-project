@@ -1,0 +1,110 @@
+"""확인받은 후수정 계획을 실행하고 버전을 남깁니다.
+
+광고 폴더 안에 edits/를 만들고, 수정할 때마다 edits/v1, v2 ...에 광고 전체를 새로 저장합니다.
+edits/history.json은 버전마다 부모 버전, 요청, 실행한 단계, 사장님께 알릴 말을 적고, current가 지금 보여 줄 버전입니다.
+되돌리기는 current만 옮기므로 어떤 버전도 지워지지 않습니다. 원래 광고는 "original"입니다.
+
+    python -m models.generative_ai.ad_layers.post_edit.run 광고폴더 "제목 더 크게, 배경은 바다로"
+"""
+
+import argparse
+import json
+import shutil
+from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from ..layers import PROJECT_ROOT, compose, load_layout, save_layout
+from .router import load_branches
+from .text_edits import EDITS as TEXT_EDITS, retext
+
+ORIGINAL = "original"
+EDITS = dict(TEXT_EDITS)
+
+
+def history_path(folder: Path) -> Path:
+    return folder / "edits" / "history.json"
+
+
+def load_history(folder: Path) -> dict:
+    path = history_path(folder)
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {"current": ORIGINAL, "versions": []}
+
+
+def save_history(folder: Path, history: dict) -> None:
+    history_path(folder).write_text(json.dumps(history, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def version_folder(folder: Path, version: str) -> Path:
+    return folder if version == ORIGINAL else folder / "edits" / version
+
+
+def apply_plan(folder: Path, steps: list[dict], ai=None, request: str = "") -> dict:
+    """steps(라우터가 만든 순서)를 지금 버전에 차례로 적용해 새 버전을 만듭니다. 하나라도 실패하면 새 버전은 없습니다."""
+    unknown = [step["label"] for step in steps if step["branch"] not in EDITS]
+    if unknown:
+        raise ValueError(f"아직 준비되지 않은 수정이에요: {', '.join(unknown)}")
+    history = load_history(folder)
+    source = version_folder(folder, history["current"])
+    new_id = f"v{len(history['versions']) + 1}"
+    (folder / "edits").mkdir(exist_ok=True)
+    notes = []
+    with TemporaryDirectory(dir=folder / "edits") as temporary:
+        stage = Path(temporary) / new_id
+        shutil.copytree(source, stage, ignore=shutil.ignore_patterns("edits"))
+        layout = load_layout(stage)
+        for step in steps:
+            notes += EDITS[step["branch"]](stage, layout, step["arguments"], ai) or []
+        layers = [load_branches()[step["branch"]]["layer"] for step in steps]
+        if "image" in layers and "text" not in layers and "typeset" in layout:
+            notes += retext(stage, layout)  # 사진이 바뀌면 빈 자리도 바뀌므로 글자를 다시 앉힙니다
+        compose(layout, stage).save(stage / "ad.png")
+        save_layout(layout, stage)
+        stage.rename(folder / "edits" / new_id)
+    history["versions"].append({"id": new_id, "parent": history["current"], "request": request, "steps": steps,
+                                "notes": notes, "created": datetime.now().isoformat(timespec="seconds")})
+    history["current"] = new_id
+    save_history(folder, history)
+    return {"version": new_id, "notes": notes}
+
+
+def revert(folder: Path, version: str) -> dict:
+    history = load_history(folder)
+    if version != ORIGINAL and version not in {item["id"] for item in history["versions"]}:
+        raise ValueError("그런 버전이 없어요")
+    history["current"] = version
+    save_history(folder, history)
+    return history
+
+
+def main() -> None:
+    from ...photo_retouch.interpret import Interpreter
+    from .router import Retriever, openai_embedder, plan, plan_parts
+
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("folder", type=Path, help="광고 결과 폴더(layout.json, ad.png)")
+    p.add_argument("request", help="사장님 수정 요청")
+    p.add_argument("--yes", action="store_true", help="해석 결과를 묻지 않고 실행")
+    args = p.parse_args()
+    ai = Interpreter()
+    retriever = Retriever(openai_embedder(ai.client), PROJECT_ROOT / "data" / "post_edit")
+    result = plan(ai, retriever, version_folder(args.folder, load_history(args.folder)["current"]), args.request)
+    steps = result["steps"]
+    for item in result["clarify"]:
+        print(item["question"])
+        for number, choice in enumerate(item["choices"], 1):
+            print(f"  {number}. {choice['label']}")
+        picked = item["choices"][int(input("번호: ")) - 1]["branch"]
+        current = version_folder(args.folder, load_history(args.folder)["current"])
+        steps += plan_parts(ai, retriever, current, [{"text": item["part"], "branches": [picked]}])["steps"]
+    order = list(load_branches())
+    steps.sort(key=lambda step: order.index(step["branch"]))
+    for step in steps:
+        print(f"- {step['summary']} ({step['label']})")
+    if steps and (args.yes or input("이대로 고칠까요? (y/n) ").strip().lower() == "y"):
+        done = apply_plan(args.folder, steps, ai, args.request)
+        print(done["version"], *done["notes"], sep="\n")
+
+
+if __name__ == "__main__":
+    main()

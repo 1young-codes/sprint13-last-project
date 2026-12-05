@@ -92,3 +92,111 @@ def test_answered_question_uses_only_the_chosen_branch(poster):
     assert result == {"steps": [{"part": "더 예쁘게", "branch": "text_font", "label": "폰트", "layer": "text",
                                  "arguments": {"tone": "elegant"}, "summary": "명조체로 바꿉니다"}], "clarify": []}
     assert [card["key"] for card in ai.calls[0][1]["parts"][0]["candidates"]] == ["text_font"]
+
+
+# ── 글자 분기와 버전 ─────────────────────────────────────────
+
+from models.generative_ai.ad_layers import typeset  # noqa: E402
+from models.generative_ai.ad_layers.layers import load_layout, save_layout  # noqa: E402
+from models.generative_ai.ad_layers.post_edit import run, text_edits  # noqa: E402
+
+
+def fake_render(texts, size, folder):
+    for text in texts:
+        for line in text.get("lines", (text,)):
+            layer = Image.new("RGBA", (line["w"], line["h"]))
+            pad = line.get("pad", 0)
+            layer.paste((255, 255, 255, 255), (pad, pad, line["w"] - pad, line["h"] - pad))
+            layer.save(folder / line["file"])
+
+
+@pytest.fixture
+def ad(tmp_path, monkeypatch):
+    """가운데 아래에 빨간 상품이 있는 어두운 사진 위에 서체 체계로 글자를 앉힌 광고. 상품 양옆이 비어 있습니다."""
+    monkeypatch.setattr(text_edits, "render_texts", fake_render)
+    monkeypatch.setattr(typeset, "render_texts", fake_render)
+    folder = tmp_path / "ad"
+    folder.mkdir()
+    size = (800, 1000)
+    Image.new("RGB", size, (40, 30, 25)).save(folder / "background.png")
+    scene = Image.new("RGB", size, (40, 30, 25))
+    scene.paste((200, 40, 50), (250, 450, 550, 800))  # 빨간 상품
+    scene.save(folder / "scene.png")
+    mask = Image.new("L", size)
+    mask.paste(255, (250, 450, 550, 800))
+    mask.save(folder / "foreground.png")
+    layout = {"size": list(size), "background": {"file": "background.png"},
+              "artwork": {"file": "scene.png", "x": 0, "y": 0, "w": size[0], "h": size[1]}, "texts": [],
+              "fields": {"product_name": "딸기 케이크", "price_krw": 6500, "headline": "오후 커피와 딸기 한 조각"},
+              "typeset": {"tone": "bold"}}
+    typeset.apply_typeset(layout, folder)
+    save_layout(layout, folder)
+    run.compose(layout, folder).save(folder / "ad.png")
+    return folder
+
+
+def edit(folder, branch, **arguments):
+    label = router.load_branches()[branch]["label"]
+    return run.apply_plan(folder, [{"branch": branch, "label": label, "arguments": arguments}], request=branch)
+
+
+def current(folder):
+    return load_layout(run.version_folder(folder, run.load_history(folder)["current"]))
+
+
+def headline_lines(layout):
+    return text_edits.lines_of(layout["texts"], "headline")
+
+
+def test_text_edit_keeps_photo_and_earlier_text_edits(ad):
+    scene = (ad / "scene.png").read_bytes()
+    edit(ad, "text_color", role="headline", color="#FFD700")
+    edit(ad, "text_font", tone="elegant")
+    layout = current(ad)
+
+    assert (run.version_folder(ad, "v2") / "scene.png").read_bytes() == scene  # 사진 레이어는 그대로
+    assert layout["typeset"]["tone"] == "elegant"
+    assert all(line["font"] == "noto_serif_kr" for line in headline_lines(layout) if line["role"] != "lead")
+    assert all(line["color"] != headline_lines(load_layout(ad))[0]["color"] for line in headline_lines(layout))
+
+
+def test_size_grows_without_covering_the_product(ad):
+    before = max(line["max_font_size"] for line in headline_lines(load_layout(ad)))
+    result = edit(ad, "text_size", role="headline", scale=1.2)
+    layout = current(ad)
+    subject = np.asarray(Image.open(ad / "foreground.png")) > 128
+
+    assert max(line["max_font_size"] for line in headline_lines(layout)) > before
+    assert not text_edits.collides(text_edits.lines_of(layout["texts"], "all"), subject, [])
+    result = edit(ad, "text_size", role="all", scale=3.0)
+    assert result["notes"]  # 너무 크게 키우면 가리지 않는 만큼만 키우고 알려 줍니다
+
+
+def test_add_and_remove_text_lines(ad):
+    edit(ad, "text_add_remove", action="add", role="", text="오늘만 할인", position="top")
+    edit(ad, "text_add_remove", action="remove", role="price", text="", position="")
+    roles = router.text_roles(current(ad))
+    subject = np.asarray(Image.open(ad / "foreground.png")) > 128
+
+    assert roles["extra_1"] == "오늘만 할인" and "price" not in roles
+    assert not text_edits.collides(text_edits.lines_of(current(ad)["texts"], "all"), subject, [])
+    with pytest.raises(ValueError):
+        edit(ad, "text_add_remove", action="remove", role="headline", text="", position="")
+
+
+def test_line_break_follows_owner_and_bad_requests_make_no_version(ad):
+    edit(ad, "text_break_align", role="headline", first_line="오후 커피와", align="left")
+    lines = [line for line in headline_lines(current(ad)) if line["role"] != "lead"]
+    assert [line["text"] for line in lines] == ["오후 커피와", "딸기 한 조각"]
+    assert len({line["x"] for line in lines}) == 1  # 왼쪽 정렬
+
+    with pytest.raises(ValueError):
+        edit(ad, "text_emphasis", phrase="초코", color="#FF0000")
+    assert run.load_history(ad)["current"] == "v1" and not (ad / "edits" / "v2").exists()
+
+
+def test_revert_moves_back_without_deleting(ad):
+    edit(ad, "text_rewrite", role="price", text="5,900원", instruction="")
+    assert router.text_roles(current(ad))["price"] == "5,900원"
+    run.revert(ad, "original")
+    assert router.text_roles(current(ad))["price"] == "6,500원" and (ad / "edits" / "v1").is_dir()
