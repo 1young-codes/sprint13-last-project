@@ -7,12 +7,15 @@ edits/history.json은 버전마다 부모 버전, 요청, 실행한 단계, 사�
     python -m models.generative_ai.ad_layers.post_edit.run 광고폴더 "제목 더 크게, 배경은 바다로"
     python -m models.generative_ai.ad_layers.post_edit.run 광고폴더 "위에서 본 각도로" --photo 제품.png --idea "카페 테이블"
 
-사진 분기는 그래픽 카드가 필요합니다(색감 제외). 각도 분기는 처음 올린 제품 사진(--photo)이 있어야 합니다.
+사진 분기는 그래픽 카드가 필요합니다(색감 제외). 각도 분기는 처음 올린 제품 사진(--photo, 없으면 광고 폴더의
+input.png)이 있어야 합니다. 서버는 확인받은 계획을 --steps로 넘겨 묻지 않고 실행합니다(사장님께 알릴 실패 이유는
+마지막 줄에 "실패: "로 찍고 종료 코드 2).
 """
 
 import argparse
 import json
 import shutil
+import sys
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -27,6 +30,8 @@ from .text_edits import EDITS as TEXT_EDITS, collides, lines_of, retext
 
 ORIGINAL = "original"
 EDITS = IMAGE_EDITS | TEXT_EDITS
+NO_GPU = {"image_tone", *TEXT_EDITS}  # 그래픽 카드 없이 도는 분기
+FAILED = "실패: "
 
 
 def history_path(folder: Path) -> Path:
@@ -101,12 +106,24 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("folder", type=Path, help="광고 결과 폴더(layout.json, ad.png)")
     p.add_argument("request", help="사장님 수정 요청")
+    p.add_argument("--steps", type=Path, help="확인받은 계획(JSON 단계 목록). 주면 해석 없이 바로 실행")
     p.add_argument("--yes", action="store_true", help="해석 결과를 묻지 않고 실행")
     p.add_argument("--photo", type=Path, help="처음 올린 제품 사진(각도 분기)")
     p.add_argument("--idea", default="", help="처음 광고를 만들 때의 장면 아이디어(각도 분기)")
     p.add_argument("--low-vram", action="store_true", help="생성 모델 가중치를 나눠 그래픽 카드로 옮김")
     args = p.parse_args()
     ai = Interpreter()
+    photo_path = args.photo or args.folder / "input.png"
+    photo = Image.open(photo_path).convert("RGB") if photo_path.is_file() else None
+    tools = Tools(ai, photo, args.idea, args.low_vram)
+    if args.steps:
+        try:
+            done = apply_plan(args.folder, json.loads(args.steps.read_text(encoding="utf-8")), tools, args.request)
+        except ValueError as error:
+            print(FAILED + str(error), flush=True)
+            sys.exit(2)
+        print(json.dumps(done, ensure_ascii=False))
+        return
     retriever = Retriever(openai_embedder(ai.client), PROJECT_ROOT / "data" / "post_edit")
     result = plan(ai, retriever, version_folder(args.folder, load_history(args.folder)["current"]), args.request)
     steps = result["steps"]
@@ -122,8 +139,7 @@ def main() -> None:
     for step in steps:
         print(f"- {step['summary']} ({step['label']})")
     if steps and (args.yes or input("이대로 고칠까요? (y/n) ").strip().lower() == "y"):
-        photo = Image.open(args.photo).convert("RGB") if args.photo else None
-        done = apply_plan(args.folder, steps, Tools(ai, photo, args.idea, args.low_vram), args.request)
+        done = apply_plan(args.folder, steps, tools, args.request)
         print(done["version"], *done["notes"], sep="\n")
 
 

@@ -18,6 +18,13 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 | `POST` | `/jobs/{job_id}/publish` | 게시글 하나를 인스타그램에 올리기 |
 | `POST` | `/jobs/{job_id}/redo/photo` | 사진 한 장만 다시 만들기 |
 | `POST` | `/jobs/{job_id}/redo/caption` | 문구 다시 쓰기 (게시글 하나 또는 둘, 요청 반영) |
+| `POST` | `/jobs/{ad_id}/edit` | 광고 후수정 요청 해석 (실행 전 확인용) |
+| `POST` | `/jobs/{ad_id}/edit/{plan_id}/answer` | 되물은 질문에 답하기 |
+| `POST` | `/jobs/{ad_id}/edit/{plan_id}/apply` | 확인한 수정 실행 |
+| `GET` | `/jobs/{ad_id}/edit/{plan_id}` | 수정 진행 상태와 결과 |
+| `GET` | `/jobs/{ad_id}/versions` | 광고 버전 목록 |
+| `POST` | `/jobs/{ad_id}/revert` | 앞 버전으로 되돌리기 |
+| `GET` | `/jobs/{ad_id}/versions/{version}/ad.png` | 버전별 광고 그림 |
 | `GET` | `/presets` | 고를 수 있는 카메라 각도 목록 |
 | `GET` | `/usage-suggestions` | 품목명으로 활용 예시 후보 추천 |
 
@@ -281,6 +288,109 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 - 품목이 비어 있거나 공백뿐이면 `422`와 `{ "detail": "품목 이름을 입력해 주세요." }`입니다.
 - 추천이 실패하면 `200`에 빈 목록(`{ "suggestions": [], "items": [] }`)입니다. 화면은 직접 입력만 보여 줍니다.
 - 그래픽 카드를 쓰지 않고 문구 생성 모델(`gpt-5-mini`)을 씁니다. 그래서 작업 번호 없이 바로 답합니다.
+
+## 광고 후수정
+
+완성된 레이어 광고를 사장님 말로 고칩니다. 글자만, 사진만 고칠 수 있고 서로 영향을 주지 않습니다.
+광고 폴더는 서버의 `API_AD_DIR`(기본 `/data/outputs/ads`) 아래에 있고, 주소의 `{ad_id}`는 그 폴더 이름입니다.
+게시글 작업 번호와는 다른 번호입니다. 각도를 바꾸려면 광고 폴더에 처음 올린 제품 사진(`input.png`)이 있어야 합니다.
+
+흐름은 두 단계입니다. 먼저 해석만 받아 사장님께 보여 주고, 확인을 받으면 실행합니다.
+
+1. `POST /jobs/{ad_id}/edit`: 요청을 해석합니다. 바로 답합니다(5~10초, 언어모델 호출).
+2. `clarify`가 비어 있지 않으면 보기를 보여 주고 `POST .../answer`로 고른 것을 보냅니다. 되묻기는 한 번뿐입니다.
+3. `steps`의 `summary`를 보여 주고 확인을 받으면 `POST .../apply`를 부릅니다(`202`).
+4. `GET .../edit/{plan_id}`를 `done` 또는 `failed`까지 2초마다 부릅니다.
+
+### POST /jobs/{ad_id}/edit
+
+보내는 값: `{ "request": "제목 더 크게, 배경은 바다로" }` (200자 이하)
+
+```json
+{
+  "plan_id": "3f9a1c2b7d10",
+  "status": "planned",
+  "request": "제목 더 크게, 배경은 바다로",
+  "base": "original",
+  "steps": [
+    { "branch": "image_background", "label": "배경", "layer": "image",
+      "summary": "배경을 바닷가로 바꿉니다", "arguments": { "scene": "a sunny beach" } },
+    { "branch": "text_size", "label": "글자 크기", "layer": "text",
+      "summary": "제목을 1.3배로 키웁니다", "arguments": { "role": "headline", "scale": 1.3 } }
+  ],
+  "clarify": [],
+  "version": null, "notes": [], "error": null, "image_url": null
+}
+```
+
+| 이름 | 설명 |
+| --- | --- |
+| `steps` | 실행할 수정. 사진 수정이 먼저, 글자 수정이 나중입니다. 화면은 `label`과 `summary`만 보여 주면 됩니다 |
+| `layer` | `image`(사진) 또는 `text`(글자) |
+| `clarify` | 어떤 수정인지 정하지 못한 부분. `question`과 보기 `choices`(`branch`, `label`) 목록입니다 |
+| `base` | 해석할 때의 광고 버전. 실행 전에 광고가 바뀌면 실행을 거절합니다 |
+
+수정 종류(`branch`)는 17가지입니다.
+
+| 사진 | 글자 |
+| --- | --- |
+| 촬영 각도, 배경, 구도·크롭, 제품 모양, 소품 추가·지우기, 그림자·반사, 조명, 음식 질감, 색감·밝기 | 문구 다시 쓰기, 글자 추가·삭제, 폰트, 글자 크기, 글자 위치, 줄바꿈·정렬, 글자 색, 부분 강조색 |
+
+### POST /jobs/{ad_id}/edit/{plan_id}/answer
+
+보내는 값: `{ "answers": ["text_font"] }`. `clarify` 순서대로 하나씩, 각 보기의 `branch`를 보냅니다.
+답한 부분을 다시 해석해 `steps`에 넣은 계획을 돌려줍니다. 보기에 없는 값이면 `422`입니다.
+
+### POST /jobs/{ad_id}/edit/{plan_id}/apply
+
+보내는 값 없음. `202`와 `{ "plan_id": "..." }`를 돌려주고 게시글 작업과 같은 줄에 섭니다.
+
+| 응답 | 언제 |
+| --- | --- |
+| `409` "되물은 질문에 먼저 답해 주세요." | `clarify`가 남아 있을 때 |
+| `409` "고칠 내용을 찾지 못했습니다. 다시 적어 주세요." | `steps`가 비어 있을 때 |
+| `409` "그사이 광고가 바뀌었습니다. 다시 요청해 주세요." | 해석한 뒤 다른 수정이나 되돌리기가 있었을 때 |
+| `409` "이미 실행한 수정 계획입니다." | 같은 계획을 두 번 보낼 때 |
+
+### GET /jobs/{ad_id}/edit/{plan_id}
+
+계획과 같은 모양에 진행 상태가 붙습니다.
+
+| 이름 | 설명 |
+| --- | --- |
+| `status` | `planned` → `queued` → `running` → `done` 또는 `failed` |
+| `queue_position` | `queued`일 때 앞에 있는 작업 수 |
+| `version` | 새로 만든 버전(`v1`, `v2` ...) |
+| `image_url` | 새 버전의 광고 그림 주소 |
+| `notes` | 사장님께 보여 줄 알림. 예: "제품이 실물과 달라 보일 수 있어요 ... 꼭 확인해 주세요." |
+| `error` | 실패 이유 한 문장. 예: "제품이 사진 밖으로 잘려요. 덜 키우거나 다른 위치를 골라 주세요". 실패하면 광고는 그대로입니다 |
+
+글자 수정과 색감은 몇 초 안에 끝납니다. 다른 사진 수정은 생성 모델을 올리고 내리느라 몇 분 걸립니다.
+
+### GET /jobs/{ad_id}/versions
+
+```json
+{
+  "current": "v2",
+  "versions": [
+    { "id": "original", "parent": null, "request": "", "notes": [], "created": null,
+      "image_url": "/jobs/ad1/versions/original/ad.png" },
+    { "id": "v1", "parent": "original", "request": "제목 빨갛게", "notes": [],
+      "created": "2026-12-06T10:00:00", "image_url": "/jobs/ad1/versions/v1/ad.png" }
+  ]
+}
+```
+
+`current`가 지금 보여 줄 버전입니다. 다음 수정은 `current`에서 이어집니다.
+
+### POST /jobs/{ad_id}/revert
+
+보내는 값: `{ "version": "original" }`. `current`만 옮기고 어떤 버전도 지우지 않으므로 다시 앞 버전으로 갈 수 있습니다.
+돌려주는 값은 `GET .../versions`와 같습니다. 없는 버전이면 `422`, 수정 중이면 `409`입니다.
+
+### GET /jobs/{ad_id}/versions/{version}/ad.png
+
+그 버전의 완성 광고 그림입니다.
 
 ## 처리 방식
 

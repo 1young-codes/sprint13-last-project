@@ -619,3 +619,117 @@ def test_rewrite_bad_request_is_422(client, body, detail):
 
 def test_rewrite_unknown_job_is_404(client):
     assert rewrite(client, "nope", post="both").status_code == 404
+
+
+# ── 후수정 (해석과 생성은 가짜) ─────────────────────────────
+
+STEP = {"part": "제목 빨갛게", "branch": "text_color", "label": "글자 색", "layer": "text",
+        "arguments": {"role": "headline", "color": "#FF0000"}, "summary": "제목을 빨간색으로"}
+
+
+def fake_apply(folder, steps, tools=None, request=""):
+    history = api.post_edit.load_history(folder)
+    version = f"v{len(history['versions']) + 1}"
+    (folder / "edits" / version).mkdir(parents=True)
+    Image.new("RGB", (40, 50), (255, 0, 0)).save(folder / "edits" / version / "ad.png")
+    history["versions"].append({"id": version, "parent": history["current"], "request": request, "steps": steps,
+                                "notes": ["알림"], "created": "2026-12-06T10:00:00"})
+    history["current"] = version
+    api.post_edit.save_history(folder, history)
+    return {"version": version, "notes": ["알림"]}
+
+
+@pytest.fixture
+def ad(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(api, "AD_DIR", tmp_path)
+    (tmp_path / "ad1").mkdir()
+    (tmp_path / "ad1" / "layout.json").write_text("{}", encoding="utf-8")
+    Image.new("RGB", (40, 50)).save(tmp_path / "ad1" / "ad.png")
+    monkeypatch.setattr(api, "editor", lambda: (None, None))
+    monkeypatch.setattr(api.post_edit, "apply_plan", fake_apply)
+    monkeypatch.setattr(api, "plan_edit", lambda folder, request: {"steps": [dict(STEP)], "clarify": []})
+    return "ad1"
+
+
+def wait_edit(client, ad, plan_id):
+    for _ in range(100):
+        body = client.get(f"/jobs/{ad}/edit/{plan_id}").json()
+        if body["status"] in ("done", "failed"):
+            return body
+        time.sleep(0.05)
+    raise AssertionError("수정이 끝나지 않았습니다")
+
+
+def test_edit_plans_then_applies_then_reverts(client, ad):
+    plan = client.post(f"/jobs/{ad}/edit", json={"request": "제목 빨갛게"}).json()
+    assert plan["status"] == "planned" and plan["steps"][0]["summary"] == "제목을 빨간색으로" and plan["base"] == "original"
+
+    assert client.post(f"/jobs/{ad}/edit/{plan['plan_id']}/apply").status_code == 202
+    done = wait_edit(client, ad, plan["plan_id"])
+    assert done["version"] == "v1" and done["notes"] == ["알림"] and done["image_url"] == f"/jobs/{ad}/versions/v1/ad.png"
+    assert client.get(done["image_url"]).status_code == 200
+    assert client.post(f"/jobs/{ad}/edit/{plan['plan_id']}/apply").status_code == 409  # 같은 계획은 한 번만
+
+    versions = client.get(f"/jobs/{ad}/versions").json()
+    assert versions["current"] == "v1" and [v["id"] for v in versions["versions"]] == ["original", "v1"]
+    assert client.post(f"/jobs/{ad}/revert", json={"version": "original"}).json()["current"] == "original"
+    assert client.post(f"/jobs/{ad}/revert", json={"version": "v9"}).status_code == 422
+
+
+def test_plan_made_before_another_edit_is_refused(client, ad):
+    old = client.post(f"/jobs/{ad}/edit", json={"request": "제목 빨갛게"}).json()["plan_id"]
+    new = client.post(f"/jobs/{ad}/edit", json={"request": "제목 빨갛게"}).json()["plan_id"]
+    client.post(f"/jobs/{ad}/edit/{new}/apply")
+    wait_edit(client, ad, new)
+    assert client.post(f"/jobs/{ad}/edit/{old}/apply").status_code == 409
+
+
+def test_clarify_must_be_answered_before_apply(client, ad, monkeypatch):
+    choices = [{"branch": "text_size", "label": "글자 크기"}, {"branch": "text_font", "label": "폰트"}]
+    monkeypatch.setattr(api, "plan_edit", lambda folder, request: {
+        "steps": [], "clarify": [{"part": "제목 좀 세게", "question": "어떻게 바꿀까요?", "choices": choices}]})
+    monkeypatch.setattr(api, "answer_clarify", lambda folder, part, branch: [dict(STEP, branch=branch, part=part)])
+    plan = client.post(f"/jobs/{ad}/edit", json={"request": "제목 좀 세게"}).json()
+    url = f"/jobs/{ad}/edit/{plan['plan_id']}"
+    assert plan["clarify"][0]["choices"] == choices and "part" not in plan["clarify"][0]
+
+    assert client.post(f"{url}/apply").status_code == 409
+    assert client.post(f"{url}/answer", json={"answers": ["image_angle"]}).status_code == 422
+    answered = client.post(f"{url}/answer", json={"answers": ["text_font"]}).json()
+    assert answered["clarify"] == [] and answered["steps"][0]["branch"] == "text_font"
+    assert client.post(f"{url}/apply").status_code == 202
+
+
+def test_photo_edit_runs_apart_and_reports_reason(client, ad, monkeypatch):
+    calls = []
+
+    def broken(folder, steps, request):
+        calls.append(steps)
+        raise ValueError("제품이 사진 밖으로 잘려요")
+
+    monkeypatch.setattr(api, "plan_edit", lambda folder, request: {
+        "steps": [dict(STEP, branch="image_composition", layer="image")], "clarify": []})
+    monkeypatch.setattr(api, "edit_process", broken)
+    plan_id = client.post(f"/jobs/{ad}/edit", json={"request": "확 키워"}).json()["plan_id"]
+    client.post(f"/jobs/{ad}/edit/{plan_id}/apply")
+    body = wait_edit(client, ad, plan_id)
+    assert calls and body["status"] == "failed" and body["error"] == "제품이 사진 밖으로 잘려요"
+    assert client.get(f"/jobs/{ad}/versions").json()["current"] == "original"
+
+
+def test_edit_bad_input(client, ad):
+    assert client.post("/jobs/nope/edit", json={"request": "제목 크게"}).status_code == 404
+    assert client.post(f"/jobs/{ad}/edit", json={"request": "  "}).json()["detail"] == "어떻게 고칠지 적어 주세요."
+    assert client.get(f"/jobs/{ad}/edit/unknown").status_code == 404
+    assert client.get(f"/jobs/{ad}/versions/v3/ad.png").status_code == 404
+
+
+def test_edit_process_reads_reason_and_skips_reload_without_models(tmp_path, monkeypatch):
+    class Done:
+        returncode, stdout = 2, "불러오는 중\n실패: 각도를 바꾸려면 처음 올린 제품 사진이 필요해요\n"
+
+    monkeypatch.setattr(api.subprocess, "run", lambda command, **kwargs: Done())
+    monkeypatch.setattr(api, "make_angle", api.no_angle_model)
+    monkeypatch.setattr(api, "load_gpu_models", lambda: pytest.fail("모델 없이 켠 서버는 다시 올리지 않는다"))
+    with pytest.raises(ValueError, match="제품 사진이 필요해요"):
+        api.edit_process(tmp_path, [STEP], "위에서 본 각도로")
