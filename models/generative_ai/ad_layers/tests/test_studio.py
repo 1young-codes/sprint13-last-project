@@ -1565,7 +1565,7 @@ def test_studio_creates_the_first_draft_with_the_selected_route(tmp_path, draft,
 
     ai = Agent()
 
-    def make(photo, facts, idea, models, output, *, references, start_direction):
+    def make(photo, facts, idea, models, output, *, references, start_direction, canvas_size=None):
         assert facts == fields and idea == "재질 강조"
         assert "Show the candle wax" in start_direction
         assert not references and models["ai"] is ai
