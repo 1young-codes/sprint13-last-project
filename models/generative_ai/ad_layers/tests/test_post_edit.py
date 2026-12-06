@@ -433,12 +433,11 @@ def test_pin_place_keeps_headline_corner():
 
 
 def test_background_erases_qwen_ghost_product(ad, monkeypatch):
-    class Ghost(FakeQwen):  # 상품을 오른쪽 위로 밀린 자리에 한 벌 더 그림
+    class Ghost(FakeQwen):  # 장면을 다시 짜 상품을 작게, 위쪽에 새로 그림
         def edit(self, image, prompt, seed, steps, size=None):
             out = super().edit(image, prompt, seed, steps, size)
             k = out.width / 800
-            out.paste((200, 40, 50), tuple(round(v * k) for v in (330, 380, 630, 730)))
-            out.paste((200, 40, 50), tuple(round(v * k) for v in (250, 450, 550, 800)))  # 제자리 상품도 있음
+            out.paste((200, 40, 50), tuple(round(v * k) for v in (320, 300, 520, 530)))
             return out
 
     def red_mask(model, image):
@@ -451,7 +450,7 @@ def test_background_erases_qwen_ghost_product(ad, monkeypatch):
     monkeypatch.setattr(cleanup, "inpaint", fake_inpaint)
     photo_edit(ad, "image_background", fake_tools(qwen=Ghost(), mask=object(), lama=holes), scene="a sunny beach")
     scene = pixels(ad)
-    assert holes and np.allclose(scene[420, 600], [20, 60, 200], atol=3)  # 유령 상품 자리는 배경으로 채움
+    assert holes and np.allclose(scene[350, 420], [20, 60, 200], atol=3)  # 유령 상품 자리는 배경으로 채움
     assert np.allclose(scene[600, 400], [200, 40, 50], atol=3)  # 원래 상품은 그대로
 
 
@@ -469,3 +468,20 @@ def test_composition_keeps_edge_cut_product_on_the_edge(ad, monkeypatch):
     x0, y0, x1, y1 = image_edits.bbox(pixels(ad, "foreground.png") > 128)
     assert y1 >= 998 and (x1 - x0) == pytest.approx(240, abs=3)  # 잘린 끝은 화면 아래 끝에 그대로
     assert any("아래 끝" in note for note in result["notes"])
+
+
+def test_background_keeps_redrawn_rim_when_product_matches(ad, monkeypatch):
+    class Rim(FakeQwen):  # 상품을 제자리에 그리되 마스크보다 조금 넓게(그릇 테두리)
+        def edit(self, image, prompt, seed, steps, size=None):
+            out = super().edit(image, prompt, seed, steps, size)
+            k = out.width / 800
+            out.paste((200, 40, 50), tuple(round(v * k) for v in (250, 450, 600, 800)))
+            return out
+
+    def red_mask(model, image):
+        return ((image[..., 0] > 0.6) & (image[..., 2] < 0.4)).astype(np.float32)
+
+    holes = []
+    monkeypatch.setattr(mask_module, "product_mask", red_mask)
+    photo_edit(ad, "image_background", fake_tools(qwen=Rim(), mask=object(), lama=holes), scene="a sunny beach")
+    assert not holes and np.allclose(pixels(ad)[600, 580], [200, 40, 50], atol=3)  # 테두리는 지우지 않음

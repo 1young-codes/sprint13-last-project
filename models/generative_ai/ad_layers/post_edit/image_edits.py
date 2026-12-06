@@ -221,7 +221,11 @@ def without_ghost(tools, new: Image.Image, subject: np.ndarray) -> Image.Image:
     seen = product_mask(tools.model("mask"), to_float(new)) > 0.5
     outside = binary_opening(seen & ~core, iterations=max(1, round(0.004 * size)))
     ghost = binary_propagation(outside & binary_dilation(core, iterations=2), mask=outside)
-    if ghost.mean() < 0.003:  # 0.3% 미만은 가장자리 차이
+    # 제품 마스크가 그릇 테두리를 다 덮지 못하면 Qwen이 제대로 그린 테두리도 밖으로 나온 것처럼 보입니다. 밖으로
+    # 나온 넓이만으로 판단하자 치킨 그릇 테두리가 지워졌습니다(12/6 12회차). 새 제품이 원래 제품과 크게 어긋날
+    # 때(겹침 0.7 미만, 세럼 약 0.4·치킨 약 0.9)만 지웁니다.
+    overlap = (seen & product).sum() / max(1, (seen | product).sum())
+    if ghost.mean() < 0.003 or overlap >= 0.7:
         return new
     # 새로 그린 제품 전체와 원래 제품 자리를 함께 비웁니다. 밖으로 나온 부분만 비우면 남은 병 조각을 보고 LaMa가
     # 다시 호박색으로 채웠습니다(12/6 세럼: Qwen이 장면을 다시 짜 작은 병 하나를 새로 그림). 원본 제품은 뒤에 붙입니다.
