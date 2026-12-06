@@ -334,3 +334,15 @@ def test_angle_needs_original_photo(ad):
 
 def test_revert_to_original_before_any_edit(ad):
     assert run.revert(ad, run.ORIGINAL)["current"] == run.ORIGINAL
+
+
+def test_legible_color_keeps_red_saturated():
+    import colorsys
+
+    from models.generative_ai.ad_layers.post_edit.text_edits import contrast_of, keep_hue_legible, rgb_of
+
+    tan = np.full(100, 0.25 + 0.05)  # 황갈색 바탕의 상대 밝기(+0.05)
+    shade = keep_hue_legible("#C0392B", tan, 3.0)
+    _, _, saturation = colorsys.rgb_to_hls(*(rgb_of(shade) / 255))
+    assert contrast_of(shade, tan) >= 3.0 and saturation > 0.5  # 대비는 맞추되 갈색(낮은 채도)이 되지 않음
+    assert (rgb_of("rgba(14,12,9,0.92)") == [14, 12, 9]).all()

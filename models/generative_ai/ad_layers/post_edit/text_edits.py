@@ -268,7 +268,7 @@ def apply_overrides(layout: dict, stage, base, subject: np.ndarray) -> list[str]
         texts.append(line)
         place(texts, base, subject, [line], extra["position"], shrink=True)
         others = [other for other in lines_of(texts, "all") if other is not line]
-        centered = all(other.get("align", "center") == "center" for other in others)
+        centered = (layout.get("typeset") or {}).get("align", "center") == "center"  # 가격 줄은 늘 left라 광고 정렬을 봅니다
         if centered and extra["position"] in ("top", "bottom", "center", ""):  # 가운데 정렬 광고면 줄을 맞춥니다
             moved = dict(line, x=round((base.width - line["w"]) / 2))
             if not collides([moved], subject, others, edge_margin(layout)):
@@ -386,10 +386,12 @@ def position(stage, layout, arguments, tools):
         next(extra for extra in o["extras"] if extra["role"] == role)["position"] = arguments["position"]
     else:
         o["moves"][role] = arguments["position"]
-    notes = retext(stage, layout)
     target = "headline" if role == "all" else role
+    before = bounds(lines_of(layout["texts"], target)) if lines_of(layout["texts"], target) else None
+    notes = retext(stage, layout)
     if (lines := lines_of(layout["texts"], target)) and far_from(lines, arguments["position"], layout["size"]):
-        notes.append("고른 자리에는 글자를 놓을 빈 곳이 없어 가장 가까운 빈 곳에 두었어요.")
+        notes.append("고른 자리에는 글자가 들어갈 빈 곳이 없어 그대로 두었어요." if bounds(lines) == before
+                     else "고른 자리에는 글자가 들어갈 빈 곳이 없어 가장 가까운 빈 곳에 두었어요.")
     return notes
 
 

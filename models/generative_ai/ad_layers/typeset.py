@@ -350,7 +350,7 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
         worst = max(worst_line(value, rects) for value in ink_lum.values())
         return float(np.clip(worst / 4.5, 0.3, 1.0))
 
-    best = in_plan = None
+    best = in_plan = nearest = None
     preference = {"top": 1.0, "middle": 0.94, "bottom": 0.9}
     for relax in (1, 1.6, 2.5, 1000):  # 빈 자리가 없으면 결이 센 곳 기준을 단계적으로 완화합니다
         # 사진과 색면의 경계는 마지막 단계에서만 넘을 수 있습니다.
@@ -435,12 +435,19 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
                     if intent and x0 <= intent["center"][0] <= x1 and y0 <= intent["center"][1] <= y1 and (
                             in_plan is None or score > in_plan["score"]):
                         in_plan = found
+                    if intent and intent.get("strict"):  # 후수정으로 고른 자리: 그 점에 가장 가까운 영역
+                        gap = np.hypot((x0 + x1) / 2 - intent["center"][0], (y0 + y1) / 2 - intent["center"][1])
+                        if nearest is None or gap < nearest[0] - cell or (gap <= nearest[0] + cell
+                                                                          and score > nearest[1]["score"]):
+                            nearest = (gap, found)
         if best:
             break
     # 디자인이 계획한 자리(장식 막대·색면이 맞춰진 곳)에 제목이 충분히 크게 들어가면 그 자리를 씁니다.
     # 사장님이 후수정으로 고른 자리(strict)는 작아지더라도 그 자리를 씁니다.
     if in_plan and (intent.get("strict") or in_plan["size"] >= 0.6 * best["size"]):
         best = in_plan
+    elif nearest and nearest[1]["size"] >= 0.35 * best["size"]:
+        best = nearest[1]
     if best is None:
         raise ValueError("사진에 제목을 읽히게 놓을 빈 자리가 없습니다")
 
