@@ -429,7 +429,8 @@ def position(stage, layout, arguments, tools):
     before = bounds(lines_of(layout["texts"], target)) if lines_of(layout["texts"], target) else None
     notes = retext(stage, layout)
     if (lines := lines_of(layout["texts"], target)) and far_from(lines, arguments["position"], layout["size"]):
-        notes.append("고른 자리에는 글자가 들어갈 빈 곳이 없어 그대로 두었어요." if bounds(lines) == before
+        notes.append(("고른 자리에는 글자가 들어갈 빈 곳이 없어 그대로 두었어요. "
+                      "'구도' 수정으로 사진을 조금 줄이면 자리가 생길 수 있어요.") if bounds(lines) == before
                      else "고른 자리에는 글자가 들어갈 빈 곳이 없어 가장 가까운 빈 곳에 두었어요.")
     return notes
 
