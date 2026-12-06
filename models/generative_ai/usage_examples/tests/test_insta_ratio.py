@@ -116,3 +116,16 @@ def test_review_page_lists_each_ratio_with_poster_and_warnings(tmp_path):
     assert 'name="cake|4:5"' in page and 'name="cake|1:1"' in page
     assert "cake_4x5_poster.jpg" in page and "cake_1x1_poster.jpg" not in page
     assert "⚠ 확인" in page and "가장자리를 늘려 그림" in page
+
+
+def test_framing_hint_fills_prompt_from_settings():
+    from models.generative_ai.usage_examples.insta_ratio import framing_hint
+    from models.generative_ai.usage_examples.settings import read_toml
+
+    hint = framing_hint([1080, 1350], RULE)
+    assert hint == {"orientation": "portrait", "share": round(RULE["max_share"] * 100),
+                    "bottom": round(RULE["bottom_y"] * 100), "copy": round(RULE["copy_height"] * 100)}
+    assert framing_hint([1080, 566], RULE)["orientation"] == "landscape"
+    assert framing_hint([1080, 1080], RULE)["orientation"] == "square"
+    text = read_toml("prompts.toml")["plan"]["framing_hint"].format(**hint)
+    assert f"top {hint['copy']}%" in text and f"{hint['share']}% of the picture width" in text

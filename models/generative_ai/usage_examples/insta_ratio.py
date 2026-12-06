@@ -3,7 +3,8 @@
 1. 해석: 사진을 보고 장면 프롬프트를 만듭니다 (plan.py).
 2. 생성: 고른 비율에 가장 가까운 SDXL 크기로 MOSS가 그립니다 (settings.toml [ratios]).
 3. 비율 맞추기: 제품 마스크로 제품을 찾고, 위쪽에 문구 자리를 남기는 틀을 정합니다 ([framing]).
-   틀이 사진 안에 들어가면 자르고, 밖으로 나가면 나간 곳만 같은 모델로 그려 늘립니다.
+   해석 모델에게 처음부터 이 구도로 장면을 쓰게 해서, 대부분은 자르기만으로 끝납니다.
+   틀이 사진 밖으로 나가면 나간 곳만 Qwen 편집 모델로 채웁니다 (각도 기능의 빈 곳 채우기).
 4. 업스케일한 뒤 게시 크기로 맞춥니다.
 5. --poster를 주면 이 사진과 크기 그대로 장면 포스터를 만듭니다. 포스터 단계는 비율을 바꾸지 않습니다.
 
@@ -21,7 +22,7 @@ from math import ceil, sqrt
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageOps
 
 from .finish import MODULE, python_for, run_stage
 from .settings import RATIOS_FILE, condition_prompt, conditions, load_settings, project_path
@@ -87,10 +88,29 @@ def warnings(size: tuple[int, int], box, framed, rule: dict) -> list[str]:
     return notes
 
 
-def generate_framed(photo: Image.Image, ratio_name: str, folder: Path, usage: str, seed: int) -> dict:
-    """해석, 생성, 비율 맞추기. folder에 generated.png와 framed/framed.png를 저장하고 기록을 돌려줍니다."""
+def framing_hint(post: list[int], rule: dict) -> dict:
+    """해석 모델에게 줄 구도 값. 설정의 비율을 백분율로 바꿉니다."""
+    width, height = post
+    orientation = "square" if width == height else "landscape" if width > height else "portrait"
+    return {"orientation": orientation, "share": round(rule["max_share"] * 100),
+            "bottom": round(rule["bottom_y"] * 100), "copy": round(rule["copy_height"] * 100)}
+
+
+def free_gpu() -> None:
     import torch
 
+    gc.collect()
+    torch.cuda.empty_cache()
+
+
+def generate_framed(photo: Image.Image, ratio_name: str, folder: Path, usage: str, seed: int) -> dict:
+    """해석, 생성, 비율 맞추기. folder에 generated.png와 framed/framed.png를 저장하고 기록을 돌려줍니다.
+    MOSS(약 10GB)와 Qwen(약 16GB)은 L4(23GB)에 같이 올라가지 않아, MOSS를 내린 뒤에 Qwen으로 늘립니다."""
+    import torch
+
+    from ..camera_angle_presets.change_camera_angle import load_models
+    from ..camera_angle_presets.fill_empty_area import fill_empty_area
+    from ..camera_angle_presets.settings import load_settings as angle_settings
     from ..fast_image_generation.moss_image_model import MossImageModel, encode_prompts
     from ..photo_retouch.product_mask import load_mask_model, product_mask
     from .generate import lora_file
@@ -98,38 +118,40 @@ def generate_framed(photo: Image.Image, ratio_name: str, folder: Path, usage: st
 
     settings = load_settings()
     gen, rule, ratio = settings["generation"], settings["framing"], settings["ratios"][ratio_name]
-    plan = Planner().plan(photo, usage)
+    post = ratio["post"]
+    plan = Planner().plan(photo, usage, framing_hint(post, rule))
     condition = conditions([gen["default_condition"]])[0]
     prompt = condition_prompt(condition, plan["options"][0]["prompt"])
     embeddings = encode_prompts([gen["negative_prompt"], prompt], project_path("output_dir") / "embeddings")
     model = MossImageModel(lora_file(condition), condition.get("strength", 1.0), RATIOS_FILE)
-    texts = torch.load(embeddings[prompt]), torch.load(embeddings[gen["negative_prompt"]])
     seed += gen["seed"]
-    image = model.generate(*texts, *ratio["sdxl"], seed, gen["steps"], gen["cfg"])
+    image = model.generate(torch.load(embeddings[prompt]), torch.load(embeddings[gen["negative_prompt"]]),
+                           *ratio["sdxl"], seed, gen["steps"], gen["cfg"])
     image.save(folder / "generated.png")
+    del model
+    free_gpu()
 
-    mask = product_mask(load_mask_model(), np.asarray(image, np.float32) / 255)
-    box = product_box(mask, rule["mask_threshold"])
-    post = ratio["post"]
+    box = product_box(product_mask(load_mask_model(), np.asarray(image, np.float32) / 255), rule["mask_threshold"])
+    free_gpu()
     framed = frame(image.size, box, post[0] / post[1], rule)
     x, y, w, h = framed
     if extends(image.size, framed):
+        angle = angle_settings()
         canvas_size, photo_size, (left, top, width, height) = fill_canvas(image.size, framed, rule["fill_area"])
-        canvas, known = Image.new("RGB", canvas_size), Image.new("L", canvas_size)
+        canvas = Image.new("RGB", canvas_size, angle["rotate"]["empty_color"])
         canvas.paste(image.resize(photo_size, Image.LANCZOS), (left, top))
-        known.paste(255, (left, top, left + photo_size[0], top + photo_size[1]))
-        filled = model.generate(*texts, *canvas_size, seed, gen["steps"], gen["cfg"], fill=(canvas, known))
-        # 원래 그림은 그 화소 그대로 두되, 경계는 새로 그린 쪽으로 부드럽게 넘깁니다
-        filled.paste(canvas, mask=known.filter(ImageFilter.GaussianBlur(12)).point(lambda v: max(0, 2 * v - 255)))
+        empty = Image.new("L", canvas_size, 255)
+        empty.paste(0, (left, top, left + photo_size[0], top + photo_size[1]))
+        qwen = load_models(depth=False, generation=True)["generation"]
+        filled = fill_empty_area(qwen, canvas, empty, plan["options"][0]["prompt"], seed, angle["generation"]["steps"])
+        del qwen
+        free_gpu()
         result = filled.crop((0, 0, width, height))
     else:
         result = image.crop((max(0, round(x)), max(0, round(y)), min(image.width, round(x + w)),
                              min(image.height, round(y + h))))
     (folder / "framed").mkdir()
     result.save(folder / "framed" / "framed.png")
-    del model
-    gc.collect()
-    torch.cuda.empty_cache()  # 업스케일은 다른 프로세스가 그래픽 메모리를 씁니다
     return {"ratio": ratio_name, "post": post, "sdxl": ratio["sdxl"], "seed": seed, "prompt": prompt,
             "product_box": box, "frame": [round(v, 1) for v in framed], "extended": extends(image.size, framed),
             "warnings": warnings(image.size, box, framed, rule)}

@@ -66,26 +66,3 @@ def test_recorder_compares_each_branch_with_its_own_previous_step():
     ratios = recorder.remove()
     assert ratios["cond"] == [1.0, 2.0]
     assert ratios["uncond"] == [1.0, 2.0]
-
-
-def test_encode_image_is_the_inverse_of_the_official_decode_step(monkeypatch):
-    """빈 곳 채우기용 잠재값이 공식 파이프라인 끝의 복원(정규화 되돌리기, 2×2 펼치기)과 정확히 거꾸로인지."""
-    from types import SimpleNamespace
-
-    from PIL import Image
-
-    from models.generative_ai.fast_image_generation import moss_image_model
-
-    monkeypatch.setattr(moss_image_model, "DEVICE", "cpu")
-    z = torch.randn(1, 4, 4, 6)
-    vae = SimpleNamespace(dtype=torch.float32, config=SimpleNamespace(batch_norm_eps=1e-4),
-                          bn=SimpleNamespace(running_mean=torch.randn(16), running_var=torch.rand(16) + 0.5),
-                          encode=lambda pixels: SimpleNamespace(latent_dist=SimpleNamespace(mode=lambda: z)))
-    model = moss_image_model.MossImageModel.__new__(moss_image_model.MossImageModel)
-    model.pipe = SimpleNamespace(vae=vae)
-    latents = model.encode_image(Image.new("RGB", (48, 32)))
-    # pipeline_moss_image.py의 복원 코드 그대로
-    y = latents * (vae.bn.running_var + 1e-4).sqrt().view(1, -1, 1, 1) + vae.bn.running_mean.view(1, -1, 1, 1)
-    b, c, h, w = y.shape
-    y = y.reshape(b, c // 4, 2, 2, h, w).permute(0, 1, 4, 2, 5, 3).reshape(b, c // 4, 2 * h, 2 * w)
-    torch.testing.assert_close(y, z)

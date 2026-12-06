@@ -42,8 +42,9 @@ class Planner:
         self.ai.settings = self.ai.settings | load_settings()["interpret"]
         self.prompts = read_toml("prompts.toml")
 
-    def plan(self, photo: Image.Image, usage: str = "") -> dict:
-        """usage: 사장님이 고르거나 직접 입력한 활용 예시(예: "회, 구이"). 있으면 첫 번째 후보가 그것을 보여 줍니다."""
+    def plan(self, photo: Image.Image, usage: str = "", framing: dict | None = None) -> dict:
+        """usage: 사장님이 고르거나 직접 입력한 활용 예시(예: "회, 구이"). 있으면 첫 번째 후보가 그것을 보여 줍니다.
+        framing: 포스터 구도로 생성할 때 framing_hint의 값(orientation, share, bottom, copy)."""
         seen = parse_json(self.ai.ask("recognize", [to_array(photo)], self.prompts["recognize"]["text"]))
         if not seen.get("description"):
             raise ValueError(f"해석 모델이 사진을 묘사하지 못했습니다: {seen}")
@@ -53,4 +54,6 @@ class Planner:
                                                    categories=category_listing(categories))
         if usage.strip():
             text += self.prompts["plan"]["usage_hint"].format(usage=usage.strip())
+        if framing:
+            text += self.prompts["plan"]["framing_hint"].format(**framing)
         return clean_plan(seen, parse_json(self.ai.ask("plan", [], text)), categories)

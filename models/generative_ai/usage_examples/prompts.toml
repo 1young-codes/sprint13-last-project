@@ -33,3 +33,10 @@ Answer with JSON only:
 # 사장님이 활용 예시를 골랐을 때만 위 지시문 뒤에 붙습니다 (API 서버). {usage}는 한국어 그대로입니다.
 usage_hint = """
 The shop owner chose this usage example (in Korean): "{usage}". Make the first option show the item used exactly that way."""
+# 인스타그램 비율로 만들 때만 붙습니다 (insta_ratio.py). 숫자는 settings.toml [framing]에서 채웁니다.
+# 처음부터 포스터 문구 자리를 남겨 생성해야, 비율을 맞출 때 자르기만으로 끝납니다.
+framing_hint = """
+Every prompt is for a {orientation} photo that becomes a poster. Frame the item from far enough away that it fills
+at most {share}% of the picture width with clear space around it. Place it in the lower part of the frame so its base
+sits about {bottom}% of the way down. Keep the top {copy}% a calm continuation of the same scene, such as a plain wall,
+backdrop or softly blurred background, with no objects in it. Write this framing into each prompt as plain description."""
