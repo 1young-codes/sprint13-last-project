@@ -1575,3 +1575,11 @@ def test_studio_creates_the_first_draft_with_the_selected_route(tmp_path, draft,
     result = studio.run_studio(Image.new("RGB", (100, 100)), fields, "재질 강조", tmp_path / "output", ai,
                                lambda: {"generation": object()})
     assert result["status"] == "complete" and result["image"].is_file()
+
+
+def test_too_small_reports_needed_box_in_canvas_percent():
+    from models.generative_ai.ad_layers.text_render import too_small
+
+    texts = [{"role": "headline", "w": 540, "h": 113}, {"role": "price", "w": 216, "h": 17}]
+    message = too_small(texts, [["t1", 108, 26]], (1080, 566))
+    assert message == "캔버스 1080×566, 폭×높이 기준 price: 상자 20%×3%, 한 줄에 필요한 크기 10%×5%"
