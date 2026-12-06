@@ -432,9 +432,12 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
                              "info_at": info_at, "rows": layout["rows"], "info_w": layout["info"]} | fitted
                     if best is None or score > best["score"]:
                         best = found
+                    # 사장님이 고른 자리(strict)는 그 쪽 정렬 영역을 먼저 씁니다. 왼쪽 위를 골랐는데 위쪽 전체 띠의
+                    # 오른쪽 정렬 배치가 점수로 이겨 제목이 오른쪽 위로 갔습니다(12/6 세럼 줄바꿈).
+                    rank = (not intent or not intent.get("strict") or zone["align"] == intent["align"], score)
                     if intent and x0 <= intent["center"][0] <= x1 and y0 <= intent["center"][1] <= y1 and (
-                            in_plan is None or score > in_plan["score"]):
-                        in_plan = found
+                            in_plan is None or rank > in_plan["rank"]):
+                        in_plan = found | {"rank": rank}
                     if intent and intent.get("strict"):  # 후수정으로 고른 자리: 그 점에 가장 가까운 영역
                         gap = np.hypot((x0 + x1) / 2 - intent["center"][0], (y0 + y1) / 2 - intent["center"][1])
                         if nearest is None or gap < nearest[0] - cell or (gap <= nearest[0] + cell
@@ -445,7 +448,7 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
     # 디자인이 계획한 자리(장식 막대·색면이 맞춰진 곳)에 제목이 충분히 크게 들어가면 그 자리를 씁니다.
     # 사장님이 후수정으로 고른 자리(strict)는 작아지더라도 그 자리를 씁니다.
     if in_plan and (intent.get("strict") or in_plan["size"] >= 0.6 * best["size"]):
-        best = in_plan
+        best = {key: value for key, value in in_plan.items() if key != "rank"}
     elif nearest and nearest[1]["size"] >= 0.35 * best["size"]:
         best = nearest[1]
     if best is None:
