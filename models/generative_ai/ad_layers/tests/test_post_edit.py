@@ -272,7 +272,7 @@ def test_composition_zoom_out_fills_border_and_moves_mask(ad, monkeypatch):
 
     monkeypatch.setattr(cleanup, "inpaint", fake_inpaint)
     fake = []
-    photo_edit(ad, "image_composition", fake_tools(lama=fake), zoom=0.8, position="center")
+    photo_edit(ad, "image_composition", fake_tools(lama=fake, qwen=FakeQwen()), zoom=0.8, position="center")
     mask = pixels(ad, "foreground.png") > 128
     x0, y0, x1, y1 = image_edits.bbox(mask)
 
@@ -280,9 +280,9 @@ def test_composition_zoom_out_fills_border_and_moves_mask(ad, monkeypatch):
     assert abs((x0 + x1) / 2 - 400) < 3 and abs((y0 + y1) / 2 - 500) < 3  # 가운데로
     assert np.allclose(pixels(ad)[5, 5], [20, 60, 200], atol=2) and len(fake) == 1  # 드러난 테두리만 채움
     assert not fake[0][500, 400]  # 사진 가운데는 다시 그리지 않음
-    photo_edit(ad, "image_composition", fake_tools(lama=fake), zoom=1.6, position="keep")
+    photo_edit(ad, "image_composition", fake_tools(lama=fake, qwen=FakeQwen()), zoom=1.6, position="keep")
     with pytest.raises(ValueError, match="잘려요"):  # 더 키워 위로 올리면 제품 윗부분이 잘리므로 하지 않습니다
-        photo_edit(ad, "image_composition", fake_tools(lama=fake), zoom=1.6, position="top")
+        photo_edit(ad, "image_composition", fake_tools(lama=fake, qwen=FakeQwen()), zoom=1.6, position="top")
 
 
 def test_props_keeps_only_the_new_object(ad):

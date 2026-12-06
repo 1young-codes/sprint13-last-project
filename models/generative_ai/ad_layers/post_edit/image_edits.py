@@ -185,8 +185,10 @@ def props(stage, layout, arguments, tools):
     scene = read_scene(stage, layout)
     where = f" {arguments['position']}" if arguments["position"] else ""
     if arguments["action"] == "add":
+        # 기존 물건을 그대로 두라고 하지 않으면 Qwen이 젓가락을 옮겨, 원본과 섞일 때 겹쳐 보였습니다(12/6 3회차)
         prompt = (f"Add {arguments['object']}{where or ' near the product'} as a natural part of the scene, "
-                  f"matching its light and perspective. Do not cover or change the product. {NO_TEXT}")
+                  "matching its light and perspective. Keep every existing object at exactly the same position, "
+                  f"size and angle; the new object may stand partly behind them. {NO_TEXT}")
     else:
         prompt = (f"Remove {arguments['object']}{where} and fill the area with the surrounding background. "
                   f"Keep everything else unchanged. {NO_TEXT}")
@@ -200,9 +202,9 @@ def props(stage, layout, arguments, tools):
 
 def shadow(stage, layout, arguments, tools):
     scene = read_scene(stage, layout)
-    prompt = (f"Edit the cast shadow and reflection that the product throws on the surface: {arguments['instruction']}. "
-              "Make the change to the shadow clearly visible. Keep the product, its position and the background "
-              f"surface unchanged. {NO_TEXT}")
+    # "바닥은 그대로"라고 쓰면 Qwen이 그림자도 그대로 두었습니다. 그림자 자체를 주어로 쓴 문장이 잘 바뀝니다(12/6 실험).
+    prompt = (f"Change the shadow that the product casts on the surface: {arguments['instruction']}. The new shadow "
+              f"must be clearly visible on the surface. Do not change anything else. {NO_TEXT}")
     new = qwen_edit(tools, scene, prompt)
     keep_product(new, scene, read_subject(stage, scene.size)).save(scene_path(stage, layout))
     return []
@@ -307,8 +309,9 @@ def tone(stage, layout, arguments, tools):
 
 
 def composition(stage, layout, arguments, tools):
-    """사진을 확대·이동해 제품 크기와 자리를 바꿉니다. 사진 밖으로 드러난 테두리만 LaMa로 이어 그립니다.
-    Qwen에 회색 테두리를 이어 그리라고 하면 회색을 그대로 두었습니다(12/6 점검)."""
+    """사진을 확대·이동해 제품 크기와 자리를 바꿉니다. 사진 밖으로 드러난 테두리만 다시 그립니다.
+    Qwen은 회색 테두리를 그대로 두고, LaMa만 쓰면 번진 줄무늬가 남았습니다(12/6 점검). 그래서 LaMa로 먼저 채우고
+    Qwen이 그 번진 테두리를 깨끗한 바닥으로 다시 그립니다. Qwen은 가운데 구도를 그대로 둡니다(12/6 실험)."""
     zoom = arguments["zoom"]
     if type(zoom) not in (int, float) or not 0.6 <= zoom <= 1.6:
         raise ValueError("확대 배율은 0.6~1.6 사이여야 해요")
@@ -338,6 +341,11 @@ def composition(stage, layout, arguments, tools):
         filled = inpaint(tools.model("lama"), to_float(canvas), hole, max(scene.size))
         weight = np.clip(gaussian_filter((~hole).astype(np.float32), 2), 0, 1)
         canvas = to_image(blend(to_float(canvas), filled, weight))
+        redrawn = qwen_edit(tools, canvas, "The outer edge of this photo is a blurry, streaked fill. Redraw only "
+                            "that outer edge as the same clean, evenly lit surface as the center. Keep the center "
+                            f"unchanged. {NO_TEXT}")
+        weight = np.clip(gaussian_filter(binary_dilation(hole, iterations=8).astype(np.float32), 6), 0, 1)
+        canvas = to_image(blend(to_float(redrawn), to_float(canvas), weight))
     canvas.save(scene_path(stage, layout))
     save_subject(stage, np.asarray(moved(Image.fromarray((subject * 255).astype(np.uint8)), 0), np.float32) / 255)
     return []
