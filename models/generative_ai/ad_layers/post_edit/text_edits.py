@@ -18,7 +18,7 @@ from ..layers import compose, load_settings
 from ..text_render import render_texts
 from ..type_contrast import color_lightness, ink_contrast, legible_tone
 from .. import typeset
-from ..typeset import INK, PLACES, SHADOW, apply_typeset, css, free_grid, ink, palette_inks, subject_mask
+from ..typeset import INK, PLACES, SHADOW, apply_typeset, css, free_grid, subject_mask
 
 REWRITE = f"""Rewrite one line of a Korean product ad poster as the owner asked.
 Keep the product facts. Do not invent discounts, prices, ingredients or certifications.
@@ -49,11 +49,16 @@ def ink_box(line: dict) -> tuple[int, int, int, int]:
     return line["x"] + pad, line["y"] + pad, line["x"] + line["w"] - pad, line["y"] + line["h"] - pad
 
 
-def collides(lines: list[dict], subject: np.ndarray, others: list[dict]) -> bool:
+def edge_margin(layout: dict) -> float:
+    """글자가 넘으면 안 되는 화면 가장자리 여백. 서체 체계 여백의 절반까지는 봐줍니다."""
+    return load_settings()["type"]["margin"] * min(layout["size"]) * 0.5
+
+
+def collides(lines: list[dict], subject: np.ndarray, others: list[dict], margin: float = 0) -> bool:
     height, width = subject.shape
     for line in lines:
         x0, y0, x1, y1 = ink_box(line)
-        if x0 < 0 or y0 < 0 or x1 > width or y1 > height:
+        if x0 < margin or y0 < margin or x1 > width - margin or y1 > height - margin:
             return True
         if subject[y0:y1, x0:x1].mean() > 0.01:
             return True
@@ -108,7 +113,7 @@ def resize(texts: list[dict], layout: dict, subject: np.ndarray, role: str, fact
                     line["x"] += (name["x"] + name["w"]) - (original[id(name)]["x"] + original[id(name)]["w"])
                     moved.append(line)
         others = [line for line in lines_of(texts, "all") if line not in moved]
-        if factor < 1 or not collides(moved, subject, others):
+        if factor < 1 or not collides(moved, subject, others, edge_margin(layout)):
             return "" if attempt == 0 else f"제품이나 다른 글자를 가리지 않게 {factor:.2g}배 대신 {tried:.2g}배로 맞췄어요."
     for line in lines_of(texts, "all"):
         line.update(original[id(line)])
@@ -177,7 +182,8 @@ def extra_layer(text: str, role: str, layout: dict, pixels: np.ndarray) -> dict:
 
 
 def photo_tuned(color: str, pixels: np.ndarray) -> str:
-    """말한 색과 색상이 비슷한 색이 사진에 있으면 그 색상과 채도를 빌립니다(빨강 → 딸기의 빨강). 밝기는 말한 대로."""
+    """말한 색과 색상이 비슷한 색이 사진에 있으면 색상을 그쪽으로 반만 옮깁니다(빨강 → 딸기 쪽 빨강).
+    채도와 밝기는 말한 대로 둡니다. 사진의 채도까지 빌리면 양념치킨에서 빨강이 갈색이 되었습니다(12/6 점검)."""
     hue, lightness, saturation = colorsys.rgb_to_hls(*(np.array(ImageColor.getrgb(color)[:3]) / 255))
     if saturation < 0.2 or lightness < 0.08 or lightness > 0.92:
         return color  # 흰색·검정·회색은 그대로
@@ -186,16 +192,47 @@ def photo_tuned(color: str, pixels: np.ndarray) -> str:
     near = hls[(np.minimum(abs(hls[:, 0] - hue), 1 - abs(hls[:, 0] - hue)) < 0.04) & (hls[:, 2] > 0.3)]
     if len(near) < 0.005 * len(hls):
         return color
-    rgb = colorsys.hls_to_rgb(float(np.median(near[:, 0])), lightness, float(np.median(near[:, 2])))
+    shift = (float(np.median(near[:, 0])) - hue + 0.5) % 1 - 0.5  # 색상환에서 가까운 쪽으로
+    rgb = colorsys.hls_to_rgb((hue + shift / 2) % 1, lightness, saturation)
     return "#%02X%02X%02X" % tuple(round(v * 255) for v in rgb)
+
+
+def rgb_of(color: str) -> np.ndarray:
+    """#RRGGBB, 색 이름, 서체 체계가 쓰는 rgba(r,g,b,a) 모두 받습니다(PIL은 rgba()를 못 읽음)."""
+    if found := re.fullmatch(r"rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*[\d.]+)?\)", color.replace(" ", "")):
+        return np.array([int(v) for v in found.groups()])
+    return np.array(ImageColor.getrgb(color)[:3])
+
+
+def contrast_of(color: str, under: np.ndarray) -> float:
+    return ink_contrast(color_lightness(rgb_of(color)), under)
+
+
+def keep_hue_legible(color: str, under: np.ndarray, minimum: float) -> str:
+    """색상과 채도는 그대로 두고 밝기만 옮겨 대비를 맞춥니다. 흰색·검정을 섞으면 빨강이 검붉은 갈색이 되었습니다."""
+    if not under.size or contrast_of(color, under) >= minimum:
+        return color
+    hue, lightness, saturation = colorsys.rgb_to_hls(*(rgb_of(color) / 255))
+    for step in range(1, 21):
+        for target in (1.0, 0.0):
+            rgb = colorsys.hls_to_rgb(hue, lightness + (target - lightness) * step / 20, saturation)
+            shade = "#%02X%02X%02X" % tuple(round(v * 255) for v in rgb)
+            if contrast_of(shade, under) >= minimum:
+                return shade
+    plain = "#%02X%02X%02X" % tuple(rgb_of(color))
+    return legible_tone(plain, under, minimum) or plain
+
+
+def under_ink(line: dict, pixels: np.ndarray) -> np.ndarray:
+    x0, y0, x1, y1 = ink_box(line)
+    return luminance(srgb_to_linear(pixels[max(0, y0):y1, max(0, x0):x1].reshape(-1, 3) / 255)) + 0.05
 
 
 def recolor(line: dict, color: str, pixels: np.ndarray) -> str:
     """글자 밑 사진과 대비가 3 미만이면 밝기만 옮기고, 4.5 미만이면 은은한 그림자를 더합니다. 실제로 쓴 색을 돌려줍니다."""
-    x0, y0, x1, y1 = ink_box(line)
-    under = luminance(srgb_to_linear(pixels[max(0, y0):y1, max(0, x0):x1].reshape(-1, 3) / 255)) + 0.05
-    color = legible_tone(color, under, 3.0) or color
-    lightness = color_lightness(np.array(ImageColor.getrgb(color)[:3]))
+    under = under_ink(line, pixels)
+    color = keep_hue_legible(color, under, 3.0)
+    lightness = color_lightness(rgb_of(color))
     if under.size and ink_contrast(lightness, under) < 4.5:
         line["shadow"] = SHADOW["light" if lightness > 0.5 else "dark"]
     return color
@@ -230,8 +267,15 @@ def apply_overrides(layout: dict, stage, base, subject: np.ndarray) -> list[str]
         line = extra_layer(extra["text"], extra["role"], layout, pixels)
         texts.append(line)
         place(texts, base, subject, [line], extra["position"], shrink=True)
-        tone, weak = ink(pixels, ink_box(line), palette_inks(pixels))
-        line.update(color=css(palette_inks(pixels)[tone]), shadow=SHADOW[tone] if weak else "none")
+        others = [other for other in lines_of(texts, "all") if other is not line]
+        centered = all(other.get("align", "center") == "center" for other in others)
+        if centered and extra["position"] in ("top", "bottom", "center", ""):  # 가운데 정렬 광고면 줄을 맞춥니다
+            moved = dict(line, x=round((base.width - line["w"]) / 2))
+            if not collides([moved], subject, others, edge_margin(layout)):
+                line.update(x=moved["x"], align="center")
+        # 새 글자는 판매 정보와 같은 잉크에서 시작해 자리의 대비에 맞춥니다(흰 글자가 밝은 바탕에 놓였던 문제)
+        info = next((other for other in others if other["role"] in ("product_name", "price")), others[0])
+        line["color"] = recolor(line, info["color"], pixels)
     for text in texts:  # 묶음 상자를 줄에 맞춰 다시 잽니다
         if "lines" in text:
             x0, y0, x1, y1 = bounds(text["lines"])
@@ -325,6 +369,13 @@ def size(stage, layout, arguments, tools):
     return retext(stage, layout)
 
 
+def far_from(lines: list[dict], place: str, size) -> bool:
+    """글자 묶음 가운데가 고른 자리에서 화면 짧은 변의 25% 넘게 떨어졌는지."""
+    x0, y0, x1, y1 = bounds(lines)
+    px, py, _ = PLACES[place]
+    return np.hypot((x0 + x1) / 2 - px * size[0], (y0 + y1) / 2 - py * size[1]) > 0.25 * min(size)
+
+
 def position(stage, layout, arguments, tools):
     o, role = overrides(layout), arguments["role"]
     if role in ("headline", "all"):
@@ -335,7 +386,11 @@ def position(stage, layout, arguments, tools):
         next(extra for extra in o["extras"] if extra["role"] == role)["position"] = arguments["position"]
     else:
         o["moves"][role] = arguments["position"]
-    return retext(stage, layout)
+    notes = retext(stage, layout)
+    target = "headline" if role == "all" else role
+    if (lines := lines_of(layout["texts"], target)) and far_from(lines, arguments["position"], layout["size"]):
+        notes.append("고른 자리에는 글자를 놓을 빈 곳이 없어 가장 가까운 빈 곳에 두었어요.")
+    return notes
 
 
 def break_align(stage, layout, arguments, tools):

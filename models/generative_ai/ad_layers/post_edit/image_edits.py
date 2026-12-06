@@ -11,7 +11,7 @@ import shutil
 
 import numpy as np
 from PIL import Image, ImageOps
-from scipy.ndimage import binary_dilation, binary_erosion, gaussian_filter
+from scipy.ndimage import binary_dilation, binary_erosion, binary_opening, gaussian_filter
 
 from ...photo_retouch.adjustments import apply as adjust, linear_to_srgb, luminance, srgb_to_linear, to_image
 from ...photo_retouch.fidelity import structure_map, to_lab
@@ -58,6 +58,12 @@ def texture_lora():
     return path
 
 
+def load_lama(tools):
+    from ...photo_retouch.cleanup import load_inpaint_model
+
+    return load_inpaint_model()
+
+
 def load_moss(tools):
     from ...fast_image_generation.moss_image_model import MossImageModel
 
@@ -71,7 +77,7 @@ def load_scene_models(tools):
 
 
 LOADERS = {"qwen": load_qwen, "mask": load_mask, "relighter": load_relighter, "moss": load_moss,
-           "scene": load_scene_models}
+           "scene": load_scene_models, "lama": load_lama}
 
 
 class Tools:
@@ -161,6 +167,20 @@ def background(stage, layout, arguments, tools):
     return []
 
 
+def changed_only(new: Image.Image, old: Image.Image, subject: np.ndarray) -> Image.Image | None:
+    """편집 결과에서 굵게 바뀐 덩어리(새 소품, 지운 자리)만 받고 나머지는 원본을 둡니다.
+    Qwen은 소품을 넣으면서 그릇을 조금 키우고 젓가락을 옮겨, 원본 제품을 다시 붙이자 그릇 테두리가 겹쳐 보였습니다
+    (12/6 점검). 제품 둘레의 변화와 가는 변화(젓가락 이동)는 버립니다. 받을 덩어리가 없으면 None."""
+    a, b = to_float(new), to_float(old)
+    diff = gaussian_filter(np.abs(a - b).mean(axis=2), 3) > 0.08
+    near = binary_dilation(subject > 0.5, iterations=max(1, round(load_settings()["post_edit"]["product_margin"]
+                                                                    * max(old.size))))
+    keep = binary_dilation(binary_opening(diff & ~near, iterations=8), iterations=10)
+    if not keep.any():
+        return None
+    return to_image(blend(a, b, np.clip(gaussian_filter(keep.astype(np.float32), 4), 0, 1)))
+
+
 def props(stage, layout, arguments, tools):
     scene = read_scene(stage, layout)
     where = f" {arguments['position']}" if arguments["position"] else ""
@@ -170,15 +190,19 @@ def props(stage, layout, arguments, tools):
     else:
         prompt = (f"Remove {arguments['object']}{where} and fill the area with the surrounding background. "
                   f"Keep everything else unchanged. {NO_TEXT}")
-    new = qwen_edit(tools, scene, prompt)
-    keep_product(new, scene, read_subject(stage, scene.size)).save(scene_path(stage, layout))
+    subject = read_subject(stage, scene.size)
+    new = changed_only(qwen_edit(tools, scene, prompt), scene, subject)
+    if new is None:
+        raise ValueError("소품을 바꾸지 못했어요. 무엇을 어디에 둘지 조금 더 자세히 알려 주세요")
+    keep_product(new, scene, subject).save(scene_path(stage, layout))
     return []
 
 
 def shadow(stage, layout, arguments, tools):
     scene = read_scene(stage, layout)
-    prompt = (f"Change only the shadow and reflection under the product: {arguments['instruction']}. Keep the product, "
-              f"the background and the lighting otherwise unchanged. {NO_TEXT}")
+    prompt = (f"Edit the cast shadow and reflection that the product throws on the surface: {arguments['instruction']}. "
+              "Make the change to the shadow clearly visible. Keep the product, its position and the background "
+              f"surface unchanged. {NO_TEXT}")
     new = qwen_edit(tools, scene, prompt)
     keep_product(new, scene, read_subject(stage, scene.size)).save(scene_path(stage, layout))
     return []
@@ -283,7 +307,8 @@ def tone(stage, layout, arguments, tools):
 
 
 def composition(stage, layout, arguments, tools):
-    """사진을 확대·이동해 제품 크기와 자리를 바꿉니다. 사진 밖으로 드러난 테두리만 생성으로 이어 그립니다."""
+    """사진을 확대·이동해 제품 크기와 자리를 바꿉니다. 사진 밖으로 드러난 테두리만 LaMa로 이어 그립니다.
+    Qwen에 회색 테두리를 이어 그리라고 하면 회색을 그대로 두었습니다(12/6 점검)."""
     zoom = arguments["zoom"]
     if type(zoom) not in (int, float) or not 0.6 <= zoom <= 1.6:
         raise ValueError("확대 배율은 0.6~1.6 사이여야 해요")
@@ -307,10 +332,12 @@ def composition(stage, layout, arguments, tools):
     canvas = moved(scene, (128, 128, 128))
     covered = np.asarray(moved(Image.new("L", scene.size, 255), 0)) > 128
     if not covered.all():
-        filled = qwen_edit(tools, canvas, "Extend the photograph into the flat gray border so the whole frame is one "
-                                          f"continuous, natural photo. Keep everything else unchanged. {NO_TEXT}")
-        weight = np.clip(gaussian_filter(binary_erosion(covered, iterations=4).astype(np.float32), 2), 0, 1)
-        canvas = to_image(blend(to_float(canvas), to_float(filled), weight))
+        from ...photo_retouch.cleanup import inpaint
+
+        hole = ~binary_erosion(covered, iterations=4)  # 리사이즈 경계의 번진 화소까지 다시 그립니다
+        filled = inpaint(tools.model("lama"), to_float(canvas), hole, max(scene.size))
+        weight = np.clip(gaussian_filter((~hole).astype(np.float32), 2), 0, 1)
+        canvas = to_image(blend(to_float(canvas), filled, weight))
     canvas.save(scene_path(stage, layout))
     save_subject(stage, np.asarray(moved(Image.fromarray((subject * 255).astype(np.uint8)), 0), np.float32) / 255)
     return []

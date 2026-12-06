@@ -20,13 +20,14 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import numpy as np
 from PIL import Image
 
 from ..layers import PROJECT_ROOT, compose, load_layout, save_layout
 from ..typeset import subject_mask
 from .image_edits import EDITS as IMAGE_EDITS, Tools
 from .router import load_branches
-from .text_edits import EDITS as TEXT_EDITS, collides, lines_of, retext
+from .text_edits import EDITS as TEXT_EDITS, collides, contrast_of, lines_of, retext, under_ink
 
 ORIGINAL = "original"
 EDITS = IMAGE_EDITS | TEXT_EDITS
@@ -52,12 +53,22 @@ def version_folder(folder: Path, version: str) -> Path:
     return folder if version == ORIGINAL else folder / "edits" / version
 
 
-def needs_retext(stage: Path, layout: dict, branches: list[str]) -> bool:
-    """사진만 고친 뒤 글자를 다시 앉혀야 하는지. 새 시점으로 다시 만들었거나, 글자가 바뀐 제품을 가릴 때입니다.
+def needs_retext(stage: Path, layout: dict, branches: list[str]) -> str | None:
+    """사진만 고친 뒤 글자를 다시 앉혀야 하면 사장님께 알릴 말(없으면 "")을, 아니면 None을 돌려줍니다.
+    새 시점으로 다시 만들었거나, 글자가 바뀐 제품을
+    가리거나, 바뀐 사진 위에서 글자 대비가 3 미만일 때입니다(배경을 나무 탁자로 바꾸자 판매 정보가 묻혔음).
     그 밖에는 글자 레이어를 그대로 둬서 사진 수정이 글자에 영향을 주지 않게 합니다."""
     if "typeset" not in layout:
-        return False
-    return "image_angle" in branches or collides(lines_of(layout["texts"], "all"), subject_mask(stage, layout), [])
+        return None
+    if "image_angle" in branches:
+        return ""  # 새 광고에 기록된 글자 수정을 다시 얹습니다
+    lines = lines_of(layout["texts"], "all")
+    if collides(lines, subject_mask(stage, layout), []):
+        return "바뀐 사진에서 글자가 제품을 가려 글자 자리를 다시 맞췄어요."
+    pixels = np.asarray(compose(layout | {"texts": []}, stage).convert("RGB"))
+    if any(contrast_of(line["color"], under_ink(line, pixels)) < 3 for line in lines):
+        return "바뀐 사진에서 글자가 잘 안 읽혀 글자 자리와 색을 다시 맞췄어요."
+    return None
 
 
 def apply_plan(folder: Path, steps: list[dict], tools: Tools | None = None, request: str = "") -> dict:
@@ -79,8 +90,8 @@ def apply_plan(folder: Path, steps: list[dict], tools: Tools | None = None, requ
             notes += EDITS[step["branch"]](stage, layout, step["arguments"], tools) or []
         branches = [step["branch"] for step in steps]
         layers = {load_branches()[branch]["layer"] for branch in branches}
-        if layers == {"image"} and needs_retext(stage, layout, branches):
-            notes += retext(stage, layout)
+        if layers == {"image"} and (reason := needs_retext(stage, layout, branches)) is not None:
+            notes += [reason, *retext(stage, layout)] if reason else retext(stage, layout)
         compose(layout, stage).save(stage / "ad.png")
         save_layout(layout, stage)
         stage.rename(folder / "edits" / new_id)

@@ -438,7 +438,8 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
         if best:
             break
     # 디자인이 계획한 자리(장식 막대·색면이 맞춰진 곳)에 제목이 충분히 크게 들어가면 그 자리를 씁니다.
-    if in_plan and in_plan["size"] >= 0.6 * best["size"]:
+    # 사장님이 후수정으로 고른 자리(strict)는 작아지더라도 그 자리를 씁니다.
+    if in_plan and (intent.get("strict") or in_plan["size"] >= 0.6 * best["size"]):
         best = in_plan
     if best is None:
         raise ValueError("사진에 제목을 읽히게 놓을 빈 자리가 없습니다")
@@ -631,7 +632,7 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
               if box and align else None)
     if position:
         px, py, align = PLACES[position]
-        intent = {"align": align, "center": (px * width, py * height)}
+        intent = {"align": align, "center": (px * width, py * height), "strict": True}
     subject = subject_mask(folder, layout)
     art = layout.get("artwork")
     if art:
