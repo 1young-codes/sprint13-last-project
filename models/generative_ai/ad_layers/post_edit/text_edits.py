@@ -23,6 +23,7 @@ from ..typeset import INK, PLACES, SHADOW, apply_typeset, css, free_grid, subjec
 REWRITE = f"""Rewrite one line of a Korean product ad poster as the owner asked.
 Keep the product facts. Do not invent discounts, prices, ingredients or certifications.
 A headline stays within {MAX_HEADLINE_LENGTH} Korean characters and reads naturally.
+The product name and price are printed on their own line below, so a headline does not repeat the product name.
 Return JSON {{"text": "new Korean line"}}."""
 
 DEFAULT_PLACE = "bottom"  # 위치를 말하지 않은 새 글자는 아래쪽 빈 자리부터 찾습니다
