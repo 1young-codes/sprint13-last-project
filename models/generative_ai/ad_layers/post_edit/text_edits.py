@@ -370,10 +370,11 @@ def size(stage, layout, arguments, tools):
 
 
 def far_from(lines: list[dict], place: str, size) -> bool:
-    """글자 묶음 가운데가 고른 자리에서 화면 짧은 변의 25% 넘게 떨어졌는지."""
+    """고른 자리가 글자 묶음에서 화면 짧은 변의 25% 넘게 떨어졌는지. 가운데끼리 재면 넓은 제목은 왼쪽 위에
+    놓여도 멀다고 나왔습니다(12/6 라테). 묶음 상자에서 가장 가까운 점까지 잽니다."""
     x0, y0, x1, y1 = bounds(lines)
-    px, py, _ = PLACES[place]
-    return np.hypot((x0 + x1) / 2 - px * size[0], (y0 + y1) / 2 - py * size[1]) > 0.25 * min(size)
+    px, py = PLACES[place][0] * size[0], PLACES[place][1] * size[1]
+    return np.hypot(max(x0 - px, 0, px - x1), max(y0 - py, 0, py - y1)) > 0.25 * min(size)
 
 
 def position(stage, layout, arguments, tools):

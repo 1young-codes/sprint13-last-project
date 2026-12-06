@@ -296,8 +296,9 @@ def product(stage, layout, arguments, tools):
 
 
 def lighting(stage, layout, arguments, tools):
-    """제품은 조명 모델로 다시 비추고, 배경에는 새 조명의 큰 밝기 분포만 곱해 내용과 색은 그대로 둡니다.
-    색 채널마다 따로 곱하면 조명 모델이 배경에 그린 색 번짐이 무지개 얼룩으로 옮겨 왔습니다(12/6 점검)."""
+    """조명 모델로 다시 비춘 사진에서 밝기 분포만 가져와 원본에 곱합니다. 배경은 큰 분포만, 제품은 작은 그늘까지
+    가져오고 빛 색은 절반만 옮깁니다. 색 채널마다 따로 곱하면 배경에 무지개 얼룩이 생겼고(12/6 점검), 조명 모델
+    결과를 제품에 그대로 쓰면 라테 거품이 주황으로 바뀌고 결이 뭉개졌습니다(12/6 라테)."""
     from ...photo_retouch.studio_light import relight
 
     scene = read_scene(stage, layout)
@@ -309,7 +310,13 @@ def lighting(stage, layout, arguments, tools):
     before, after = srgb_to_linear(image), srgb_to_linear(lit)
     ratio = gaussian_filter(luminance(after), sigma) / np.maximum(gaussian_filter(luminance(before), sigma), 1e-4)
     background = linear_to_srgb(np.clip(before * np.clip(ratio, *rule["light_ratio"])[..., None], 0, 1))
-    to_image(blend(lit, background, subject)).save(scene_path(stage, layout))
+    fine = 0.004 * max(scene.size)
+    shade = gaussian_filter(luminance(after), fine) / np.maximum(gaussian_filter(luminance(before), fine), 1e-4)
+    inside = subject > 0.5
+    cast = after[inside].mean(axis=0) / np.maximum(before[inside].mean(axis=0), 1e-4)
+    tint = np.sqrt(cast / max(float(luminance(cast[None])[0]), 1e-4))  # 빛 색을 절반만(기하 평균)
+    product = linear_to_srgb(np.clip(before * np.clip(shade, *rule["light_ratio"])[..., None] * tint, 0, 1))
+    to_image(blend(product, background, subject)).save(scene_path(stage, layout))
     return []
 
 
