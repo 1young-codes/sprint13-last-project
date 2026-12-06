@@ -108,7 +108,7 @@ examples = [
 key = "image_props"
 layer = "image"
 label = "소품 추가·지우기"
-guide = "제품이 아닌 주변 소품을 더하거나 지웁니다. 컵, 포크, 꽃, 냅킨, 숟가락 같은 물건. 제품과 글자는 건드리지 않습니다."
+guide = "제품이 아닌 주변 소품을 더하거나 지웁니다. 컵, 잔, 음료, 포크, 꽃, 냅킨, 숟가락, 곁들인 반찬 그릇이나 접시 같은 물건. 제품과 글자는 건드리지 않습니다."
 arguments = { action = "add or remove.", object = "English name of the prop.", position = "Where to place or find it in English, or empty when not stated." }
 choices = { action = ["add", "remove"] }
 examples = [
@@ -127,6 +127,9 @@ examples = [
   "허브 잎 몇 개 흩뿌려줘",
   "소품 좀 줄여줘 너무 많아",
   "옆에 메뉴판 놓아줘",
+  "곁들인 반찬 그릇 하나 치워줘",
+  "뒤에 있는 접시 치워줘",
+  "옆에 콜라 한 잔 놓아줘",
 ]
 
 [[branches]]
