@@ -70,6 +70,7 @@ def load_moss(tools):
 
 
 LOADERS = {"qwen": load_qwen, "mask": load_mask, "relighter": load_relighter, "moss": load_moss, "lama": load_lama}
+SMALL_MODELS = {"mask", "lama"}
 
 
 class Tools:
@@ -81,7 +82,10 @@ class Tools:
 
     def model(self, name):
         if name not in self.loaded:
-            self.free()
+            # 작은 모델(제품 찾기 약 1GB, LaMa 약 0.5GB)은 Qwen(16GB)과 함께 L4(23GB)에 올라갑니다. 매번 내리면 배경
+            # 교체 뒤 다음 편집이 Qwen을 다시 올리느라 80초 더 걸렸습니다(12/6).
+            if self.low_vram or name not in SMALL_MODELS:
+                self.free()
             self.loaded[name] = LOADERS[name](self)
         return self.loaded[name]
 
