@@ -10,7 +10,7 @@ import gc
 
 import numpy as np
 from PIL import Image, ImageOps
-from scipy.ndimage import binary_dilation, binary_erosion, binary_opening, binary_propagation, gaussian_filter
+from scipy.ndimage import binary_dilation, binary_erosion, binary_opening, binary_propagation, gaussian_filter, gaussian_filter1d
 
 from ...photo_retouch.adjustments import apply as adjust, linear_to_srgb, luminance, srgb_to_linear, to_image
 from ...photo_retouch.fidelity import structure_map, to_lab
@@ -491,7 +491,9 @@ def composition(stage, layout, arguments, tools):
     if not covered.all():
         from ...photo_retouch.cleanup import inpaint
 
-        hole = ~binary_erosion(covered, iterations=4)  # 리사이즈 경계의 번진 화소까지 다시 그립니다
+        # 리사이즈 경계의 번진 화소까지 다시 그립니다. 화면 밖은 사진이 이어진다고 봐야(border_value=1) 화면 끝에 붙인
+        # 제품 윗줄이 구멍이 되지 않습니다(12/7 버블티: 컵 윗부분에 회색 띠).
+        hole = ~binary_erosion(covered, iterations=4, border_value=1)
         filled = inpaint(tools.model("lama"), to_float(canvas), hole, max(scene.size))
         weight = np.clip(gaussian_filter((~hole).astype(np.float32), 2), 0, 1)
         canvas = to_image(blend(to_float(canvas), filled, weight))
@@ -502,21 +504,39 @@ def composition(stage, layout, arguments, tools):
         # 테두리의 큰 색은 원본이 남은 곳의 색을 이어 늘린 값으로 바꾸고, Qwen에서는 가는 결만 받습니다. Qwen과
         # LaMa 모두 끝으로 갈수록 푸른 그늘을 그렸고(12/6 세럼 0.85배), 한 크기로만 번지면 원본 그늘이 경계에서
         # 끊겨 액자처럼 보였습니다.
-        inside = (binary_erosion(covered, iterations=8) & (moved_subject < 0.5)).astype(np.float32)
+        inside = (binary_erosion(covered, iterations=8, border_value=1) & (moved_subject < 0.5)).astype(np.float32)
         fine = 0.008 * max(scene.size)
         detail = redrawn - np.stack([gaussian_filter(redrawn[..., c], fine) for c in range(3)], axis=-1)
-        # 결의 세기는 경계 안쪽 원본만큼까지만 받습니다. 매끈한 바탕에 Qwen이 세로 줄무늬를 그렸습니다(12/7 버블티).
-        near = (inside > 0) & binary_dilation(hole, iterations=max(1, round(0.06 * max(scene.size))))
         own = base - np.stack([gaussian_filter(base[..., c], fine) for c in range(3)], axis=-1)
-        allowed = np.sqrt(np.mean(own[near] ** 2)) if near.any() else 0.0
-        local = np.sqrt(gaussian_filter((detail ** 2).mean(-1), 2 * fine))
-        detail *= np.clip(allowed / np.maximum(local, 1e-6), 0, 1)[..., None]
+        detail = calm_streaks(detail, own, hole, covered, inside > 0, max(scene.size))
         redrawn = np.clip(extend(base, inside, max(scene.size)) + detail, 0, 1)
         weight = np.clip(gaussian_filter(binary_dilation(hole, iterations=8).astype(np.float32), 6), 0, 1)
         canvas = to_image(blend(redrawn, base, weight))
     canvas.save(scene_path(stage, layout))
     save_subject(stage, moved_subject)
     return notes
+
+
+def calm_streaks(detail, own, hole, covered, inside, size):
+    """테두리 띠를 따라 길게 이어진 결(줄무늬)은 원본 바탕에 있는 만큼만 남깁니다. 매끈한 바탕의 좌우 띠에 Qwen이
+    16화소 간격 세로 줄을 그렸습니다(12/7 버블티 0.85배: 열 평균 흔들림 2.3, 원본 0.4). 알갱이 같은 짧은 결은 둡니다."""
+    # 경계 바로 옆은 흐림이 구멍 속 줄무늬를 끌어와 원본 결로 잘못 잽니다. 조금 안쪽에서 잽니다.
+    near = (binary_erosion(inside, iterations=max(1, round(0.025 * size)), border_value=1)
+            & binary_dilation(hole, iterations=max(1, round(0.085 * size))))
+    columns = np.nonzero(covered.any(0))[0]
+    if not near.any() or not columns.size:
+        return detail
+    xs = np.arange(hole.shape[1])[None, :]
+    side = hole & ((xs < columns[0] + 8) | (xs > columns[-1] - 8))
+    detail = detail.copy()
+    for axis, part in ((0, side), (1, hole & ~side)):  # 좌우 띠는 세로로, 위아래 띠는 가로로 이어진 결
+        if not part.any():
+            continue
+        long = gaussian_filter1d(detail, 0.05 * size, axis=axis)
+        allowed = np.sqrt(np.mean(gaussian_filter1d(own, 0.05 * size, axis=axis)[near] ** 2))
+        keep = min(1.0, allowed / max(float(np.sqrt(np.mean(long[part] ** 2))), 1e-6))
+        detail[part] -= long[part] * (1 - keep)
+    return detail
 
 
 def extend(image: np.ndarray, known: np.ndarray, size: int) -> np.ndarray:

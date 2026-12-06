@@ -525,6 +525,20 @@ def test_composition_keeps_edge_cut_product_on_the_edge(ad, monkeypatch):
     x0, y0, x1, y1 = image_edits.bbox(pixels(ad, "foreground.png") > 128)
     assert y1 >= 998 and (x1 - x0) == pytest.approx(240, abs=3)  # 잘린 끝은 화면 아래 끝에 그대로
     assert any("아래 끝" in note for note in result["notes"])
+    assert np.allclose(pixels(ad)[998, 400], [200, 40, 50], atol=3)  # 화면 끝 상품 줄은 다시 그리지 않음
+
+
+def test_calm_streaks_drops_stripes_only_on_smooth_ground():
+    covered = np.zeros((200, 200), bool)
+    covered[:, 40:160] = True
+    hole, inside = ~covered, covered.copy()
+    stripes = np.zeros((200, 200, 3), np.float32)
+    stripes[:, ::8] = 0.05  # 띠를 따라 길게 이어진 세로 줄
+    smooth = np.zeros_like(stripes)
+    calmed = image_edits.calm_streaks(stripes, smooth, hole, covered, inside, 200)
+    assert np.abs(calmed[:, :40].mean(0)).max() < 0.2 * np.abs(stripes[:, :40].mean(0)).max()
+    planks = image_edits.calm_streaks(stripes, stripes, hole, covered, inside, 200)  # 원본도 세로 결(나무판)
+    assert np.allclose(planks, stripes)
 
 
 def test_background_keeps_redrawn_rim_when_product_matches(ad, monkeypatch):
