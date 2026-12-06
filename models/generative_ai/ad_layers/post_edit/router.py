@@ -20,7 +20,6 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from ...camera_angle_presets.settings import load_angle_presets
 from ..creative_brief import ask_stage
 from ..layers import load_layout, load_settings, to_float
 
@@ -144,8 +143,7 @@ def text_roles(layout: dict) -> dict:
 
 def dynamic_choices(layout: dict) -> dict:
     roles = list(text_roles(layout))
-    return {"viewpoints": {name: preset.label for name, preset in load_angle_presets().items()
-                           if preset.method == "orbit"},
+    return {"viewpoints": {name: view["label"] for name, view in load_settings()["post_edit"]["viewpoints"].items()},
             "tones": {key: tone["label"] for key, tone in load_settings()["type"]["tones"].items()},
             "roles": roles,
             "roles_or_all": [*roles, "all"]}

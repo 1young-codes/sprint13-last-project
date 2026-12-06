@@ -180,3 +180,29 @@ light_sigma = 0.08                        # 옮길 빛의 크기 (사진 긴 변
 light_ratio = [0.5, 1.8]                  # 배경 밝기를 바꾸는 배율 한계
 # 색감: 인자 -2~2 한 칸이 보정 값 몇에 해당하는지 (photo_retouch의 [params] 단위)
 tone_step = { brightness = 0.2, warmth = 0.3, saturation = 0.25, contrast = 0.3 }
+
+# 촬영 각도: Qwen으로 같은 장면을 다른 자리에서 다시 찍습니다. 각도 숫자만 쓰면 위에서 찍은 사진을 그대로 두어
+# (12/6 실험), 찍힌 모습(둥근 윗면이 타원, 옆면이 보임, 탁자 높이)을 문장으로 적습니다.
+[post_edit.viewpoints.top_down]
+label = "위에서 수직으로 (탑뷰)"
+prompt = "Show the same scene as a flat-lay photo taken from directly above, with the camera pointing straight down at the surface."
+
+[post_edit.viewpoints.high_angle]
+label = "하이 앵글 (비스듬히 내려다보기)"
+prompt = "Show the same scene as a 45-degree photo: the camera is in front of the table looking down diagonally, so round tops appear as ovals and the front side of the product is visible."
+
+[post_edit.viewpoints.three_quarter_left]
+label = "왼쪽 비스듬히"
+prompt = "Show the same scene as a diagonal 45-degree photo taken from the front-left corner of the table, so round tops appear as ovals and the product is seen from its left front side."
+
+[post_edit.viewpoints.three_quarter_right]
+label = "오른쪽 비스듬히"
+prompt = "Show the same scene as a diagonal 45-degree photo taken from the front-right corner of the table, so round tops appear as ovals and the product is seen from its right front side."
+
+[post_edit.viewpoints.eye_level]
+label = "눈높이 (정면)"
+prompt = "Show the same scene from a low, eye-level camera angle at table height, looking straight at the front of the product."
+
+[post_edit.viewpoints.low_angle]
+label = "로우 앵글 (올려다보기)"
+prompt = "Show the same scene from a very low camera angle at table height, looking slightly up at the product, with the table surface barely visible."

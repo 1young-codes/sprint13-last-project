@@ -328,9 +328,19 @@ def test_lighting_moves_light_without_redrawing_background(ad, monkeypatch):
                        before[:300].mean(axis=2).ravel() + 1e-3 * np.arange(300 * 800))[0, 1] > 0.5
 
 
-def test_angle_needs_original_photo(ad):
-    with pytest.raises(ValueError, match="제품 사진"):
+def test_angle_redraws_photo_and_retexts(ad, monkeypatch):
+    from models.generative_ai.photo_retouch import product_mask
+
+    with pytest.raises(ValueError, match="고를 수 있는 각도"):
         photo_edit(ad, "image_angle", fake_tools(), viewpoint="orbit_left")
+    found = np.zeros((1000, 800), np.float32)
+    found[300:700, 100:500] = 1  # 새 시점에서 제품이 왼쪽 위로 옮겨 감
+    monkeypatch.setattr(product_mask, "product_mask", lambda model, image: found)
+    qwen = FakeQwen()
+    photo_edit(ad, "image_angle", fake_tools(qwen=qwen, mask=object()), viewpoint="high_angle")
+    assert "45-degree" in qwen.prompts[0]
+    assert np.allclose(pixels(ad)[10, 10], [20, 60, 200], atol=2)  # 사진 전체를 새로 찍음
+    assert (pixels(ad, "foreground.png")[500, 300] > 128) and (pixels(ad, "foreground.png")[750, 400] < 128)
 
 
 def test_revert_to_original_before_any_edit(ad):

@@ -7,7 +7,6 @@
 """
 
 import gc
-import shutil
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -17,7 +16,7 @@ from ...photo_retouch.adjustments import apply as adjust, linear_to_srgb, lumina
 from ...photo_retouch.fidelity import structure_map, to_lab
 from ...photo_retouch.settings import load_settings as retouch_settings
 from ..creative_brief import ask_stage, required_text
-from ..layers import load_layout, load_settings, save_layout, to_float
+from ..layers import load_settings, to_float
 
 NO_TEXT = "Add no lettering, logo or watermark."
 
@@ -70,21 +69,14 @@ def load_moss(tools):
     return MossImageModel(texture_lora(), load_settings()["post_edit"]["texture_lora_strength"])
 
 
-def load_scene_models(tools):
-    from ..make_ad import load_models
-
-    return load_models(low_vram=tools.low_vram) | {"ai": tools.ai}
-
-
-LOADERS = {"qwen": load_qwen, "mask": load_mask, "relighter": load_relighter, "moss": load_moss,
-           "scene": load_scene_models, "lama": load_lama}
+LOADERS = {"qwen": load_qwen, "mask": load_mask, "relighter": load_relighter, "moss": load_moss, "lama": load_lama}
 
 
 class Tools:
-    """실행기에 넘기는 도구: 언어모델, 각도 분기가 쓰는 원본 제품 사진과 장면 아이디어, 그래픽 카드 모델."""
+    """실행기에 넘기는 도구: 언어모델과 그래픽 카드 모델."""
 
-    def __init__(self, ai=None, photo=None, idea="", low_vram=False):
-        self.ai, self.photo, self.idea, self.low_vram = ai, photo, idea, low_vram
+    def __init__(self, ai=None, low_vram=False):
+        self.ai, self.low_vram = ai, low_vram
         self.loaded = {}
 
     def model(self, name):
@@ -360,32 +352,21 @@ def composition(stage, layout, arguments, tools):
 
 
 def angle(stage, layout, arguments, tools):
-    """새 촬영 시점으로 광고를 처음부터 다시 만듭니다. 문구와 글자 수정 기록은 이어받습니다."""
-    from ...camera_angle_presets.settings import load_angle_presets
-    from ..scene_ad import make_scene_ad
+    """같은 장면을 다른 촬영 자리에서 다시 찍습니다. 제품도 새 시점으로 다시 그려지므로 원본 화소를 붙이지 않고
+    제품 마스크를 새로 땁니다. 글자는 run.apply_plan이 새 사진에 다시 앉힙니다.
+    깊이로 카메라를 옮기던 방식은 위에서 찍은 납작한 음식 사진에서 시점이 거의 바뀌지 않았습니다(12/6 3회차)."""
+    views = load_settings()["post_edit"]["viewpoints"]
+    if arguments["viewpoint"] not in views:
+        raise ValueError(f"고를 수 있는 각도가 아니에요: {', '.join(view['label'] for view in views.values())}")
+    view = views[arguments["viewpoint"]]
+    scene = read_scene(stage, layout)
+    new = qwen_edit(tools, scene, f"{view['prompt']} Keep the same product, the same props, the same surface and "
+                                  f"the same lighting. {NO_TEXT}")
+    from ...photo_retouch.product_mask import product_mask
 
-    if tools.photo is None:
-        raise ValueError("각도를 바꾸려면 처음 올린 제품 사진이 필요해요")
-    viewpoint = arguments["viewpoint"]
-    label = load_angle_presets()[viewpoint].label
-    save_layout(layout, stage)  # 앞 단계에서 고친 값이 있으면 새 광고의 기준에 넣습니다
-    fresh = stage.parent / f"{stage.name}-angle"
-    make_scene_ad(tools.photo, layout["fields"], tools.idea, tools.model("scene"), fresh, previous=stage,
-                  feedback=f"Show the same scene from the {label} ({viewpoint}) camera viewpoint.", viewpoint=viewpoint)
-    renewed = load_layout(fresh)
-    kept_choice = {key: layout["typeset"][key] for key in ("tone", "lead", "punch", "break_after", "lines")
-                   if key in layout.get("typeset", {})}
-    renewed["typeset"] = renewed.get("typeset", {}) | kept_choice
-    if "post_edit_text" in layout:
-        renewed["post_edit_text"] = layout["post_edit_text"]
-    for path in stage.iterdir():
-        shutil.rmtree(path) if path.is_dir() else path.unlink()
-    for path in fresh.iterdir():
-        shutil.move(str(path), stage / path.name)
-    fresh.rmdir()
-    layout.clear()
-    layout.update(renewed)
-    return [f"{label} 시점으로 광고를 새로 만들었어요. 문구는 그대로예요."]
+    new.save(scene_path(stage, layout))
+    save_subject(stage, product_mask(tools.model("mask"), to_float(new)))
+    return [f"{view['label']} 시점으로 사진을 다시 찍었어요. 제품 모양이 실물과 같은지 확인해 주세요."]
 
 
 EDITS = {"image_angle": angle, "image_background": background, "image_composition": composition,

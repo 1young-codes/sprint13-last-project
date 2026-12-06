@@ -9,7 +9,7 @@
 key = "image_angle"
 layer = "image"
 label = "촬영 각도"
-guide = "제품을 다른 촬영 각도나 시점에서 찍은 것처럼 광고를 처음부터 다시 만듭니다. 위에서, 옆에서, 비스듬히 같은 카메라 위치 변경. 문구는 그대로 둡니다."
+guide = "제품을 다른 촬영 각도나 시점에서 찍은 것처럼 사진을 다시 찍습니다. 위에서, 옆에서, 비스듬히 같은 카메라 위치 변경. 문구는 그대로 둡니다."
 arguments = { viewpoint = "One camera viewpoint key from the supplied viewpoints." }
 choices = { viewpoint = "viewpoints" }
 examples = [

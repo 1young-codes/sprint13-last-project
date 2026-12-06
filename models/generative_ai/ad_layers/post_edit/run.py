@@ -5,10 +5,8 @@ edits/history.json은 버전마다 부모 버전, 요청, 실행한 단계, 사�
 되돌리기는 current만 옮기므로 어떤 버전도 지워지지 않습니다. 원래 광고는 "original"입니다.
 
     python -m models.generative_ai.ad_layers.post_edit.run 광고폴더 "제목 더 크게, 배경은 바다로"
-    python -m models.generative_ai.ad_layers.post_edit.run 광고폴더 "위에서 본 각도로" --photo 제품.png --idea "카페 테이블"
 
-사진 분기는 그래픽 카드가 필요합니다(색감 제외). 각도 분기는 처음 올린 제품 사진(--photo, 없으면 광고 폴더의
-input.png)이 있어야 합니다. 서버는 확인받은 계획을 --steps로 넘겨 묻지 않고 실행합니다(사장님께 알릴 실패 이유는
+사진 분기는 그래픽 카드가 필요합니다(색감 제외). 서버는 확인받은 계획을 --steps로 넘겨 묻지 않고 실행합니다(사장님께 알릴 실패 이유는
 마지막 줄에 "실패: "로 찍고 종료 코드 2).
 """
 
@@ -21,7 +19,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
-from PIL import Image
 from scipy.ndimage import gaussian_filter
 
 from ..layers import PROJECT_ROOT, compose, load_layout, save_layout
@@ -134,14 +131,10 @@ def main() -> None:
     p.add_argument("request", help="사장님 수정 요청")
     p.add_argument("--steps", type=Path, help="확인받은 계획(JSON 단계 목록). 주면 해석 없이 바로 실행")
     p.add_argument("--yes", action="store_true", help="해석 결과를 묻지 않고 실행")
-    p.add_argument("--photo", type=Path, help="처음 올린 제품 사진(각도 분기)")
-    p.add_argument("--idea", default="", help="처음 광고를 만들 때의 장면 아이디어(각도 분기)")
     p.add_argument("--low-vram", action="store_true", help="생성 모델 가중치를 나눠 그래픽 카드로 옮김")
     args = p.parse_args()
     ai = Interpreter()
-    photo_path = args.photo or args.folder / "input.png"
-    photo = Image.open(photo_path).convert("RGB") if photo_path.is_file() else None
-    tools = Tools(ai, photo, args.idea, args.low_vram)
+    tools = Tools(ai, args.low_vram)
     if args.steps:
         try:
             done = apply_plan(args.folder, json.loads(args.steps.read_text(encoding="utf-8")), tools, args.request)
