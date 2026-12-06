@@ -75,7 +75,7 @@ def needs_retext(stage: Path, layout: dict, branches: list[str], before: np.ndar
         for line in lines:
             x0, y0, x1, y1 = ink_box(line)
             if new[y0:y1, x0:x1].mean() - old[y0:y1, x0:x1].mean() > 0.03:
-                return "바뀐 사진에서 새 물건이 글자 밑으로 들어와 글자 자리를 다시 맞췄어요."
+                return "바뀐 사진에서 글자 밑이 복잡해져 글자 자리를 다시 맞췄어요."
     if any(contrast_of(line["color"], under_ink(line, pixels)) < 3 for line in lines):
         return "바뀐 사진에서 글자가 잘 안 읽혀 글자 자리와 색을 다시 맞췄어요."
     return None

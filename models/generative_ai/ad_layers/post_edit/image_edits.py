@@ -10,7 +10,7 @@ import gc
 
 import numpy as np
 from PIL import Image, ImageOps
-from scipy.ndimage import binary_dilation, binary_erosion, binary_opening, gaussian_filter, label
+from scipy.ndimage import binary_dilation, binary_erosion, binary_opening, binary_propagation, gaussian_filter
 
 from ...photo_retouch.adjustments import apply as adjust, linear_to_srgb, luminance, srgb_to_linear, to_image
 from ...photo_retouch.fidelity import structure_map, to_lab
@@ -168,11 +168,17 @@ def changed_only(new: Image.Image, old: Image.Image, subject: np.ndarray) -> Ima
     diff = gaussian_filter(np.abs(a - b).mean(axis=2), 3) > 0.08
     near = binary_dilation(product, iterations=max(1, round(load_settings()["post_edit"]["product_margin"]
                                                              * max(old.size))))
-    # 제품 둘레에서는 제품 가장자리에 붙은 변화(커진 그릇 테두리)만 버립니다. 둘레 전체를 버리면 그릇 옆 젓가락이
-    # 둘레 경계에서 끊겨 두 겹으로 보였습니다(12/6 5회차).
-    pieces, _ = label(diff & ~product)
-    rim = np.isin(pieces, np.unique(pieces[binary_dilation(product, iterations=3) & (pieces > 0)])) & near
-    keep = binary_dilation(binary_opening(diff & ~product & ~rim, iterations=8), iterations=10) & ~product
+    # 제품 둘레 밖의 굵은 변화에서 시작해, 바뀐 화소를 따라 제품 가장자리 바로 앞까지만 넓힙니다. 둘레 전체를 버리면
+    # 그릇 옆 젓가락이 둘레 경계에서 끊겨 두 겹으로 보였고, Qwen은 그릇도 조금 옮겨 변화가 모두 이어져 있었습니다
+    # (12/6 5·6회차). 그릇 테두리 변화는 가장자리에 붙어 있어 따라오지 않습니다.
+    edge = binary_dilation(product, iterations=max(1, round(0.012 * max(old.size))))
+    # 제품 마스크가 놓친 그릇 테두리처럼 원본에서 제품에 붙어 있는 물체는 지킵니다. 바닥과 색이 다른 화소를 제품에서부터
+    # 이어 갑니다. 바닥 틈으로 떨어진 젓가락은 이어지지 않습니다.
+    floor = np.median(b[near & ~edge], axis=0)
+    solid = np.abs(b - floor).mean(axis=2) > 0.12
+    attached = binary_propagation(edge, mask=(solid | edge) & near)
+    grown = binary_propagation(binary_opening(diff & ~near, iterations=8), mask=diff & ~attached)
+    keep = binary_dilation(grown, iterations=10) & ~binary_dilation(attached, iterations=6)  # 흐린 경계도 넘지 않게
     if not keep.any():
         return None
     return to_image(blend(a, b, np.clip(gaussian_filter(keep.astype(np.float32), 4), 0, 1)))

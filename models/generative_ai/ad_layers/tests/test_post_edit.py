@@ -369,6 +369,6 @@ def test_new_object_under_text_moves_text(ad):
     for x in range(head["x"], head["x"] + head["w"], 12):  # 줄무늬 물건이 제목 밑으로 들어옴
         scene.paste((75, 60, 50), (x, head["y"], x + 5, head["y"] + head["h"]))
     scene.save(ad / "scene.png")
-    assert "새 물건" in run.needs_retext(ad, layout, ["image_props"], before)
+    assert "복잡해져" in run.needs_retext(ad, layout, ["image_props"], before)
     assert run.needs_retext(ad, layout, ["image_props"], np.asarray(run.compose(layout | {"texts": []}, ad)
                                                                      .convert("RGB"))) is None
