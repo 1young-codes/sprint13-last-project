@@ -238,6 +238,14 @@ def recolor(line: dict, color: str, pixels: np.ndarray) -> str:
     return color
 
 
+def shift_note(asked: str, used: str) -> str | None:
+    """고른 색이 글자를 읽히게 하느라 크게 밝아지거나 진해졌으면 알립니다. 주황 강조가 말없이 진한 갈색이 되었습니다(12/7 향초)."""
+    before, after = color_lightness(rgb_of(asked)), color_lightness(rgb_of(used))
+    if max(before, after) / min(before, after) > 1.5:
+        return f"고른 색은 사진 위에서 잘 안 읽혀 같은 색 계열에서 더 {'밝게' if after > before else '진하게'} 바꿨어요."
+    return None
+
+
 def apply_overrides(layout: dict, stage, base, subject: np.ndarray) -> list[str]:
     o = overrides(layout)
     pixels = np.asarray(base.convert("RGB"))
@@ -257,12 +265,14 @@ def apply_overrides(layout: dict, stage, base, subject: np.ndarray) -> list[str]
     for role, color in o["color"].items():
         for line in lines_of(texts, role):
             line["color"] = recolor(line, photo_tuned(color, pixels), pixels)
+            notes.append(shift_note(color, line["color"]))
     if o["emphasis"]:
         phrase, color = o["emphasis"]["phrase"], photo_tuned(o["emphasis"]["color"], pixels)
         holder = next((line for line in lines_of(texts, "headline") if phrase in line["text"]), None)
         if holder is None:
             raise ValueError(f"제목 한 줄 안에 '{phrase}'가 없어요")
         holder["emphasis"] = {"phrase": phrase, "color": recolor(dict(holder), color, pixels)}
+        notes.append(shift_note(o["emphasis"]["color"], holder["emphasis"]["color"]))
     for extra in o["extras"]:
         line = extra_layer(extra["text"], extra["role"], layout, pixels)
         texts.append(line)
@@ -281,7 +291,7 @@ def apply_overrides(layout: dict, stage, base, subject: np.ndarray) -> list[str]
             x0, y0, x1, y1 = bounds(text["lines"])
             text.update(x=x0, y=y0, w=x1 - x0, h=y1 - y0)
     layout["texts"] = texts
-    return [note for note in notes if note]
+    return list(dict.fromkeys(note for note in notes if note))
 
 
 def retext(stage, layout: dict) -> list[str]:
@@ -428,11 +438,16 @@ def break_align(stage, layout, arguments, tools):
         raise ValueError("줄바꿈과 정렬은 제목에만 쓸 수 있어요")
     headline, first = headline_text(layout), " ".join(arguments["first_line"].split())
     if first:
-        words, prefix = headline.split(), first.split()
-        if prefix == words:
-            layout["typeset"] |= {"lead": "", "punch": headline, "break_after": None, "lines": 1}
-        elif words[:len(prefix)] == prefix:
-            layout["typeset"] |= {"lead": "", "punch": headline, "break_after": len(prefix), "lines": 2}
+        prefix, lead = first.split(), layout["typeset"].get("lead") or ""
+        # 작은 머리말("퇴근 후,")이 있으면 사장님은 큰 제목만 보고 첫 줄을 말합니다(12/7 향초). 머리말은 두고 나눕니다.
+        bodies = ([(lead, headline[len(lead):].strip())] if lead and headline.startswith(lead) else []) + [("", headline)]
+        for kept, body in bodies:
+            words = body.split()
+            if words[:len(prefix)] == prefix:
+                whole = prefix == words
+                layout["typeset"] |= {"lead": kept, "punch": body, "break_after": None if whole else len(prefix),
+                                      "lines": 1 if whole else 2}
+                break
         else:
             raise ValueError("첫 줄은 제목의 앞부분 그대로여야 해요")
     if arguments["align"]:

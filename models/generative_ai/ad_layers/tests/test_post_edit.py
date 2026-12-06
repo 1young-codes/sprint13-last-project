@@ -195,6 +195,20 @@ def test_line_break_follows_owner_and_bad_requests_make_no_version(ad):
     assert run.load_history(ad)["current"] == "v1" and not (ad / "edits" / "v2").exists()
 
 
+def test_line_break_keeps_small_lead_line(ad):
+    layout = load_layout(ad)
+    layout["typeset"] |= {"lead": "오후 커피와", "punch": "딸기 한 조각"}
+    save_layout(layout, ad)
+    edit(ad, "text_break_align", role="headline", first_line="딸기 한 조각", align="")
+    typeset_state = current(ad)["typeset"]
+    assert (typeset_state["lead"], typeset_state["punch"], typeset_state["lines"]) == ("오후 커피와", "딸기 한 조각", ["딸기 한 조각"])
+
+
+def test_dark_ground_lightens_dark_color_and_says_so(ad):
+    result = edit(ad, "text_color", role="headline", color="#2A1A10")  # 어두운 바탕에 어두운 갈색
+    assert any("더 밝게" in note for note in result["notes"])
+
+
 def test_revert_moves_back_without_deleting(ad):
     edit(ad, "text_rewrite", role="price", text="5,900원", instruction="")
     assert router.text_roles(current(ad))["price"] == "5,900원"
