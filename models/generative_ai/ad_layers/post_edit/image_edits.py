@@ -131,10 +131,14 @@ def keep_product(new: Image.Image, old: Image.Image, subject: np.ndarray, feathe
 
 
 def qwen_edit(tools, scene: Image.Image, prompt: str) -> Image.Image:
+    """작업 크기(긴 변 qwen_long_side)로 편집하고 원래 크기로 키웁니다. 완성 광고 사진(1024)을 그대로 넣으면
+    배경 전체에 노이즈가 남았습니다(12/6 가상 머신 실험, 768은 깨끗). 제품은 실행기가 원본 화소로 다시 붙입니다."""
     model = tools.model("qwen")
     model.use_lora(None, 0)
     rule = load_settings()["generation"]
-    edited = model.edit(scene, prompt, rule["seed"], rule["steps"], size=scene.size)
+    scale = min(1, load_settings()["post_edit"]["qwen_long_side"] / max(scene.size))
+    work = scene.resize(tuple(round(side * scale) for side in scene.size), Image.Resampling.LANCZOS)
+    edited = model.edit(work, prompt, rule["seed"], rule["steps"], size=work.size)
     return ImageOps.fit(edited.convert("RGB"), scene.size, Image.Resampling.LANCZOS)
 
 
@@ -212,7 +216,8 @@ def product(stage, layout, arguments, tools):
 
 
 def lighting(stage, layout, arguments, tools):
-    """제품은 조명 모델로 다시 비추고, 배경에는 새 조명의 큰 밝기·색 분포만 곱해 내용은 그대로 둡니다."""
+    """제품은 조명 모델로 다시 비추고, 배경에는 새 조명의 큰 밝기 분포만 곱해 내용과 색은 그대로 둡니다.
+    색 채널마다 따로 곱하면 조명 모델이 배경에 그린 색 번짐이 무지개 얼룩으로 옮겨 왔습니다(12/6 점검)."""
     from ...photo_retouch.studio_light import relight
 
     scene = read_scene(stage, layout)
@@ -222,9 +227,8 @@ def lighting(stage, layout, arguments, tools):
     rule = load_settings()["post_edit"]
     sigma = rule["light_sigma"] * max(scene.size)
     before, after = srgb_to_linear(image), srgb_to_linear(lit)
-    ratio = np.stack([gaussian_filter(after[..., c], sigma) / np.maximum(gaussian_filter(before[..., c], sigma), 1e-4)
-                      for c in range(3)], axis=-1)
-    background = linear_to_srgb(np.clip(before * np.clip(ratio, *rule["light_ratio"]), 0, 1))
+    ratio = gaussian_filter(luminance(after), sigma) / np.maximum(gaussian_filter(luminance(before), sigma), 1e-4)
+    background = linear_to_srgb(np.clip(before * np.clip(ratio, *rule["light_ratio"])[..., None], 0, 1))
     to_image(blend(lit, background, subject)).save(scene_path(stage, layout))
     return []
 
