@@ -293,6 +293,8 @@ def changed_only(new: Image.Image, old: Image.Image, subject: np.ndarray) -> Ima
                                                              * max(old.size))))
     # 제품 둘레 밖의 굵은 변화에서 시작해, 바뀐 화소를 따라 제품 가장자리 바로 앞까지 넓힙니다. 둘레 전체를 버리면
     # 그릇 옆 젓가락이 둘레 경계에서 끊겨 두 겹으로 보였습니다(12/6 5회차). 장면이 밀린 것은 align이 먼저 맞춥니다.
+    # 둘레 띠는 원본을 둡니다. 밝은 배경 앞 버거 뒤에 콜라를 넣으면 띠에 베이지가 옅은 테두리로 남지만(12/7), 띠를 먼
+    # 새 화소로 채워 보니 제품 표시 밖 그릇 테두리·컵 가장자리·꽃병이 깨져(치킨·라테·향초) 되돌렸습니다.
     edge = binary_dilation(product, iterations=max(1, round(0.012 * max(old.size))))
     grown = binary_propagation(binary_opening(diff & ~near, iterations=8), mask=diff & ~edge)
     # 지운 물건의 흐린 부분(회색 탁자 위 회색 접시 테두리)은 0.08보다 덜 바뀌어 원본 테두리만 남았습니다(12/7 비빔밥
