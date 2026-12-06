@@ -6,6 +6,7 @@ ai-generation 프로젝트의 backend/studio/engine/quant.py와 wan.py의 fill�
 """
 
 import json
+import mmap
 import struct
 from pathlib import Path
 
@@ -30,6 +31,37 @@ def read_safetensors_header(path: Path) -> dict:
         header = json.loads(file.read(size))
     header.pop("__metadata__", None)
     return header
+
+
+SAFETENSORS_DTYPES = {"BOOL": torch.bool, "U8": torch.uint8, "I8": torch.int8, "I16": torch.int16, "I32": torch.int32,
+                      "I64": torch.int64, "F16": torch.float16, "BF16": torch.bfloat16, "F32": torch.float32,
+                      "F64": torch.float64}
+
+
+class MappedSafetensors:
+    """safetensors 파일을 복사하지 않고 읽습니다. 텐서가 파일 매핑을 그대로 가리키므로, 시스템 메모리가 모자라면
+    운영체제가 그 부분을 비웠다가 필요할 때 다시 읽습니다. safe_open().get_tensor()는 텐서마다 복사본을 만들어
+    문장 인코더(9.4GB)가 그대로 시스템 메모리에 쌓였고, VM(15.6GB)에서 포스터가 강제 종료됐습니다 (12/6)."""
+
+    def __init__(self, path: Path):
+        with open(path, "rb") as file:
+            (size,) = struct.unpack("<Q", file.read(8))
+            self.header = json.loads(file.read(size))
+            self.base = 8 + size
+            # 쓰기 시 복사(ACCESS_COPY): 파일은 바뀌지 않고, 고치지 않은 쪽은 계속 파일 매핑으로 남습니다
+            self.map = mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_COPY)
+        self.header.pop("__metadata__", None)
+
+    def keys(self):
+        return self.header.keys()
+
+    def get_tensor(self, key: str) -> torch.Tensor:
+        info = self.header[key]
+        dtype, (start, end) = SAFETENSORS_DTYPES[info["dtype"]], info["data_offsets"]
+        if start == end:
+            return torch.empty(info["shape"], dtype=dtype)
+        return torch.frombuffer(self.map, dtype=dtype, count=(end - start) // dtype.itemsize,
+                                offset=self.base + start).reshape(info["shape"])
 
 
 def quant_config(tensors: dict, prefix: str) -> dict | None:
@@ -136,26 +168,25 @@ def replace_linears_with_int8(model: nn.Module, groups: dict[str, int]) -> list[
 def load_weights_into_empty_model(model: nn.Module, path: Path, names: dict[str, str], device: str,
                                   dtype=torch.bfloat16) -> None:
     """빈(meta) 모델을 safetensors 파일로 채웁니다. names: 모델 키 → 파일 키.
-    INT8로 저장된 층은 Int8Linear로 바꾸고, 나머지 실수 텐서는 dtype으로 바꿔 device에 올립니다."""
-    from safetensors import safe_open
-
-    with safe_open(str(path), framework="pt", device="cpu") as file:
-        small = {k: file.get_tensor(names[k]) for k in names if k.endswith(QUANT_SUFFIXES)}
-        prefixes = {k.rsplit(".", 1)[0] + "." for k in small}
-        for prefix in prefixes:
-            check_int8(small, prefix)
-        replaced = replace_linears_with_int8(model, {p: convrot_group(small, p) for p in prefixes})
-        if missing := prefixes - {f"{n}." for n in replaced}:
-            raise ValueError(f"{path.name}: INT8 층과 맞는 선형 층이 없습니다: {sorted(missing)[:8]}")
-        wanted = set(model.state_dict())
-        have = {k for k in names if not k.endswith(QUANT_SUFFIXES)}
-        if wanted != have:
-            raise ValueError(f"{path.name}: 키가 다릅니다. 없는 키 {sorted(wanted - have)[:8]}, 남는 키 {sorted(have - wanted)[:8]}")
-        state = {}
-        for key in have:
-            tensor = file.get_tensor(names[key])
-            is_int8 = key.endswith(".weight") and key[:-len("weight")] in prefixes
-            state[key] = tensor.to(device) if is_int8 else tensor.to(device, dtype)
+    INT8로 저장된 층은 Int8Linear로 바꾸고, 나머지 실수 텐서는 dtype으로 바꿔 device에 올립니다.
+    device가 "cpu"이고 자료형이 같으면 복사하지 않고 파일 매핑을 그대로 씁니다 (MappedSafetensors)."""
+    file = MappedSafetensors(path)
+    small = {k: file.get_tensor(names[k]) for k in names if k.endswith(QUANT_SUFFIXES)}
+    prefixes = {k.rsplit(".", 1)[0] + "." for k in small}
+    for prefix in prefixes:
+        check_int8(small, prefix)
+    replaced = replace_linears_with_int8(model, {p: convrot_group(small, p) for p in prefixes})
+    if missing := prefixes - {f"{n}." for n in replaced}:
+        raise ValueError(f"{path.name}: INT8 층과 맞는 선형 층이 없습니다: {sorted(missing)[:8]}")
+    wanted = set(model.state_dict())
+    have = {k for k in names if not k.endswith(QUANT_SUFFIXES)}
+    if wanted != have:
+        raise ValueError(f"{path.name}: 키가 다릅니다. 없는 키 {sorted(wanted - have)[:8]}, 남는 키 {sorted(have - wanted)[:8]}")
+    state = {}
+    for key in have:
+        tensor = file.get_tensor(names[key])
+        is_int8 = key.endswith(".weight") and key[:-len("weight")] in prefixes
+        state[key] = tensor.to(device) if is_int8 else tensor.to(device, dtype)
     model.load_state_dict(state, strict=True, assign=True)
     for name in replaced:
         model.get_submodule(name).scale = layer_scale(small, f"{name}.").to(device)
