@@ -63,7 +63,7 @@ upscale_scale = 2
 angle_python = ""                # USAGE_EXAMPLES_ANGLE_PYTHON
 upscale_python = ""              # USAGE_EXAMPLES_UPSCALE_PYTHON
 retouch_python = ""              # USAGE_EXAMPLES_RETOUCH_PYTHON (가상 머신: /data/venvs/photo_retouch/bin/python)
-poster_python = ""               # USAGE_EXAMPLES_POSTER_PYTHON (장면 포스터)
+poster_python = ""               # USAGE_EXAMPLES_POSTER_PYTHON (가상 머신: /data/venvs/photo_retouch/bin/python, 글자를 그리는 playwright가 이 환경에만 있음)
 
 # ── 인스타그램 비율 (insta_ratio.py) ────────────────────────
 # post는 게시 크기, sdxl은 그 비율에 가장 가까운 SDXL 공식 해상도입니다. 첫 생성은 sdxl 크기로 합니다.
