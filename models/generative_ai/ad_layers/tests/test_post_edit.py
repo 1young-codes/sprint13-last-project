@@ -343,6 +343,26 @@ def test_props_keeps_only_the_new_object(ad):
     assert np.allclose(after[[400, 700, 880], 600], [200, 200, 200], atol=3)  # 제품 곁 물건은 끊기지 않고 통째로
 
 
+def test_props_removal_drops_a_side_piece_of_the_product_mask(ad):
+    scene, mask = Image.open(ad / "scene.png").convert("RGB"), Image.open(ad / "foreground.png").convert("L")
+    scene.paste((180, 140, 90), (620, 820, 720, 920))  # 케이크 옆 커피잔이 제품 마스크에 함께 잡힘
+    mask.paste(255, (620, 820, 720, 920))
+    scene.save(ad / "scene.png")
+    mask.save(ad / "foreground.png")
+
+    class Erase(FakeQwen):  # 잔을 지우고 나머지는 그대로
+        def edit(self, image, prompt, seed, steps, size=None):
+            out, k = image.copy(), image.width / 800
+            out.paste((40, 30, 25), tuple(round(v * k) for v in (610, 810, 730, 930)))
+            return out
+
+    result = photo_edit(ad, "image_props", fake_tools(qwen=Erase()), action="remove", object="the cup", position="")
+    assert np.allclose(pixels(ad)[870, 670], [40, 30, 25], atol=3)  # 잔이 되살아나지 않음
+    assert pixels(ad, "foreground.png")[870, 670] < 128 and pixels(ad, "foreground.png")[600, 400] > 128
+    assert np.allclose(pixels(ad)[600, 400], [200, 40, 50], atol=3)  # 상품은 그대로
+    assert any("제품 표시에서도" in note for note in result["notes"])
+
+
 def test_props_removal_takes_the_faint_rim_too():
     old = Image.new("RGB", (800, 1000), (90, 90, 90))
     old.paste((110, 110, 110), (20, 380, 260, 600))  # 탁자보다 조금 밝은 접시 테두리

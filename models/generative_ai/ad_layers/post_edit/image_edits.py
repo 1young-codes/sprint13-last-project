@@ -11,7 +11,8 @@ from math import ceil, floor
 
 import numpy as np
 from PIL import Image, ImageOps
-from scipy.ndimage import binary_dilation, binary_erosion, binary_opening, binary_propagation, gaussian_filter, gaussian_filter1d
+from scipy.ndimage import (binary_dilation, binary_erosion, binary_opening, binary_propagation, gaussian_filter,
+                           gaussian_filter1d, label)
 
 from ...photo_retouch.adjustments import apply as adjust, linear_to_srgb, luminance, srgb_to_linear, to_image
 from ...photo_retouch.fidelity import structure_map, to_lab
@@ -317,12 +318,33 @@ def props(stage, layout, arguments, tools):
         prompt = (f"Remove {arguments['object']}{where} and fill the area with the surrounding background. "
                   f"Keep everything else unchanged. {NO_TEXT}")
     subject = read_subject(stage, scene.size)
-    new = changed_only(align(qwen_edit(tools, scene, prompt), scene, subject), scene, subject)
+    edited = align(qwen_edit(tools, scene, prompt), scene, subject)
+    notes = []
+    if arguments["action"] != "add" and (left := without_erased_pieces(edited, scene, subject)) is not None:
+        subject = left
+        save_subject(stage, subject)
+        notes.append("제품과 함께 잡혀 있던 물건이라 제품 표시에서도 뺐어요.")
+    new = changed_only(edited, scene, subject)
     if new is None:
         raise ValueError("소품을 바꾸지 못했어요. 무엇을 어디에 둘지 조금 더 자세히 알려 주세요")
-    new, notes = erase_new_writing(tools, scene, new, subject)
+    new, erased = erase_new_writing(tools, scene, new, subject)
     keep_product(new, scene, subject).save(scene_path(stage, layout))
-    return notes
+    return notes + erased
+
+
+def without_erased_pieces(new: Image.Image, old: Image.Image, subject: np.ndarray) -> np.ndarray | None:
+    """제품 마스크에서 가장 큰 덩어리가 아닌 조각을 Qwen이 거의 다 지웠으면 그 조각을 뺀 마스크를 돌려줍니다.
+    케이크 옆 커피잔이 제품 마스크에 함께 잡혀, 잔을 지워도 원래 제품을 다시 붙이면서 잔이 되살아났습니다(12/7)."""
+    pieces, count = label(subject > 0.5)
+    if count < 2:
+        return None
+    sizes = np.bincount(pieces.ravel())[1:]
+    changed = gaussian_filter(np.abs(to_float(new) - to_float(old)).mean(axis=2), 3) > 0.08
+    gone = [index + 1 for index in range(count)
+            if index != int(sizes.argmax()) and changed[pieces == index + 1].mean() > 0.5]
+    if not gone:
+        return None
+    return np.where(np.isin(pieces, gone), 0, subject).astype(np.float32)
 
 
 def darkened(new: Image.Image, old: Image.Image, subject: np.ndarray) -> float:
