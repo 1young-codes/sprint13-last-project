@@ -200,9 +200,28 @@ def background(stage, layout, arguments, tools):
               "exactly as it is, at the same position, size and angle, with a natural contact shadow on the new "
               f"surface. Light the new setting consistently with the product. {NO_TEXT}")
     subject = read_subject(stage, scene.size)
-    new = align(qwen_edit(tools, scene, prompt), scene, subject)
+    new = without_ghost(tools, align(qwen_edit(tools, scene, prompt), scene, subject), subject)
     keep_product(new, shaded_like(scene, new, subject), subject).save(scene_path(stage, layout))
     return []
+
+
+def without_ghost(tools, new: Image.Image, subject: np.ndarray) -> Image.Image:
+    """Qwen이 제품을 조금 다른 자리·자세로 다시 그리면 원본 제품을 붙여도 뒤에 한 벌이 더 비쳤습니다(12/6 세럼: 병과
+    스포이드가 두 개). 새 사진에서 제품을 다시 찾아, 원본 제품에 붙어 밖으로 나온 부분만 지우고 채웁니다.
+    원본 제품에서 떨어진 새 물건(배경 소품)은 그대로 둡니다."""
+    from ...photo_retouch.cleanup import inpaint
+    from ...photo_retouch.product_mask import product_mask
+
+    size = max(new.size)
+    product = subject > 0.5
+    core = binary_dilation(product, iterations=max(1, round(0.012 * size)))
+    seen = product_mask(tools.model("mask"), to_float(new)) > 0.5
+    outside = binary_opening(seen & ~core, iterations=max(1, round(0.004 * size)))
+    ghost = binary_propagation(outside & binary_dilation(core, iterations=2), mask=outside)
+    if ghost.mean() < 0.003:  # 0.3% 미만은 가장자리 차이
+        return new
+    hole = binary_dilation(ghost, iterations=max(1, round(0.01 * size))) & ~product
+    return to_image(inpaint(tools.model("lama"), to_float(new), hole, size))
 
 
 def shaded_like(old: Image.Image, new: Image.Image, subject: np.ndarray) -> Image.Image:

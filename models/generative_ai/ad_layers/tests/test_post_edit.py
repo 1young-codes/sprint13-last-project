@@ -244,7 +244,7 @@ def pixels(folder, name="scene.png"):
     return np.asarray(Image.open(run.version_folder(folder, run.load_history(folder)["current"]) / name), np.float32)
 
 
-def test_background_keeps_product_and_leaves_text_layers_alone(ad):
+def test_background_keeps_product_and_leaves_text_layers_alone(ad, monkeypatch):
     texts = {path.name: path.read_bytes() for path in ad.glob("text_*.png")}
     class Bright(FakeQwen):  # 새 배경에 맞춰 상품을 조금 밝게 다시 그림
         def edit(self, image, prompt, seed, steps, size=None):
@@ -253,7 +253,8 @@ def test_background_keeps_product_and_leaves_text_layers_alone(ad):
             out.paste((230, 46, 58), tuple(round(v * k) for v in (250, 450, 550, 800)))
             return out
 
-    photo_edit(ad, "image_background", fake_tools(qwen=Bright()), scene="a sunny beach")
+    monkeypatch.setattr(mask_module, "product_mask", lambda model, image: np.zeros(image.shape[:2], np.float32))
+    photo_edit(ad, "image_background", fake_tools(qwen=Bright(), mask=object()), scene="a sunny beach")
     scene, after = pixels(ad), run.version_folder(ad, "v1")
 
     middle = scene[560:720, 330:470].reshape(-1, 3)
@@ -423,3 +424,26 @@ def test_pin_place_keeps_headline_corner():
     layout["post_edit_text"]["position"] = "bottom"
     pin_place(layout)  # 사장님이 고른 자리는 그대로
     assert layout["post_edit_text"]["position"] == "bottom"
+
+
+def test_background_erases_qwen_ghost_product(ad, monkeypatch):
+    class Ghost(FakeQwen):  # 상품을 오른쪽 위로 밀린 자리에 한 벌 더 그림
+        def edit(self, image, prompt, seed, steps, size=None):
+            out = super().edit(image, prompt, seed, steps, size)
+            k = out.width / 800
+            out.paste((200, 40, 50), tuple(round(v * k) for v in (330, 380, 630, 730)))
+            out.paste((200, 40, 50), tuple(round(v * k) for v in (250, 450, 550, 800)))  # 제자리 상품도 있음
+            return out
+
+    def red_mask(model, image):
+        return ((image[..., 0] > 0.6) & (image[..., 2] < 0.4)).astype(np.float32)
+
+    from models.generative_ai.photo_retouch import cleanup
+
+    holes = []
+    monkeypatch.setattr(mask_module, "product_mask", red_mask)
+    monkeypatch.setattr(cleanup, "inpaint", fake_inpaint)
+    photo_edit(ad, "image_background", fake_tools(qwen=Ghost(), mask=object(), lama=holes), scene="a sunny beach")
+    scene = pixels(ad)
+    assert holes and np.allclose(scene[420, 600], [20, 60, 200], atol=3)  # 유령 상품 자리는 배경으로 채움
+    assert np.allclose(scene[600, 400], [200, 40, 50], atol=3)  # 원래 상품은 그대로
