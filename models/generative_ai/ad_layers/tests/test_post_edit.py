@@ -388,3 +388,19 @@ def test_align_undoes_qwen_reframing():
     fixed = np.asarray(image_edits.align(new, old, subject), np.float32)
     assert np.abs(fixed[440:810, 240:630] - np.asarray(old, np.float32)[440:810, 240:630]).mean() < 6
     assert image_edits.align(old, old, subject) is old  # 이미 맞으면 그대로
+
+
+def test_weak_shadow_is_retried_stronger(ad):
+    class Timid(FakeQwen):  # 처음에는 거의 안 바꾸고, 다시 하면 그림자를 그림
+        def edit(self, image, prompt, seed, steps, size=None):
+            self.prompts.append(prompt)
+            out = image.copy()
+            if len(self.prompts) > 1:
+                k = image.width / 800
+                out.paste((15, 10, 8), tuple(round(v * k) for v in (150, 780, 650, 900)))
+            return out
+
+    qwen = Timid()
+    photo_edit(ad, "image_shadow", fake_tools(qwen=qwen), instruction="make the shadow longer")
+    assert len(qwen.prompts) == 2 and "much darker" in qwen.prompts[1]
+    assert pixels(ad)[850, 180].mean() < 20  # 더 센 결과를 씀

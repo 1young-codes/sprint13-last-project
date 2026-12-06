@@ -173,7 +173,7 @@ def align(new: Image.Image, old: Image.Image, subject: np.ndarray) -> Image.Imag
     return Image.composite(moved, new.convert("RGB"), inside)  # 밀려 비는 가장자리는 맞추기 전 사진으로
 
 
-def qwen_edit(tools, scene: Image.Image, prompt: str) -> Image.Image:
+def qwen_edit(tools, scene: Image.Image, prompt: str, retry: int = 0) -> Image.Image:
     """작업 크기(긴 변 qwen_long_side)로 편집하고 원래 크기로 키웁니다. 완성 광고 사진(1024)을 그대로 넣으면
     배경 전체에 노이즈가 남았습니다(12/6 가상 머신 실험, 768은 깨끗). 제품은 실행기가 원본 화소로 다시 붙입니다."""
     model = tools.model("qwen")
@@ -181,7 +181,7 @@ def qwen_edit(tools, scene: Image.Image, prompt: str) -> Image.Image:
     rule = load_settings()["generation"]
     scale = min(1, load_settings()["post_edit"]["qwen_long_side"] / max(scene.size))
     work = scene.resize(tuple(round(side * scale) for side in scene.size), Image.Resampling.LANCZOS)
-    edited = model.edit(work, prompt, rule["seed"], rule["steps"], size=work.size)
+    edited = model.edit(work, prompt, rule["seed"] + retry, rule["steps"], size=work.size)
     return ImageOps.fit(edited.convert("RGB"), scene.size, Image.Resampling.LANCZOS)
 
 
@@ -242,13 +242,25 @@ def props(stage, layout, arguments, tools):
     return []
 
 
+def darkened(new: Image.Image, old: Image.Image, subject: np.ndarray) -> float:
+    """제품 밖에서 눈에 띄게(15/255 넘게) 어두워진 화소의 비율."""
+    change = (to_float(new) - to_float(old)).mean(axis=2) < -15 / 255
+    return float(change[subject < 0.5].mean())
+
+
 def shadow(stage, layout, arguments, tools):
     scene = read_scene(stage, layout)
+    subject = read_subject(stage, scene.size)
     # "바닥은 그대로"라고 쓰면 Qwen이 그림자도 그대로 두었습니다. 그림자 자체를 주어로 쓴 문장이 잘 바뀝니다(12/6 실험).
     prompt = (f"Change the shadow that the product casts on the surface: {arguments['instruction']}. The new shadow "
               f"must be clearly visible on the surface. Do not change anything else. {NO_TEXT}")
-    subject = read_subject(stage, scene.size)
-    keep_product(align(qwen_edit(tools, scene, prompt), scene, subject), scene, subject).save(scene_path(stage, layout))
+    new = align(qwen_edit(tools, scene, prompt), scene, subject)
+    if darkened(new, scene, subject) < 0.04:  # 바뀐 게 거의 안 보이면(12/6 라테 0.013) 더 세게 한 번 더
+        stronger = (f"{arguments['instruction']}. The product's shadow on the surface must become much darker and "
+                    f"much larger than before, obvious at a glance. Do not change anything else. {NO_TEXT}")
+        again = align(qwen_edit(tools, scene, stronger, retry=1), scene, subject)
+        new = max((new, again), key=lambda image: darkened(image, scene, subject))
+    keep_product(new, scene, subject).save(scene_path(stage, layout))
     return []
 
 
