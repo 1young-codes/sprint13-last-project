@@ -447,3 +447,19 @@ def test_background_erases_qwen_ghost_product(ad, monkeypatch):
     scene = pixels(ad)
     assert holes and np.allclose(scene[420, 600], [20, 60, 200], atol=3)  # 유령 상품 자리는 배경으로 채움
     assert np.allclose(scene[600, 400], [200, 40, 50], atol=3)  # 원래 상품은 그대로
+
+
+def test_composition_keeps_edge_cut_product_on_the_edge(ad, monkeypatch):
+    from models.generative_ai.photo_retouch import cleanup
+
+    monkeypatch.setattr(cleanup, "inpaint", fake_inpaint)
+    stage = ad  # 첫 수정 전이라 광고 폴더가 원본
+    for name, fill in (("scene.png", (200, 40, 50)), ("foreground.png", 255)):  # 상품을 사진 아래 끝까지 늘림
+        with Image.open(stage / name) as image:
+            image = image.copy()
+        image.paste(fill, (250, 450, 550, 1000))
+        image.save(stage / name)
+    result = photo_edit(ad, "image_composition", fake_tools(lama=[], qwen=FakeQwen()), zoom=0.8, position="center")
+    x0, y0, x1, y1 = image_edits.bbox(pixels(ad, "foreground.png") > 128)
+    assert y1 >= 998 and (x1 - x0) == pytest.approx(240, abs=3)  # 잘린 끝은 화면 아래 끝에 그대로
+    assert any("아래 끝" in note for note in result["notes"])

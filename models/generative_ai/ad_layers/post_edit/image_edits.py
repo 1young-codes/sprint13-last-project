@@ -419,7 +419,27 @@ def composition(stage, layout, arguments, tools):
               "right": (width * 0.7, cy), "top": (cx, height * 0.35), "bottom": (cx, height * 0.65)}[arguments["position"]]
     left, top = round(tx - cx * zoom), round(ty - cy * zoom)
     size = (round(width * zoom), round(height * zoom))
-    if not (0 <= left + x0 * zoom and left + x1 * zoom <= width and 0 <= top + y0 * zoom and top + y1 * zoom <= height):
+    # 사진 끝에 걸쳐 잘린 제품은 그 끝을 화면 끝에 붙여 둡니다. 줄이면 잘린 끝이 드러나 병이 흐린 띠 위에 떠
+    # 보였습니다(12/6 세럼). 그 방향으로는 자리를 옮기지 않습니다.
+    touch = {"left": x0 <= 1, "right": x1 >= width - 1, "top": y0 <= 1, "bottom": y1 >= height - 1}
+    if (touch["left"] and touch["right"]) or (touch["top"] and touch["bottom"]):
+        if zoom < 1:
+            raise ValueError("제품이 사진 양쪽 끝까지 차 있어 줄일 수 없어요")
+    notes = []
+    if touch["left"]:
+        left = round(-x0 * zoom)
+    elif touch["right"]:
+        left = round(width - x1 * zoom)
+    if touch["top"]:
+        top = round(-y0 * zoom)
+    elif touch["bottom"]:
+        top = round(height - y1 * zoom)
+    if any(touch.values()):
+        sides = "·".join(name for key, name in (("top", "위"), ("bottom", "아래"), ("left", "왼쪽"), ("right", "오른쪽"))
+                         if touch[key])
+        notes.append(f"제품이 사진 {sides} 끝에 걸쳐 있어 그 끝은 화면 끝에 붙여 두었어요.")
+    if not ((touch["left"] or 0 <= left + x0 * zoom) and (touch["right"] or left + x1 * zoom <= width)
+            and (touch["top"] or 0 <= top + y0 * zoom) and (touch["bottom"] or top + y1 * zoom <= height)):
         raise ValueError("제품이 사진 밖으로 잘려요. 덜 키우거나 다른 위치를 골라 주세요")
 
     def moved(image, fill):
@@ -451,7 +471,7 @@ def composition(stage, layout, arguments, tools):
         canvas = to_image(blend(redrawn, base, weight))
     canvas.save(scene_path(stage, layout))
     save_subject(stage, moved_subject)
-    return []
+    return notes
 
 
 def angle(stage, layout, arguments, tools):
