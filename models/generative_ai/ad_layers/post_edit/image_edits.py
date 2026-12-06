@@ -369,7 +369,10 @@ def lighting(stage, layout, arguments, tools):
     cast = after[inside].mean(axis=0) / np.maximum(before[inside].mean(axis=0), 1e-4)
     tint = (cast / max(float(luminance(cast[None])[0]), 1e-4)) ** 0.25  # 빛 색은 4분의 1만: 절반도 거품이 주황(12/6)
     product = linear_to_srgb(np.clip(before * np.clip(shade, *rule["light_ratio"])[..., None] * tint, 0, 1))
-    to_image(blend(product, background, subject)).save(scene_path(stage, layout))
+    # 제품 가장자리 1~3화소는 테두리와 배경이 섞인 화소라 제품처럼 밝히면 어두워진 배경 옆에서 후광이 됩니다(12/6
+    # 라테). 2화소 안쪽부터 제품으로 칩니다.
+    edge = np.clip(gaussian_filter(binary_erosion(inside, iterations=2).astype(np.float32), 1.0), 0, 1)
+    to_image(blend(product, background, edge)).save(scene_path(stage, layout))
     return []
 
 
