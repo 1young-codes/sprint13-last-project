@@ -411,6 +411,17 @@ def test_new_object_under_text_moves_text(ad):
                                                                      .convert("RGB"))) is None
 
 
+def test_small_object_under_one_letter_moves_text(ad):
+    layout = run.load_layout(ad)
+    before = np.asarray(run.compose(layout | {"texts": []}, ad).convert("RGB"))
+    x0, y0, x1, y1 = text_edits.ink_box(text_edits.lines_of(layout["texts"], "headline")[0])
+    scene = Image.open(ad / "scene.png")
+    for x in range(x0, x0 + (y1 - y0), 12):  # 글자 한 자 폭에만 들어온 줄무늬 소품(펄)
+        scene.paste((75, 60, 50), (x, y0, x + 5, y1))
+    scene.save(ad / "scene.png")
+    assert "복잡해져" in run.needs_retext(ad, layout, ["image_props"], before)
+
+
 def test_align_undoes_qwen_reframing():
     old = Image.new("RGB", (800, 1000), (40, 30, 25))
     old.paste((200, 40, 50), (250, 450, 550, 800))

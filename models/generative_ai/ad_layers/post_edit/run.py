@@ -74,7 +74,11 @@ def needs_retext(stage: Path, layout: dict, branches: list[str], before: np.ndar
         old, new = busy(before), busy(pixels)
         for line in lines:
             x0, y0, x1, y1 = ink_box(line)
-            if new[y0:y1, x0:x1].mean() - old[y0:y1, x0:x1].mean() > 0.03:
+            # 줄 전체 평균이면 글자 한두 자 밑에 놓인 소품이 묻혀 글자 높이만큼씩 잘라 봅니다(12/7 버블티 펄 0.017 → 0.077).
+            step = max(1, (y1 - y0) // 2)
+            worst = max((new[y0:y1, x:x + y1 - y0].mean() - old[y0:y1, x:x + y1 - y0].mean()
+                         for x in range(max(0, x0), max(x0 + 1, x1), step)), default=0.0)
+            if new[y0:y1, x0:x1].mean() - old[y0:y1, x0:x1].mean() > 0.03 or worst > 0.05:
                 return "바뀐 사진에서 글자 밑이 복잡해져 글자 자리를 다시 맞췄어요."
     if any(contrast_of(line["color"], under_ink(line, pixels)) < 3 for line in lines):
         return "바뀐 사진에서 글자가 잘 안 읽혀 글자 자리와 색을 다시 맞췄어요."
