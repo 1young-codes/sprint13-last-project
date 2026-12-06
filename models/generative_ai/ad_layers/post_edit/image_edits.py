@@ -20,6 +20,11 @@ from ..layers import load_settings, to_float
 
 NO_TEXT = "Add no lettering, logo or watermark."
 
+STRAY = """Image one is a product photo before an edit and image two is the same photo after the edit. Find every
+letter, number, logo or piece of sign writing that appears in image two but not in image one, including blurred,
+partial or made-up marks on signs, packaging, screens or props. Ignore lettering already visible in image one.
+Return JSON {"marks": [[left, top, width, height], ...]} in whole percentages of image two, or {"marks": []}."""
+
 TEXTURE = """Describe this cropped product photograph for a text-to-image model, the way a detailed photo caption
 does: the subject, its materials and surface, the light, the background and the camera view, in 3-5 English
 sentences. Describe the visible surface as {trait} in a concrete, realistic way. Do not mention text or logos.
@@ -208,8 +213,31 @@ def background(stage, layout, arguments, tools):
     new = without_ghost(tools, aligned, subject)
     # 제품을 다른 자리에 다시 그렸으면 그 밝기 분포는 원래 자리와 맞지 않아 원본 그대로 붙입니다.
     product = scene if new is not aligned else shaded_like(scene, aligned, subject)
+    new, notes = erase_new_writing(tools, scene, new, subject)
     keep_product(new, product, subject).save(scene_path(stage, layout))
-    return []
+    return notes
+
+
+def erase_new_writing(tools, before: Image.Image, after: Image.Image, subject: np.ndarray):
+    """새로 그린 사진에 생긴 가짜 글자를 찾아 지웁니다. 네온 간판에 'SAALE CEEVO'가 생겼습니다(12/7 햄버거 배경).
+    제품 위는 건드리지 않습니다. 언어모델이 없으면(시험) 그대로 둡니다. (사진, 알릴 말 목록)을 돌려줍니다."""
+    from ...photo_retouch.cleanup import inpaint
+
+    if tools.ai is None:
+        return after, []
+    answer = ask_stage(tools.ai, "post_edit_stray_writing", STRAY, {}, [to_float(before), to_float(after)])
+    marks = [mark for mark in answer.get("marks") or [] if isinstance(mark, list) and len(mark) == 4
+             and all(type(value) in (int, float) for value in mark)]
+    width, height = after.size
+    hole = np.zeros((height, width), bool)
+    for left, top, w, h in marks:  # 상자는 화면의 1%씩 넉넉하게 잡습니다
+        x0, y0 = max(0, round((left - 1) * width / 100)), max(0, round((top - 1) * height / 100))
+        hole[y0:round((top + h + 1) * height / 100), x0:round((left + w + 1) * width / 100)] = True
+    hole &= ~binary_dilation(subject > 0.5, iterations=max(1, round(0.01 * max(after.size))))
+    if not hole.any():
+        return after, []
+    filled = inpaint(tools.model("lama"), to_float(after), hole, max(after.size))
+    return to_image(filled), ["새 사진에 생긴 글자 모양 무늬를 지웠어요."]
 
 
 def without_ghost(tools, new: Image.Image, subject: np.ndarray) -> Image.Image:
@@ -285,8 +313,9 @@ def props(stage, layout, arguments, tools):
     new = changed_only(align(qwen_edit(tools, scene, prompt), scene, subject), scene, subject)
     if new is None:
         raise ValueError("소품을 바꾸지 못했어요. 무엇을 어디에 둘지 조금 더 자세히 알려 주세요")
+    new, notes = erase_new_writing(tools, scene, new, subject)
     keep_product(new, scene, subject).save(scene_path(stage, layout))
-    return []
+    return notes
 
 
 def darkened(new: Image.Image, old: Image.Image, subject: np.ndarray) -> float:

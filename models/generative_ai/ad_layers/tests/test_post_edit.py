@@ -448,6 +448,32 @@ def test_weak_texture_is_retried_stronger(ad, monkeypatch):
     assert not any("질감이 거의" in note for note in result["notes"])
 
 
+def test_new_writing_is_erased_outside_the_product(ad, monkeypatch):
+    from models.generative_ai.photo_retouch import cleanup
+
+    holes = []
+
+    def gray_fill(model, image, hole, size):
+        holes.append(hole)
+        out = image.copy()
+        out[hole] = 0.5
+        return out
+
+    monkeypatch.setattr(cleanup, "inpaint", gray_fill)
+    before = Image.new("RGB", (800, 1000), (40, 30, 25))
+    after = before.copy()
+    after.paste((255, 255, 255), (80, 80, 300, 160))  # 간판 글자
+    subject = np.zeros((1000, 800), np.float32)
+    subject[450:800, 250:550] = 1
+    tools = fake_tools(lama=object())
+    tools.ai = FakeAI({"post_edit_stray_writing": {"marks": [[10, 8, 28, 8], [30, 44, 40, 40]]}})
+    cleaned, notes = image_edits.erase_new_writing(tools, before, after, subject)
+    assert notes and np.asarray(cleaned)[120, 200].tolist() == [128, 128, 128]  # 글자 자리는 다시 채움
+    assert not holes[0][600, 400]  # 두 번째 상자가 제품을 덮어도 제품은 건드리지 않음
+    tools.ai = FakeAI({"post_edit_stray_writing": {"marks": []}})
+    assert image_edits.erase_new_writing(tools, before, after, subject) == (after, [])
+
+
 def test_align_undoes_qwen_reframing():
     old = Image.new("RGB", (800, 1000), (40, 30, 25))
     old.paste((200, 40, 50), (250, 450, 550, 800))
