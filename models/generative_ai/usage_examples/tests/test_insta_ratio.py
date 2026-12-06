@@ -93,3 +93,26 @@ def test_warnings_for_cut_product_and_large_fill():
     assert any("새로 그린" in note for note in notes)
     small = (400, 700, 500, 900)
     assert warnings(size, small, frame(size, small, 0.8, RULE), RULE) == []
+
+
+def test_review_page_lists_each_ratio_with_poster_and_warnings(tmp_path):
+    import json
+
+    from PIL import Image
+
+    from models.generative_ai.usage_examples.insta_ratio_page import build
+
+    photos, results = tmp_path / "photos", tmp_path / "results"
+    photos.mkdir()
+    Image.new("RGB", (30, 40)).save(photos / "cake.jpg")
+    for ratio, poster in (("4x5", True), ("1x1", False)):
+        folder = results / "cake" / ratio
+        (folder / "poster" / "final").mkdir(parents=True)
+        for file in ("generated.png", "final.png", *(["poster/final/ad.png"] if poster else [])):
+            Image.new("RGB", (20, 25)).save(folder / file)
+        info = {"sdxl": [896, 1152], "post": [1080, 1350], "extended": poster, "warnings": ["확인"] if poster else []}
+        (folder / "result.json").write_text(json.dumps(info), encoding="utf-8")
+    page = build(results, photos, tmp_path / "page").read_text(encoding="utf-8")
+    assert 'name="cake|4:5"' in page and 'name="cake|1:1"' in page
+    assert "cake_4x5_poster.jpg" in page and "cake_1x1_poster.jpg" not in page
+    assert "⚠ 확인" in page and "가장자리를 늘려 그림" in page
