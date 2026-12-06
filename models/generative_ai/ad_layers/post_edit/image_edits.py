@@ -312,7 +312,8 @@ def lighting(stage, layout, arguments, tools):
     background = linear_to_srgb(np.clip(before * np.clip(ratio, *rule["light_ratio"])[..., None], 0, 1))
     fine = 0.004 * max(scene.size)
     inside = subject > 0.5
-    keep = inside.astype(np.float32)  # 제품 안쪽만으로 재야 테두리에 배경 밝기가 섞인 어두운 선이 안 생김(12/6 라테)
+    # 조명 모델은 제품 가장자리를 어둡게 그려(라테 테두리 167→126, 12/6) 가장자리를 빼고 안쪽에서만 잽니다.
+    keep = binary_erosion(inside, iterations=max(1, round(0.006 * max(scene.size)))).astype(np.float32)
     shade = (gaussian_filter(luminance(after) * keep, fine)
              / np.maximum(gaussian_filter(luminance(before) * keep, fine), 1e-4))
     cast = after[inside].mean(axis=0) / np.maximum(before[inside].mean(axis=0), 1e-4)
