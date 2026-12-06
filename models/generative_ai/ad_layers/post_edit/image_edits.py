@@ -293,6 +293,11 @@ def changed_only(new: Image.Image, old: Image.Image, subject: np.ndarray) -> Ima
     # 그릇 옆 젓가락이 둘레 경계에서 끊겨 두 겹으로 보였습니다(12/6 5회차). 장면이 밀린 것은 align이 먼저 맞춥니다.
     edge = binary_dilation(product, iterations=max(1, round(0.012 * max(old.size))))
     grown = binary_propagation(binary_opening(diff & ~near, iterations=8), mask=diff & ~edge)
+    # 지운 물건의 흐린 부분(회색 탁자 위 회색 접시 테두리)은 0.08보다 덜 바뀌어 원본 테두리만 남았습니다(12/7 비빔밥
+    # 반찬 그릇). 굵은 변화에 붙은 옅은 변화를 가까운 거리 안에서만 더 받습니다.
+    loose = (gaussian_filter(np.abs(a - b).mean(axis=2), 3) > 0.03) & ~edge
+    reach = binary_dilation(grown, iterations=max(1, round(0.06 * max(old.size))))
+    grown = binary_propagation(grown, mask=(loose & reach) | grown)
     keep = binary_dilation(grown, iterations=10) & ~product
     if not keep.any():
         return None

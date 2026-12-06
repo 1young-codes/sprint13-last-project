@@ -340,6 +340,20 @@ def test_props_keeps_only_the_new_object(ad):
     assert np.allclose(after[[400, 700, 880], 600], [200, 200, 200], atol=3)  # 제품 곁 물건은 끊기지 않고 통째로
 
 
+def test_props_removal_takes_the_faint_rim_too():
+    old = Image.new("RGB", (800, 1000), (90, 90, 90))
+    old.paste((110, 110, 110), (20, 380, 260, 600))  # 탁자보다 조금 밝은 접시 테두리
+    old.paste((40, 120, 40), (60, 420, 220, 560))  # 접시 위 나물
+    old.paste((200, 40, 50), (250, 450, 550, 800))  # 상품
+    new = Image.new("RGB", (800, 1000), (90, 90, 90))  # 접시를 통째로 지운 결과
+    new.paste((200, 40, 50), (250, 450, 550, 800))
+    subject = np.zeros((1000, 800), np.float32)
+    subject[450:800, 250:550] = 1
+    kept = np.asarray(image_edits.changed_only(new, old, subject), np.float32)
+    assert np.allclose(kept[395, 140], [90, 90, 90], atol=3)  # 테두리도 지워짐
+    assert np.allclose(kept[200, 600], [90, 90, 90], atol=3)
+
+
 def test_product_change_warns_but_keeps_background(ad, monkeypatch):
     monkeypatch.setattr(mask_module, "product_mask", red_mask)
     result = photo_edit(ad, "image_product", fake_tools(qwen=FakeQwen((180, 300, 620, 800)), mask=object()),
