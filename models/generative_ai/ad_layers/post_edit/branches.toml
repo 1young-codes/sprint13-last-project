@@ -260,8 +260,8 @@ key = "text_add_remove"
 layer = "text"
 label = "글자 추가·삭제"
 guide = "새 글자 줄을 더하거나 기존 글자 줄을 지웁니다. 할인 문구, 영업시간, 이벤트 문구 추가, 가격이나 상품명 빼기."
-arguments = { action = "add or remove.", role = "Role to remove from the supplied roles; empty when adding.", text = "Exact Korean text to add; empty when removing.", position = "top, bottom, left, right, center, or empty for automatic placement." }
-choices = { action = ["add", "remove"], position = ["top", "bottom", "left", "right", "center", ""] }
+arguments = { action = "add or remove.", role = "Role to remove from the supplied roles; empty when adding.", text = "Exact Korean text to add; empty when removing.", position = "top, bottom, left, right, center, top_left, top_right, bottom_left, bottom_right, or empty for automatic placement." }
+choices = { action = ["add", "remove"], position = ["top", "bottom", "left", "right", "center", "top_left", "top_right", "bottom_left", "bottom_right", ""] }
 examples = [
   "'오늘만 할인' 문구 넣어줘",
   "가격 빼줘",

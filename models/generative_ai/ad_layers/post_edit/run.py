@@ -24,7 +24,7 @@ from scipy.ndimage import gaussian_filter
 from ..layers import PROJECT_ROOT, compose, load_layout, save_layout
 from ..typeset import subject_mask
 from .image_edits import EDITS as IMAGE_EDITS, Tools
-from .router import load_branches
+from .router import branch_card, dynamic_choices, load_branches, valid_arguments
 from .text_edits import EDITS as TEXT_EDITS, collides, contrast_of, ink_box, lines_of, retext, under_ink
 
 ORIGINAL = "original"
@@ -89,6 +89,11 @@ def apply_plan(folder: Path, steps: list[dict], tools: Tools | None = None, requ
         raise ValueError(f"아직 준비되지 않은 수정이에요: {', '.join(unknown)}")
     history = load_history(folder)
     source = version_folder(folder, history["current"])
+    # 둘째 단계 요청은 바깥에서 고쳐 들어올 수 있어 라우터와 같은 목록으로 다시 봅니다('playful' 글꼴이 KeyError로 새었음).
+    dynamic = dynamic_choices(load_layout(source))
+    wrong = [step["label"] for step in steps if not valid_arguments(branch_card(step["branch"], dynamic), step["arguments"])]
+    if wrong:
+        raise ValueError(f"고를 수 없는 값이 들어 있어요: {', '.join(wrong)}")
     new_id = f"v{len(history['versions']) + 1}"
     (folder / "edits").mkdir(exist_ok=True)
     notes = []

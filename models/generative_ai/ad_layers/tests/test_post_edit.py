@@ -209,6 +209,12 @@ def test_dark_ground_lightens_dark_color_and_says_so(ad):
     assert any("더 밝게" in note for note in result["notes"])
 
 
+def test_unknown_choice_is_refused_before_any_version(ad):
+    with pytest.raises(ValueError, match="고를 수 없는"):
+        edit(ad, "text_font", tone="playful")
+    assert run.load_history(ad)["current"] == "original"
+
+
 def test_revert_moves_back_without_deleting(ad):
     edit(ad, "text_rewrite", role="price", text="5,900원", instruction="")
     assert router.text_roles(current(ad))["price"] == "5,900원"
@@ -364,7 +370,7 @@ def test_lighting_moves_light_without_redrawing_background(ad, monkeypatch):
 def test_angle_redraws_photo_and_retexts(ad, monkeypatch):
     from models.generative_ai.photo_retouch import product_mask
 
-    with pytest.raises(ValueError, match="고를 수 있는 각도"):
+    with pytest.raises(ValueError, match="고를 수 없는"):
         photo_edit(ad, "image_angle", fake_tools(), viewpoint="orbit_left")
     found = np.zeros((1000, 800), np.float32)
     found[300:700, 100:500] = 1  # 새 시점에서 제품이 왼쪽 위로 옮겨 감
