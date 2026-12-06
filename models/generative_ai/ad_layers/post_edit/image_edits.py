@@ -485,15 +485,24 @@ def composition(stage, layout, arguments, tools):
 
 
 def extend(image: np.ndarray, known: np.ndarray, size: int) -> np.ndarray:
-    """known 화소의 색을 모르는 곳으로 이어 늘립니다. 가는 크기부터 굵은 크기까지 겹쳐 가까운 원본 색이 먼저 옵니다."""
+    """known 화소의 색을 모르는 곳으로 이어 늘립니다. 가는 크기부터 굵은 크기까지 겹쳐 가까운 원본 색이 먼저 옵니다.
+    큰 색만 쓰므로 4분의 1 크기에서 계산합니다(원래 크기로는 구도 한 번에 2분이 더 걸렸습니다)."""
+    height, width = known.shape
+
+    def resized(plane, shape):
+        return np.asarray(Image.fromarray(plane.astype(np.float32), "F").resize(shape, Image.Resampling.BILINEAR))
+
+    small = (max(1, width // 4), max(1, height // 4))
+    known_s = resized(known, small)
+    image_s = np.stack([resized(image[..., c], small) for c in range(3)], axis=-1)
     out = None
-    for sigma in reversed([0.008 * size * 2 ** k for k in range(8)]):
-        weight = gaussian_filter(known, sigma)
-        guess = (np.stack([gaussian_filter(image[..., c] * known, sigma) for c in range(3)], axis=-1)
+    for sigma in reversed([0.002 * size * 2 ** k for k in range(8)]):
+        weight = gaussian_filter(known_s, sigma)
+        guess = (np.stack([gaussian_filter(image_s[..., c] * known_s, sigma) for c in range(3)], axis=-1)
                  / np.maximum(weight, 1e-6)[..., None])
         sure = np.clip(weight * 3, 0, 1)[..., None]
         out = guess if out is None else sure * guess + (1 - sure) * out
-    return out
+    return np.stack([resized(out[..., c], (width, height)) for c in range(3)], axis=-1)
 
 
 def angle(stage, layout, arguments, tools):
