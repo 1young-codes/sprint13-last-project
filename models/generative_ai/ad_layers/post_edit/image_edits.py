@@ -489,6 +489,12 @@ def composition(stage, layout, arguments, tools):
         inside = (binary_erosion(covered, iterations=8) & (moved_subject < 0.5)).astype(np.float32)
         fine = 0.008 * max(scene.size)
         detail = redrawn - np.stack([gaussian_filter(redrawn[..., c], fine) for c in range(3)], axis=-1)
+        # 결의 세기는 경계 안쪽 원본만큼까지만 받습니다. 매끈한 바탕에 Qwen이 세로 줄무늬를 그렸습니다(12/7 버블티).
+        near = (inside > 0) & binary_dilation(hole, iterations=max(1, round(0.06 * max(scene.size))))
+        own = base - np.stack([gaussian_filter(base[..., c], fine) for c in range(3)], axis=-1)
+        allowed = np.sqrt(np.mean(own[near] ** 2)) if near.any() else 0.0
+        local = np.sqrt(gaussian_filter((detail ** 2).mean(-1), 2 * fine))
+        detail *= np.clip(allowed / np.maximum(local, 1e-6), 0, 1)[..., None]
         redrawn = np.clip(extend(base, inside, max(scene.size)) + detail, 0, 1)
         weight = np.clip(gaussian_filter(binary_dilation(hole, iterations=8).astype(np.float32), 6), 0, 1)
         canvas = to_image(blend(redrawn, base, weight))
