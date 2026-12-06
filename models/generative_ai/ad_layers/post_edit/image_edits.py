@@ -200,8 +200,11 @@ def background(stage, layout, arguments, tools):
               "exactly as it is, at the same position, size and angle, with a natural contact shadow on the new "
               f"surface. Light the new setting consistently with the product. {NO_TEXT}")
     subject = read_subject(stage, scene.size)
-    new = without_ghost(tools, align(qwen_edit(tools, scene, prompt), scene, subject), subject)
-    keep_product(new, shaded_like(scene, new, subject), subject).save(scene_path(stage, layout))
+    aligned = align(qwen_edit(tools, scene, prompt), scene, subject)
+    new = without_ghost(tools, aligned, subject)
+    # 제품을 다른 자리에 다시 그렸으면 그 밝기 분포는 원래 자리와 맞지 않아 원본 그대로 붙입니다.
+    product = scene if new is not aligned else shaded_like(scene, aligned, subject)
+    keep_product(new, product, subject).save(scene_path(stage, layout))
     return []
 
 
@@ -220,7 +223,9 @@ def without_ghost(tools, new: Image.Image, subject: np.ndarray) -> Image.Image:
     ghost = binary_propagation(outside & binary_dilation(core, iterations=2), mask=outside)
     if ghost.mean() < 0.003:  # 0.3% 미만은 가장자리 차이
         return new
-    hole = binary_dilation(ghost, iterations=max(1, round(0.01 * size))) & ~product
+    # 새로 그린 제품 전체와 원래 제품 자리를 함께 비웁니다. 밖으로 나온 부분만 비우면 남은 병 조각을 보고 LaMa가
+    # 다시 호박색으로 채웠습니다(12/6 세럼: Qwen이 장면을 다시 짜 작은 병 하나를 새로 그림). 원본 제품은 뒤에 붙입니다.
+    hole = binary_dilation(seen | product, iterations=max(1, round(0.01 * size)))
     return to_image(inpaint(tools.model("lama"), to_float(new), hole, size))
 
 
@@ -461,9 +466,10 @@ def composition(stage, layout, arguments, tools):
                                      "only that outer edge as the same clean, evenly lit surface as the center. Keep "
                                      f"the center unchanged. {NO_TEXT}"))
         base = to_float(canvas)
-        # Qwen 테두리가 원본 사진보다 밝아 사진이 액자처럼 보였습니다(12/6 4회차). 원본이 남은 곳에서 잰 밝기 차이를
-        # 넓게 번져 테두리까지 이어 붙입니다.
-        inside = (binary_erosion(covered, iterations=8) & (moved_subject < 0.5)).astype(np.float32)
+        # Qwen 테두리가 원본 사진보다 밝아 사진이 액자처럼 보였습니다(12/6 4회차). 큰 색은 원본과 LaMa가 이어 채운
+        # 사진을 따르고 Qwen에서는 잔결만 받습니다. 원본이 남은 곳에서만 재면 깊은 테두리까지 닿지 않아 Qwen이 그린
+        # 푸른 창틀 그늘이 남았습니다(12/6 세럼 0.85배).
+        inside = (moved_subject < 0.5).astype(np.float32)
         reach = 0.04 * max(scene.size)
         delta = np.stack([gaussian_filter((base - redrawn)[..., c] * inside, reach) for c in range(3)], axis=-1)
         redrawn = np.clip(redrawn + delta / np.maximum(gaussian_filter(inside, reach), 1e-3)[..., None], 0, 1)
