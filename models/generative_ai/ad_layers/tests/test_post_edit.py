@@ -304,3 +304,7 @@ def test_lighting_moves_light_without_redrawing_background(ad, monkeypatch):
 def test_angle_needs_original_photo(ad):
     with pytest.raises(ValueError, match="제품 사진"):
         photo_edit(ad, "image_angle", fake_tools(), viewpoint="orbit_left")
+
+
+def test_revert_to_original_before_any_edit(ad):
+    assert run.revert(ad, run.ORIGINAL)["current"] == run.ORIGINAL

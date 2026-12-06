@@ -44,6 +44,7 @@ def load_history(folder: Path) -> dict:
 
 
 def save_history(folder: Path, history: dict) -> None:
+    history_path(folder).parent.mkdir(exist_ok=True)  # 한 번도 고치지 않은 광고를 되돌릴 때도 있다
     history_path(folder).write_text(json.dumps(history, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
