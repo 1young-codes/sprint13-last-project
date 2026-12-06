@@ -236,8 +236,10 @@ def info_edge(candidates, cell, info_w, info_h, align):
 def measure(texts: list[tuple[str, str, int, float]]) -> list[float]:
     """글자 크기 1px일 때의 폭."""
     fonts = load_settings()["fonts"]
-    dummy = [{"text": "가", "font": key, "x": 0, "y": 0, "w": 10, "h": 10, "color": "#000"}
-             for key in {font for _, font, _, _ in texts}]
+    # 페이지는 넘긴 글자만 담은 폰트를 받으므로 잴 글자를 모두 넘깁니다. "가"만 넘기자 나머지 글자가 다른 폰트로 재져
+    # 본명조 제목 폭이 달라지고 색만 바꿔도 배치가 바뀌었습니다(12/7 향초).
+    dummy = [{"text": "".join(text for text, font, _, _ in texts if font == key), "font": key, "x": 0, "y": 0,
+              "w": 10, "h": 10, "color": "#000"} for key in {font for _, font, _, _ in texts}]
     with typography_page(dummy, (400, 400)) as page:
         return page.evaluate(MEASURE, [[text, fonts[font]["file"], weight, tracking]
                                        for text, font, weight, tracking in texts])
