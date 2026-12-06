@@ -539,9 +539,12 @@ def composition(stage, layout, arguments, tools):
         filled = inpaint(tools.model("lama"), to_float(canvas), hole, max(scene.size))
         weight = np.clip(gaussian_filter((~hole).astype(np.float32), 2), 0, 1)
         canvas = to_image(blend(to_float(canvas), filled, weight))
+        # "깨끗하고 고른 바닥"이라고 하면 얼음 위 고등어(12/7)에서 테두리를 매끈한 회색으로 그려 가운데 얼음만 액자처럼
+        # 남았습니다. 가운데와 같은 재질과 무늬를 이어 그리라고 합니다.
         redrawn = to_float(qwen_edit(tools, canvas, "The outer edge of this photo is a blurry, streaked fill. Redraw "
-                                     "only that outer edge as the same clean, evenly lit surface as the center. Keep "
-                                     f"the center unchanged. {NO_TEXT}"))
+                                     "only that outer edge so the surface of the center continues into it with the same "
+                                     "material, texture, pattern and lighting, as one wider photo with no visible border. "
+                                     f"Keep the center unchanged. {NO_TEXT}"))
         base = to_float(canvas)
         # 테두리의 큰 색은 원본이 남은 곳의 색을 이어 늘린 값으로 바꾸고, Qwen에서는 가는 결만 받습니다. Qwen과
         # LaMa 모두 끝으로 갈수록 푸른 그늘을 그렸고(12/6 세럼 0.85배), 한 크기로만 번지면 원본 그늘이 경계에서
