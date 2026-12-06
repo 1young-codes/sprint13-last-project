@@ -280,7 +280,13 @@ def fake_inpaint(model, image, hole, long_side):
 def test_composition_zoom_out_fills_border_and_moves_mask(ad, monkeypatch):
     from models.generative_ai.photo_retouch import cleanup
 
-    monkeypatch.setattr(cleanup, "inpaint", fake_inpaint)
+    def surface_inpaint(model, image, hole, long_side):  # LaMa는 둘레 바닥을 이어 채움
+        model.append(hole.copy())
+        out = image.copy()
+        out[hole] = [40 / 255, 30 / 255, 25 / 255]
+        return out
+
+    monkeypatch.setattr(cleanup, "inpaint", surface_inpaint)
     fake = []
     photo_edit(ad, "image_composition", fake_tools(lama=fake, qwen=FakeQwen()), zoom=0.8, position="center")
     mask = pixels(ad, "foreground.png") > 128
