@@ -422,6 +422,32 @@ def test_small_object_under_one_letter_moves_text(ad):
     assert "복잡해져" in run.needs_retext(ad, layout, ["image_props"], before)
 
 
+def test_weak_texture_is_retried_stronger(ad, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(load=lambda path: path,
+                                                              cuda=SimpleNamespace(empty_cache=lambda: None)))
+    monkeypatch.setitem(sys.modules, "models.generative_ai.fast_image_generation.moss_image_model",
+                        SimpleNamespace(encode_prompts=lambda prompts, folder: {p: p for p in prompts}))
+
+    class Moss:  # 처음에는 그대로 돌려주고, 더 세게 하면 제품을 하얗게 다시 그림
+        denoises = []
+
+        def repaint(self, image, mask, positive, negative, seed, steps, cfg, denoise):
+            self.denoises.append(denoise)
+            return image if len(self.denoises) == 1 else Image.new("RGB", image.size, (250, 250, 250))
+
+    moss = Moss()
+    monkeypatch.setitem(image_edits.LOADERS, "moss", lambda tools: moss)
+    tools = fake_tools()
+    tools.ai = FakeAI({"post_edit_texture": {"caption": "a red box with water droplets"}})
+    result = photo_edit(ad, "image_texture", tools, trait="water droplets", strength=0.6)
+    assert len(moss.denoises) == 2 and moss.denoises[1] > moss.denoises[0]
+    assert pixels(ad)[600, 400].mean() > 240  # 더 센 쪽을 씀
+    assert not any("질감이 거의" in note for note in result["notes"])
+
+
 def test_align_undoes_qwen_reframing():
     old = Image.new("RGB", (800, 1000), (40, 30, 25))
     old.paste((200, 40, 50), (250, 450, 550, 800))

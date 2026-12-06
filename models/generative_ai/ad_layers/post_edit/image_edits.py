@@ -402,16 +402,32 @@ def texture(stage, layout, arguments, tools):
     tools.free()  # 문장 인코더(약 17GB)를 올리기 전에 다른 모델을 내립니다
     files = encode_prompts([caption, ""], project_path("output_dir") / "embeddings")
     low, high = rule["texture_denoise"]
-    repainted = tools.model("moss").repaint(
-        crop.resize(work, Image.Resampling.LANCZOS), inside.resize(work), torch.load(files[caption]),
-        torch.load(files[""]), load_settings()["generation"]["seed"], rule["texture_steps"], rule["texture_cfg"],
-        low + (high - low) * (strength - 0.3) / 0.7)
-    patch = to_float(repainted.convert("RGB").resize(crop.size, Image.Resampling.LANCZOS))
+    original = to_float(crop)
+
+    def repaint(denoise):
+        out = tools.model("moss").repaint(
+            crop.resize(work, Image.Resampling.LANCZOS), inside.resize(work), torch.load(files[caption]),
+            torch.load(files[""]), load_settings()["generation"]["seed"], rule["texture_steps"], rule["texture_cfg"],
+            denoise)
+        return to_float(out.convert("RGB").resize(crop.size, Image.Resampling.LANCZOS))
+
+    def change(patch):
+        return float(np.abs(patch - original).mean(-1)[region > 0.5].mean()) if (region > 0.5).any() else 0.0
+
+    # 낮은 노이즈에서는 버블티 물방울처럼 새 결을 거의 못 그렸습니다(12/7: 제품 안 평균 차이 0.02). 한 번 더 세게 그립니다.
+    denoise = low + (high - low) * (strength - 0.3) / 0.7
+    patch = repaint(denoise)
+    notes = []
+    if change(patch) < rule["texture_min_change"]:
+        stronger = repaint(min(high, denoise + 0.15))
+        patch = max(patch, stronger, key=change)
+        if change(patch) < rule["texture_min_change"]:
+            notes.append("질감이 거의 바뀌지 않았어요. 더 뚜렷하게 원하시면 강도를 올려 다시 요청해 주세요.")
     weight = np.clip(gaussian_filter(region, 1.5), 0, 1)
     pixels = to_float(scene)
     pixels[box[1]:box[3], box[0]:box[2]] = blend(patch, pixels[box[1]:box[3], box[0]:box[2]], weight)
     to_image(pixels).save(scene_path(stage, layout))
-    return []
+    return notes
 
 
 def tone(stage, layout, arguments, tools):
