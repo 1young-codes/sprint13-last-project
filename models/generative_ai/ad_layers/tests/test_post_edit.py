@@ -375,6 +375,19 @@ def test_props_removal_inside_the_product_says_why(ad):
                    position="")
 
 
+def test_props_added_behind_the_product_leaves_no_light_rim():
+    old = Image.new("RGB", (800, 1000), (220, 200, 180))  # 밝은 베이지 배경
+    old.paste((200, 40, 50), (250, 450, 550, 800))  # 상품
+    new = old.copy()
+    new.paste((40, 20, 15), (540, 300, 760, 900))  # 상품 바로 뒤에 놓인 콜라잔
+    new.paste((200, 40, 50), (250, 450, 550, 800))
+    subject = np.zeros((1000, 800), np.float32)
+    subject[450:800, 250:550] = 1
+    kept = np.asarray(image_edits.changed_only(new, old, subject), np.float32)
+    assert np.allclose(kept[600, 552:575], [40, 20, 15], atol=6)  # 상품 둘레 띠까지 잔 색
+    assert np.allclose(kept[600, 200], [220, 200, 180], atol=3)  # 반대편 둘레는 원본
+
+
 def test_props_removal_takes_the_faint_rim_too():
     old = Image.new("RGB", (800, 1000), (90, 90, 90))
     old.paste((110, 110, 110), (20, 380, 260, 600))  # 탁자보다 조금 밝은 접시 테두리

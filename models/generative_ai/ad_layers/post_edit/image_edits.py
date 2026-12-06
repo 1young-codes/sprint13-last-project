@@ -11,8 +11,8 @@ from math import ceil, floor
 
 import numpy as np
 from PIL import Image, ImageOps
-from scipy.ndimage import (binary_dilation, binary_erosion, binary_opening, binary_propagation, gaussian_filter,
-                           gaussian_filter1d, label)
+from scipy.ndimage import (binary_dilation, binary_erosion, binary_opening, binary_propagation, distance_transform_edt,
+                           gaussian_filter, gaussian_filter1d, label)
 
 from ...photo_retouch.adjustments import apply as adjust, linear_to_srgb, luminance, srgb_to_linear, to_image
 from ...photo_retouch.fidelity import structure_map, to_lab
@@ -293,17 +293,25 @@ def changed_only(new: Image.Image, old: Image.Image, subject: np.ndarray) -> Ima
                                                              * max(old.size))))
     # 제품 둘레 밖의 굵은 변화에서 시작해, 바뀐 화소를 따라 제품 가장자리 바로 앞까지 넓힙니다. 둘레 전체를 버리면
     # 그릇 옆 젓가락이 둘레 경계에서 끊겨 두 겹으로 보였습니다(12/6 5회차). 장면이 밀린 것은 align이 먼저 맞춥니다.
-    edge = binary_dilation(product, iterations=max(1, round(0.012 * max(old.size))))
+    rim = max(1, round(0.012 * max(old.size)))
+    edge = binary_dilation(product, iterations=rim)
     grown = binary_propagation(binary_opening(diff & ~near, iterations=8), mask=diff & ~edge)
     # 지운 물건의 흐린 부분(회색 탁자 위 회색 접시 테두리)은 0.08보다 덜 바뀌어 원본 테두리만 남았습니다(12/7 비빔밥
     # 반찬 그릇). 굵은 변화에 붙은 옅은 변화를 가까운 거리 안에서만 더 받습니다.
     loose = (gaussian_filter(np.abs(a - b).mean(axis=2), 3) > 0.03) & ~edge
     reach = binary_dilation(grown, iterations=max(1, round(0.06 * max(old.size))))
     grown = binary_propagation(grown, mask=(loose & reach) | grown)
-    keep = binary_dilation(grown, iterations=10) & ~product
-    if not keep.any():
+    if not grown.any():
         return None
-    return to_image(blend(a, b, np.clip(gaussian_filter(keep.astype(np.float32), 4), 0, 1)))
+    # 새 물건이 제품 바로 뒤에 놓이면 둘레 띠에 원본 배경이 남아 하얀 테두리가 졌습니다(12/7 버거 뒤 콜라). 띠 가운데
+    # 바뀐 덩어리에 닿는 곳은 Qwen이 그린 제품 가장자리 대신 가장 가까운 새 화소로 채웁니다.
+    distance, (iy, ix) = distance_transform_edt(~grown, return_indices=True)
+    band = edge & ~product & (distance <= rim + 2)
+    a = a.copy()
+    a[band] = a[iy[band], ix[band]]
+    keep = (binary_dilation(grown, iterations=10) | band) & ~product
+    weight = np.maximum(np.clip(gaussian_filter(keep.astype(np.float32), 4), 0, 1), band)
+    return to_image(blend(a, b, weight))
 
 
 def props(stage, layout, arguments, tools):
