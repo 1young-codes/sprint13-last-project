@@ -237,7 +237,8 @@ def erase_new_writing(tools, before: Image.Image, after: Image.Image, subject: n
     if not hole.any():
         return after, []
     filled = inpaint(tools.model("lama"), to_float(after), hole, max(after.size))
-    return to_image(filled), ["새 사진에 생긴 글자 모양 무늬를 지웠어요."]
+    edge = np.clip(gaussian_filter(hole.astype(np.float32), 3), 0, 1)  # 네모 구멍 둘레가 선으로 보이지 않게
+    return to_image(blend(filled, to_float(after), np.maximum(edge, hole))), ["새 사진에 생긴 글자 모양 무늬를 지웠어요."]
 
 
 def without_ghost(tools, new: Image.Image, subject: np.ndarray) -> Image.Image:
