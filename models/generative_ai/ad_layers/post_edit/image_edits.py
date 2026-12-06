@@ -200,8 +200,20 @@ def background(stage, layout, arguments, tools):
               "exactly as it is, at the same position, size and angle, with a natural contact shadow on the new "
               f"surface. Light the new setting consistently with the product. {NO_TEXT}")
     subject = read_subject(stage, scene.size)
-    keep_product(align(qwen_edit(tools, scene, prompt), scene, subject), scene, subject).save(scene_path(stage, layout))
+    new = align(qwen_edit(tools, scene, prompt), scene, subject)
+    keep_product(new, shaded_like(scene, new, subject), subject).save(scene_path(stage, layout))
     return []
+
+
+def shaded_like(old: Image.Image, new: Image.Image, subject: np.ndarray) -> Image.Image:
+    """원래 제품에 Qwen이 새 배경에 맞춰 다시 그린 제품의 큰 밝기 분포만 옮깁니다(배율 0.75~1.35). 원본 제품을 그대로
+    붙이면 어두운 카페 조명 그대로라 밝은 창가 배경 위에서 오려 붙인 것처럼 보였습니다(12/6 라테)."""
+    inside = subject > 0.5
+    keep = binary_erosion(inside, iterations=max(1, round(0.006 * max(old.size)))).astype(np.float32)
+    before, after = srgb_to_linear(to_float(old)), srgb_to_linear(to_float(new))
+    sigma = 0.03 * max(old.size)
+    ratio = gaussian_filter(luminance(after) * keep, sigma) / np.maximum(gaussian_filter(luminance(before) * keep, sigma), 1e-4)
+    return to_image(linear_to_srgb(np.clip(before * np.clip(ratio, 0.75, 1.35)[..., None], 0, 1)))
 
 
 def changed_only(new: Image.Image, old: Image.Image, subject: np.ndarray) -> Image.Image | None:

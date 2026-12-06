@@ -246,10 +246,19 @@ def pixels(folder, name="scene.png"):
 
 def test_background_keeps_product_and_leaves_text_layers_alone(ad):
     texts = {path.name: path.read_bytes() for path in ad.glob("text_*.png")}
-    photo_edit(ad, "image_background", fake_tools(qwen=FakeQwen()), scene="a sunny beach")
+    class Bright(FakeQwen):  # 새 배경에 맞춰 상품을 조금 밝게 다시 그림
+        def edit(self, image, prompt, seed, steps, size=None):
+            out = super().edit(image, prompt, seed, steps, size)
+            k = out.width / 800
+            out.paste((230, 46, 58), tuple(round(v * k) for v in (250, 450, 550, 800)))
+            return out
+
+    photo_edit(ad, "image_background", fake_tools(qwen=Bright()), scene="a sunny beach")
     scene, after = pixels(ad), run.version_folder(ad, "v1")
 
-    assert np.allclose(scene[500:780, 270:530], [200, 40, 50], atol=2)  # 상품 화소는 원본 그대로
+    middle = scene[560:720, 330:470].reshape(-1, 3)
+    assert middle.std(axis=0).max() < 1.5 and 205 < middle[:, 0].mean() < 235  # 상품은 원본 화소를 밝기만 맞춰 씀
+    assert abs(middle[:, 1].mean() / middle[:, 0].mean() - 40 / 200) < 0.02  # 색 비율은 그대로
     assert np.allclose(scene[50, 50], [20, 60, 200], atol=2)  # 배경만 새로
     assert {path.name: path.read_bytes() for path in after.glob("text_*.png")} == texts  # 글자는 그대로
 
