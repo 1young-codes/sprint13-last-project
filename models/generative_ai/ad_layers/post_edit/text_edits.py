@@ -231,11 +231,19 @@ def under_ink(line: dict, pixels: np.ndarray) -> np.ndarray:
 
 def recolor(line: dict, color: str, pixels: np.ndarray) -> str:
     """글자 밑 사진과 대비가 3 미만이면 밝기만 옮기고, 4.5 미만이면 은은한 그림자를 더합니다. 실제로 쓴 색을 돌려줍니다."""
-    under = under_ink(line, pixels)
-    color = keep_hue_legible(color, under, 3.0)
+    return recolor_lines([line], color, pixels)
+
+
+def recolor_lines(lines: list[dict], color: str, pixels: np.ndarray) -> str:
+    """여러 줄을 한 색으로 맞춥니다. 줄마다 따로 맞추자 흰 제목이 윗줄은 회색, 아랫줄은 검정이 되었습니다(12/7 향초).
+    색은 모든 줄 밑 사진을 함께 보고 정하고, 그림자는 줄마다 정합니다."""
+    color = keep_hue_legible(color, np.concatenate([under_ink(line, pixels) for line in lines]), 3.0)
     lightness = color_lightness(rgb_of(color))
-    if under.size and ink_contrast(lightness, under) < 4.5:
-        line["shadow"] = SHADOW["light" if lightness > 0.5 else "dark"]
+    for line in lines:
+        under = under_ink(line, pixels)
+        line["color"] = color
+        if under.size and ink_contrast(lightness, under) < 4.5:
+            line["shadow"] = SHADOW["light" if lightness > 0.5 else "dark"]
     return color
 
 
@@ -264,9 +272,8 @@ def apply_overrides(layout: dict, stage, base, subject: np.ndarray) -> list[str]
             line["x"] = {"left": x0, "right": x1 - line["w"]}.get(o["align"], round((x0 + x1 - line["w"]) / 2))
             line["align"] = o["align"]
     for role, color in o["color"].items():
-        for line in lines_of(texts, role):
-            line["color"] = recolor(line, photo_tuned(color, pixels), pixels)
-            notes.append(shift_note(color, line["color"]))
+        if lines := lines_of(texts, role):
+            notes.append(shift_note(color, recolor_lines(lines, photo_tuned(color, pixels), pixels)))
     if o["emphasis"]:
         phrase, color = o["emphasis"]["phrase"], photo_tuned(o["emphasis"]["color"], pixels)
         holder = next((line for line in lines_of(texts, "headline") if phrase in line["text"]), None)

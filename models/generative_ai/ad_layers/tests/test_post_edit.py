@@ -456,6 +456,16 @@ def test_revert_to_original_before_any_edit(ad):
     assert run.revert(ad, run.ORIGINAL)["current"] == run.ORIGINAL
 
 
+def test_two_line_headline_gets_one_color():
+    from models.generative_ai.ad_layers.post_edit.text_edits import recolor_lines
+
+    pixels = np.full((400, 400, 3), 235, np.uint8)  # 밝은 벽
+    pixels[200:] = 150  # 아랫줄 밑은 조금 어두운 소파
+    lines = [{"x": 20, "y": 40, "w": 360, "h": 100}, {"x": 20, "y": 240, "w": 360, "h": 100}]
+    used = recolor_lines(lines, "#FFFFFF", pixels)
+    assert lines[0]["color"] == lines[1]["color"] == used != "#FFFFFF"
+
+
 def test_legible_color_keeps_red_saturated():
     import colorsys
 
