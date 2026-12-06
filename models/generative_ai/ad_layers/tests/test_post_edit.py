@@ -535,10 +535,10 @@ def test_calm_streaks_drops_stripes_only_on_smooth_ground():
     stripes = np.zeros((200, 200, 3), np.float32)
     stripes[:, ::8] = 0.05  # 띠를 따라 길게 이어진 세로 줄
     smooth = np.zeros_like(stripes)
-    calmed = image_edits.calm_streaks(stripes, smooth, hole, covered, inside, 200)
+    calmed = image_edits.calm_streaks(stripes, smooth, hole, inside, 200)
     assert np.abs(calmed[:, :40].mean(0)).max() < 0.2 * np.abs(stripes[:, :40].mean(0)).max()
-    planks = image_edits.calm_streaks(stripes, stripes, hole, covered, inside, 200)  # 원본도 세로 결(나무판)
-    assert np.allclose(planks, stripes)
+    planks = image_edits.calm_streaks(stripes, stripes, hole, inside, 200)  # 원본도 세로 결(나무판)
+    assert np.allclose(planks, stripes, atol=1e-3)
 
 
 def test_background_keeps_redrawn_rim_when_product_matches(ad, monkeypatch):

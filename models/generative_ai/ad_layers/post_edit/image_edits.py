@@ -508,7 +508,7 @@ def composition(stage, layout, arguments, tools):
         fine = 0.008 * max(scene.size)
         detail = redrawn - np.stack([gaussian_filter(redrawn[..., c], fine) for c in range(3)], axis=-1)
         own = base - np.stack([gaussian_filter(base[..., c], fine) for c in range(3)], axis=-1)
-        detail = calm_streaks(detail, own, hole, covered, inside > 0, max(scene.size))
+        detail = calm_streaks(detail, own, hole, inside > 0, max(scene.size))
         redrawn = np.clip(extend(base, inside, max(scene.size)) + detail, 0, 1)
         weight = np.clip(gaussian_filter(binary_dilation(hole, iterations=8).astype(np.float32), 6), 0, 1)
         canvas = to_image(blend(redrawn, base, weight))
@@ -517,25 +517,21 @@ def composition(stage, layout, arguments, tools):
     return notes
 
 
-def calm_streaks(detail, own, hole, covered, inside, size):
-    """테두리 띠를 따라 길게 이어진 결(줄무늬)은 원본 바탕에 있는 만큼만 남깁니다. 매끈한 바탕의 좌우 띠에 Qwen이
-    16화소 간격 세로 줄을 그렸습니다(12/7 버블티 0.85배: 열 평균 흔들림 2.3, 원본 0.4). 알갱이 같은 짧은 결은 둡니다."""
+def calm_streaks(detail, own, hole, inside, size):
+    """테두리 띠에서 세로나 가로로 길게 이어진 결(줄무늬)은 원본 바탕에 있는 만큼만 남깁니다. 매끈한 바탕에 Qwen이
+    8~16화소 간격 세로 줄을 좌우 띠와 아래 띠 모두에 그렸습니다(12/7 버블티 0.85배: 열 평균 흔들림 2.3, 원본 0.4).
+    알갱이 같은 짧은 결은 둡니다."""
     # 경계 바로 옆은 흐림이 구멍 속 줄무늬를 끌어와 원본 결로 잘못 잽니다. 조금 안쪽에서 잽니다.
     near = (binary_erosion(inside, iterations=max(1, round(0.025 * size)), border_value=1)
             & binary_dilation(hole, iterations=max(1, round(0.085 * size))))
-    columns = np.nonzero(covered.any(0))[0]
-    if not near.any() or not columns.size:
+    if not near.any() or not hole.any():
         return detail
-    xs = np.arange(hole.shape[1])[None, :]
-    side = hole & ((xs < columns[0] + 8) | (xs > columns[-1] - 8))
     detail = detail.copy()
-    for axis, part in ((0, side), (1, hole & ~side)):  # 좌우 띠는 세로로, 위아래 띠는 가로로 이어진 결
-        if not part.any():
-            continue
+    for axis in (0, 1):
         long = gaussian_filter1d(detail, 0.05 * size, axis=axis)
         allowed = np.sqrt(np.mean(gaussian_filter1d(own, 0.05 * size, axis=axis)[near] ** 2))
-        keep = min(1.0, allowed / max(float(np.sqrt(np.mean(long[part] ** 2))), 1e-6))
-        detail[part] -= long[part] * (1 - keep)
+        keep = min(1.0, allowed / max(float(np.sqrt(np.mean(long[hole] ** 2))), 1e-6))
+        detail[hole] -= long[hole] * (1 - keep)
     return detail
 
 
