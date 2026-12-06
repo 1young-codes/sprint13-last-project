@@ -318,7 +318,10 @@ def test_composition_zoom_out_fills_border_and_moves_mask(ad, monkeypatch):
     assert np.allclose(border, middle, atol=3) and len(fake) == 1  # 다시 그린 테두리를 원본 바닥 밝기에 맞춤
     assert not fake[0][500, 400]  # 사진 가운데는 다시 그리지 않음
     photo_edit(ad, "image_composition", fake_tools(lama=fake, qwen=FakeQwen()), zoom=1.6, position="keep")
-    with pytest.raises(ValueError, match="잘려요"):  # 더 키워 위로 올리면 제품 윗부분이 잘리므로 하지 않습니다
+    photo_edit(ad, "image_composition", fake_tools(lama=fake, qwen=FakeQwen()), zoom=1.6, position="top")
+    x0, y0, x1, y1 = image_edits.bbox(pixels(ad, "foreground.png") > 128)
+    assert y0 >= 0 and y1 <= 1000 and (y1 - y0) == pytest.approx(350 * 0.8 * 1.6 * 1.6, abs=4)  # 잘리지 않을 만큼만 위로
+    with pytest.raises(ValueError, match="잘려요"):  # 화면보다 커지면 하지 않습니다
         photo_edit(ad, "image_composition", fake_tools(lama=fake, qwen=FakeQwen()), zoom=1.6, position="top")
 
 
@@ -394,6 +397,18 @@ def test_angle_redraws_photo_and_retexts(ad, monkeypatch):
     assert "45-degree" in qwen.prompts[0]
     assert np.allclose(pixels(ad)[10, 10], [20, 60, 200], atol=2)  # 사진 전체를 새로 찍음
     assert (pixels(ad, "foreground.png")[500, 300] > 128) and (pixels(ad, "foreground.png")[750, 400] < 128)
+
+
+def test_angle_without_title_room_zooms_out_once(ad, monkeypatch):
+    from models.generative_ai.photo_retouch import cleanup, product_mask
+
+    monkeypatch.setattr(cleanup, "inpaint", fake_inpaint)
+    found = np.zeros((1000, 800), np.float32)
+    found[30:990, 30:770] = 1  # 새 시점에서 제품이 화면을 거의 다 채움
+    monkeypatch.setattr(product_mask, "product_mask", lambda model, image: found)
+    result = photo_edit(ad, "image_angle", fake_tools(qwen=FakeQwen(), mask=object(), lama=[]), viewpoint="top_down")
+    assert any("조금 줄였어요" in note for note in result["notes"])
+    assert pixels(ad, "foreground.png")[15, 400] < 128  # 줄인 뒤 위쪽에 빈 자리
 
 
 def test_revert_to_original_before_any_edit(ad):

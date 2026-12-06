@@ -2,11 +2,12 @@
 
 제품을 바꾸지 않는 분기(배경, 소품, 그림자)는 생성 뒤 원래 제품 화소를 마스크로 다시 붙여 제품이 그대로 남습니다.
 사진이 바뀐 뒤 글자가 제품을 가리게 되면 run.apply_plan이 글자를 서체 체계로 다시 앉힙니다.
-그래픽 카드에는 모델을 한 번에 하나만 올립니다(L4 24GB). Tools.model()이 앞 모델을 내리고 다음 모델을 올립니다.
+그래픽 카드에는 큰 모델을 한 번에 하나만 올립니다(L4 24GB). 작은 모델(제품 찾기, LaMa)은 큰 모델과 함께 둡니다.
 색감 분기만 그래픽 카드 없이 돕니다.
 """
 
 import gc
+from math import ceil, floor
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -507,6 +508,12 @@ def composition(stage, layout, arguments, tools):
         top = round(-y0 * zoom)
     elif touch["bottom"]:
         top = round(height - y1 * zoom)
+    # 고른 쪽으로 옮기되 제품이 화면 안에 다 들어오는 데까지만 옮깁니다. 키 큰 제품을 "아래"로 두면 가운데를
+    # 65% 높이에 두어 아래가 잘린다며 거절했습니다(12/7 비빔밥 탑뷰를 줄여 제목 자리를 만들 때).
+    if not (touch["left"] or touch["right"]) and (x1 - x0) * zoom <= width:
+        left = min(max(left, ceil(-x0 * zoom)), floor(width - x1 * zoom))
+    if not (touch["top"] or touch["bottom"]) and (y1 - y0) * zoom <= height:
+        top = min(max(top, ceil(-y0 * zoom)), floor(height - y1 * zoom))
     if any(touch.values()):
         sides = "·".join(name for key, name in (("top", "위"), ("bottom", "아래"), ("left", "왼쪽"), ("right", "오른쪽"))
                          if touch[key])
@@ -600,8 +607,10 @@ def angle(stage, layout, arguments, tools):
         raise ValueError(f"고를 수 있는 각도가 아니에요: {', '.join(view['label'] for view in views.values())}")
     view = views[arguments["viewpoint"]]
     scene = read_scene(stage, layout)
+    # 크기를 말하지 않으면 탑뷰에서 돌솥이 화면을 다 채워 제목 자리가 없었습니다(12/7 비빔밥).
     new = qwen_edit(tools, scene, f"{view['prompt']} Keep the same product, the same props, the same surface and "
-                                  f"the same lighting. {NO_TEXT}")
+                                  "the same lighting. Keep the product about the same size in the frame as now, "
+                                  f"with the same amount of empty space around it. {NO_TEXT}")
     from ...photo_retouch.product_mask import product_mask
 
     new.save(scene_path(stage, layout))

@@ -111,7 +111,18 @@ def apply_plan(folder: Path, steps: list[dict], tools: Tools | None = None, requ
         branches = [step["branch"] for step in steps]
         layers = {load_branches()[branch]["layer"] for branch in branches}
         if layers == {"image"} and (reason := needs_retext(stage, layout, branches, before)) is not None:
-            notes += [reason, *retext(stage, layout)] if reason else retext(stage, layout)
+            try:
+                notes += [reason, *retext(stage, layout)] if reason else retext(stage, layout)
+            except ValueError as no_room:
+                if "image_angle" not in branches:
+                    raise
+                # 새 시점 사진에 제목 자리가 없으면 2분 걸린 사진을 버리지 않고 한 번 줄여 위쪽에 자리를 만듭니다(12/7
+                # 비빔밥 탑뷰). 가운데로 줄이면 위아래로 나뉘어 제목이 들어갈 만큼 비지 않았습니다.
+                try:
+                    notes += IMAGE_EDITS["image_composition"](stage, layout, {"zoom": 0.75, "position": "bottom"}, tools)
+                except ValueError:
+                    raise no_room from None
+                notes += ["새 시점 사진에 제목 자리가 없어 사진을 조금 줄였어요.", *retext(stage, layout)]
         compose(layout, stage).save(stage / "ad.png")
         save_layout(layout, stage)
         stage.rename(folder / "edits" / new_id)
