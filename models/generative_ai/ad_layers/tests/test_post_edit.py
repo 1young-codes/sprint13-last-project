@@ -321,7 +321,7 @@ def test_composition_zoom_out_fills_border_and_moves_mask(ad, monkeypatch):
     photo_edit(ad, "image_composition", fake_tools(lama=fake, qwen=FakeQwen()), zoom=1.6, position="top")
     x0, y0, x1, y1 = image_edits.bbox(pixels(ad, "foreground.png") > 128)
     assert y0 >= 0 and y1 <= 1000 and (y1 - y0) == pytest.approx(350 * 0.8 * 1.6 * 1.6, abs=4)  # 잘리지 않을 만큼만 위로
-    with pytest.raises(ValueError, match="잘려요"):  # 화면보다 커지면 하지 않습니다
+    with pytest.raises(ValueError, match="잘려요.*배까지"):  # 화면보다 커지면 하지 않고 얼마까지 되는지 알립니다
         photo_edit(ad, "image_composition", fake_tools(lama=fake, qwen=FakeQwen()), zoom=1.6, position="top")
 
 

@@ -542,7 +542,9 @@ def composition(stage, layout, arguments, tools):
         notes.append(f"제품이 사진 {sides} 끝에 걸쳐 있어 그 끝은 화면 끝에 붙여 두었어요.")
     if not ((touch["left"] or 0 <= left + x0 * zoom) and (touch["right"] or left + x1 * zoom <= width)
             and (touch["top"] or 0 <= top + y0 * zoom) and (touch["bottom"] or top + y1 * zoom <= height)):
-        raise ValueError("제품이 사진 밖으로 잘려요. 덜 키우거나 다른 위치를 골라 주세요")
+        most = floor(min(width / max(x1 - x0, 1), height / max(y1 - y0, 1)) * 20) / 20
+        hint = f" 이 사진은 {most:.2f}배까지 키울 수 있어요." if 1 < most < zoom else ""
+        raise ValueError(f"제품이 사진 밖으로 잘려요. 덜 키우거나 다른 위치를 골라 주세요.{hint}")
 
     def moved(image, fill):
         canvas = Image.new(image.mode, (width, height), fill)
