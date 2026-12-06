@@ -334,6 +334,7 @@ def composition(stage, layout, arguments, tools):
 
     canvas = moved(scene, (128, 128, 128))
     covered = np.asarray(moved(Image.new("L", scene.size, 255), 0)) > 128
+    moved_subject = np.asarray(moved(Image.fromarray((subject * 255).astype(np.uint8)), 0), np.float32) / 255
     if not covered.all():
         from ...photo_retouch.cleanup import inpaint
 
@@ -341,13 +342,20 @@ def composition(stage, layout, arguments, tools):
         filled = inpaint(tools.model("lama"), to_float(canvas), hole, max(scene.size))
         weight = np.clip(gaussian_filter((~hole).astype(np.float32), 2), 0, 1)
         canvas = to_image(blend(to_float(canvas), filled, weight))
-        redrawn = qwen_edit(tools, canvas, "The outer edge of this photo is a blurry, streaked fill. Redraw only "
-                            "that outer edge as the same clean, evenly lit surface as the center. Keep the center "
-                            f"unchanged. {NO_TEXT}")
+        redrawn = to_float(qwen_edit(tools, canvas, "The outer edge of this photo is a blurry, streaked fill. Redraw "
+                                     "only that outer edge as the same clean, evenly lit surface as the center. Keep "
+                                     f"the center unchanged. {NO_TEXT}"))
+        base = to_float(canvas)
+        # Qwen 테두리가 원본 사진보다 밝아 사진이 액자처럼 보였습니다(12/6 4회차). 원본이 남은 곳에서 잰 밝기 차이를
+        # 넓게 번져 테두리까지 이어 붙입니다.
+        inside = (binary_erosion(covered, iterations=8) & (moved_subject < 0.5)).astype(np.float32)
+        reach = 0.04 * max(scene.size)
+        delta = np.stack([gaussian_filter((base - redrawn)[..., c] * inside, reach) for c in range(3)], axis=-1)
+        redrawn = np.clip(redrawn + delta / np.maximum(gaussian_filter(inside, reach), 1e-3)[..., None], 0, 1)
         weight = np.clip(gaussian_filter(binary_dilation(hole, iterations=8).astype(np.float32), 6), 0, 1)
-        canvas = to_image(blend(to_float(redrawn), to_float(canvas), weight))
+        canvas = to_image(blend(redrawn, base, weight))
     canvas.save(scene_path(stage, layout))
-    save_subject(stage, np.asarray(moved(Image.fromarray((subject * 255).astype(np.uint8)), 0), np.float32) / 255)
+    save_subject(stage, moved_subject)
     return []
 
 

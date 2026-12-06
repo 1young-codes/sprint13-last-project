@@ -22,12 +22,13 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 from PIL import Image
+from scipy.ndimage import gaussian_filter
 
 from ..layers import PROJECT_ROOT, compose, load_layout, save_layout
 from ..typeset import subject_mask
 from .image_edits import EDITS as IMAGE_EDITS, Tools
 from .router import load_branches
-from .text_edits import EDITS as TEXT_EDITS, collides, contrast_of, lines_of, retext, under_ink
+from .text_edits import EDITS as TEXT_EDITS, collides, contrast_of, ink_box, lines_of, retext, under_ink
 
 ORIGINAL = "original"
 EDITS = IMAGE_EDITS | TEXT_EDITS
@@ -53,7 +54,13 @@ def version_folder(folder: Path, version: str) -> Path:
     return folder if version == ORIGINAL else folder / "edits" / version
 
 
-def needs_retext(stage: Path, layout: dict, branches: list[str]) -> str | None:
+def busy(pixels: np.ndarray) -> np.ndarray:
+    """윤곽이 있는 화소(물건 가장자리, 나뭇결). 민무늬 바닥은 거의 0입니다."""
+    gy, gx = np.gradient(gaussian_filter(pixels.mean(axis=2) / 255, 1.5))
+    return np.hypot(gx, gy) > 0.02
+
+
+def needs_retext(stage: Path, layout: dict, branches: list[str], before: np.ndarray | None = None) -> str | None:
     """사진만 고친 뒤 글자를 다시 앉혀야 하면 사장님께 알릴 말(없으면 "")을, 아니면 None을 돌려줍니다.
     새 시점으로 다시 만들었거나, 글자가 바뀐 제품을
     가리거나, 바뀐 사진 위에서 글자 대비가 3 미만일 때입니다(배경을 나무 탁자로 바꾸자 판매 정보가 묻혔음).
@@ -66,6 +73,12 @@ def needs_retext(stage: Path, layout: dict, branches: list[str]) -> str | None:
     if collides(lines, subject_mask(stage, layout), []):
         return "바뀐 사진에서 글자가 제품을 가려 글자 자리를 다시 맞췄어요."
     pixels = np.asarray(compose(layout | {"texts": []}, stage).convert("RGB"))
+    if before is not None and before.shape == pixels.shape:  # 맥주잔이 제목 밑으로 들어왔음(12/6 4회차)
+        old, new = busy(before), busy(pixels)
+        for line in lines:
+            x0, y0, x1, y1 = ink_box(line)
+            if new[y0:y1, x0:x1].mean() - old[y0:y1, x0:x1].mean() > 0.03:
+                return "바뀐 사진에서 새 물건이 글자 밑으로 들어와 글자 자리를 다시 맞췄어요."
     if any(contrast_of(line["color"], under_ink(line, pixels)) < 3 for line in lines):
         return "바뀐 사진에서 글자가 잘 안 읽혀 글자 자리와 색을 다시 맞췄어요."
     return None
@@ -86,11 +99,12 @@ def apply_plan(folder: Path, steps: list[dict], tools: Tools | None = None, requ
         stage = Path(temporary) / new_id
         shutil.copytree(source, stage, ignore=shutil.ignore_patterns("edits"))
         layout = load_layout(stage)
+        before = np.asarray(compose(layout | {"texts": []}, stage).convert("RGB"))
         for step in steps:
             notes += EDITS[step["branch"]](stage, layout, step["arguments"], tools) or []
         branches = [step["branch"] for step in steps]
         layers = {load_branches()[branch]["layer"] for branch in branches}
-        if layers == {"image"} and (reason := needs_retext(stage, layout, branches)) is not None:
+        if layers == {"image"} and (reason := needs_retext(stage, layout, branches, before)) is not None:
             notes += [reason, *retext(stage, layout)] if reason else retext(stage, layout)
         compose(layout, stage).save(stage / "ad.png")
         save_layout(layout, stage)

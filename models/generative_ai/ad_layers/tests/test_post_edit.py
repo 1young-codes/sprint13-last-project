@@ -278,7 +278,8 @@ def test_composition_zoom_out_fills_border_and_moves_mask(ad, monkeypatch):
 
     assert (x1 - x0) == pytest.approx(300 * 0.8, abs=3)  # 제품이 작아지고
     assert abs((x0 + x1) / 2 - 400) < 3 and abs((y0 + y1) / 2 - 500) < 3  # 가운데로
-    assert np.allclose(pixels(ad)[5, 5], [20, 60, 200], atol=2) and len(fake) == 1  # 드러난 테두리만 채움
+    border, middle = pixels(ad)[5, 5], pixels(ad)[500, 150]
+    assert np.allclose(border, middle, atol=3) and len(fake) == 1  # 다시 그린 테두리를 원본 바닥 밝기에 맞춤
     assert not fake[0][500, 400]  # 사진 가운데는 다시 그리지 않음
     photo_edit(ad, "image_composition", fake_tools(lama=fake, qwen=FakeQwen()), zoom=1.6, position="keep")
     with pytest.raises(ValueError, match="잘려요"):  # 더 키워 위로 올리면 제품 윗부분이 잘리므로 하지 않습니다
@@ -346,3 +347,16 @@ def test_legible_color_keeps_red_saturated():
     _, _, saturation = colorsys.rgb_to_hls(*(rgb_of(shade) / 255))
     assert contrast_of(shade, tan) >= 3.0 and saturation > 0.5  # 대비는 맞추되 갈색(낮은 채도)이 되지 않음
     assert (rgb_of("rgba(14,12,9,0.92)") == [14, 12, 9]).all()
+
+
+def test_new_object_under_text_moves_text(ad):
+    layout = run.load_layout(ad)
+    before = np.asarray(run.compose(layout | {"texts": []}, ad).convert("RGB"))
+    head = text_edits.lines_of(layout["texts"], "headline")[0]
+    scene = Image.open(ad / "scene.png")
+    for x in range(head["x"], head["x"] + head["w"], 12):  # 줄무늬 물건이 제목 밑으로 들어옴
+        scene.paste((75, 60, 50), (x, head["y"], x + 5, head["y"] + head["h"]))
+    scene.save(ad / "scene.png")
+    assert "새 물건" in run.needs_retext(ad, layout, ["image_props"], before)
+    assert run.needs_retext(ad, layout, ["image_props"], np.asarray(run.compose(layout | {"texts": []}, ad)
+                                                                     .convert("RGB"))) is None
