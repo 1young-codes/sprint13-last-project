@@ -193,6 +193,15 @@ def test_add_and_remove_text_lines(ad):
         edit(ad, "text_add_remove", action="remove", role="headline", text="", position="")
 
 
+def test_added_text_sits_beside_the_price(ad):
+    edit(ad, "text_add_remove", action="add", role="", text="무료배송", position="next_to_price")
+    texts = current(ad)["texts"]
+    x0, y0, x1, y1 = text_edits.bounds(text_edits.lines_of(texts, "extra_1"))
+    px0, py0, px1, py1 = text_edits.bounds(text_edits.lines_of(texts, "price"))
+    gap = np.hypot(max(px0 - x1, 0, x0 - px1), max(py0 - y1, 0, y0 - py1))
+    assert gap <= y1 - y0  # 가격 상자에 붙어 있음(오른쪽에 자리가 없으면 바로 위·아래)
+
+
 def test_line_break_follows_owner_and_bad_requests_make_no_version(ad):
     edit(ad, "text_break_align", role="headline", first_line="오후 커피와", align="left")
     lines = [line for line in headline_lines(current(ad)) if line["role"] != "lead"]

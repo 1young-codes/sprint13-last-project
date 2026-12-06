@@ -121,15 +121,16 @@ def resize(texts: list[dict], layout: dict, subject: np.ndarray, role: str, fact
     return "제품이나 다른 글자를 가려서 크기를 바꾸지 못했어요."
 
 
-def free_spot(base, subject: np.ndarray, taken: list[dict], w: int, h: int, position: str) -> tuple[int, int] | None:
-    """제품, 결이 센 곳, 다른 글자를 피한 w×h 자리의 왼쪽 위. 말한 위치에 가장 가까운 곳을 고릅니다."""
+def free_spot(base, subject: np.ndarray, taken: list[dict], w: int, h: int,
+              position: str | tuple[float, float]) -> tuple[int, int] | None:
+    """제품, 결이 센 곳, 다른 글자를 피한 w×h 자리의 왼쪽 위. 말한 위치(PLACES 키 또는 화면 비율 점)에 가장 가까운 곳."""
     rule = load_settings()["type"]
     width, height = base.size
     blocked_text = np.zeros_like(subject)
     for line in taken:
         x0, y0, x1, y1 = ink_box(line)
         blocked_text[max(0, y0):y1, max(0, x0):x1] = True
-    px, py, _ = PLACES[position]
+    px, py = position if isinstance(position, tuple) else PLACES[position][:2]
     margin = rule["margin"] * min(width, height)
     for relax in (1, 1.6, 2.5, 1000):
         blocked, _, cell = free_grid(base, subject | blocked_text, rule | {"busy": rule["busy"] * relax})
@@ -156,7 +157,16 @@ def place(texts: list[dict], base, subject: np.ndarray, lines: list[dict], posit
     smallest = load_settings()["type"]["info_min"] * min(base.size)
     while True:
         x0, y0, x1, y1 = bounds(lines)
-        spot = free_spot(base, subject, others, x1 - x0, y1 - y0, position or DEFAULT_PLACE)
+        target = position or DEFAULT_PLACE
+        if target.startswith("next_to_"):  # "가격 옆에": 그 글자 바로 오른쪽에서 가장 가까운 빈 자리(12/7 과일)
+            anchor = lines_of(texts, target.removeprefix("next_to_"))
+            if anchor:
+                ax0, ay0, ax1, ay1 = bounds(anchor)
+                gap = 0.3 * (ay1 - ay0)
+                target = ((ax1 + gap + (x1 - x0) / 2) / base.width, (ay0 + ay1) / 2 / base.height)
+            else:
+                target = DEFAULT_PLACE
+        spot = free_spot(base, subject, others, x1 - x0, y1 - y0, target)
         if spot is not None:
             break
         if not shrink or max(line["max_font_size"] for line in lines) * 0.85 < smallest:
