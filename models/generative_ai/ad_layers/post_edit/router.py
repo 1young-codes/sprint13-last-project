@@ -157,6 +157,27 @@ def branch_card(key: str, dynamic: dict) -> dict:
             "arguments": branch["arguments"], "choices": choices}
 
 
+NUMBER_ARGUMENTS = {"zoom", "strength", "scale", "brightness", "warmth", "saturation", "contrast"}
+
+
+def numbers(arguments):
+    """언어모델이 배율을 "1.2"처럼 글자로 줄 때가 있어 실행기가 "크기 배율을 알 수 없어요"로 멈췄습니다(12/7 향초
+    가격 크기). 숫자 인자의 숫자 모양 글자는 숫자로 바꿉니다. 넣을 문구 "2024" 같은 글자 인자는 그대로 둡니다."""
+    if not isinstance(arguments, dict):
+        return arguments
+    fixed = {}
+    for name, value in arguments.items():
+        if name in NUMBER_ARGUMENTS and isinstance(value, str):
+            try:
+                number = float(value.strip())
+            except ValueError:
+                number = None
+            if number is not None and math.isfinite(number):
+                value = int(number) if number.is_integer() and "." not in value else number
+        fixed[name] = value
+    return fixed
+
+
 def valid_arguments(card: dict, arguments) -> bool:
     if not isinstance(arguments, dict) or arguments.keys() != card["arguments"].keys():
         return False
@@ -197,6 +218,7 @@ def plan_parts(ai, retriever: Retriever, folder: Path, parts: list[dict]) -> dic
         i = step.get("part") if isinstance(step, dict) else None
         if type(i) is not int or not 0 <= i < len(texts) or i in done:
             continue
+        step["arguments"] = numbers(step.get("arguments"))
         card = next((card for card in cards[i] if card["key"] == step.get("branch")), None)
         if card is None or not valid_arguments(card, step.get("arguments")):
             continue  # 깨진 답은 아래에서 되묻기로 돌립니다

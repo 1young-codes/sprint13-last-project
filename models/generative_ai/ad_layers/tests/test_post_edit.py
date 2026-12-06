@@ -84,6 +84,15 @@ def test_plan_orders_photo_before_text_and_asks_back_on_broken_answer(poster):
     assert size_card["choices"]["role"] == ["headline", "product_name", "price", "all"]
 
 
+def test_plan_turns_number_text_into_numbers(poster):
+    ai = FakeAI({"post_edit_select": {
+        "steps": [{"part": 0, "branch": "text_size", "arguments": {"role": "price", "scale": "1.2"}, "summary": "키움"}]}})
+    result = router.plan_parts(ai, router.Retriever(token_embed), poster, [{"text": "가격 크게", "branches": ["text_size"]}])
+
+    assert result["steps"][0]["arguments"] == {"role": "price", "scale": 1.2}
+    assert router.numbers({"text": "2024", "warmth": "2"}) == {"text": "2024", "warmth": 2}
+
+
 def test_answered_question_uses_only_the_chosen_branch(poster):
     ai = FakeAI({"post_edit_select": {
         "steps": [{"part": 0, "branch": "text_font", "arguments": {"tone": "elegant"}, "summary": "명조체로 바꿉니다"}]}})
