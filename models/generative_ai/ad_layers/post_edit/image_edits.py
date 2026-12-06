@@ -326,6 +326,12 @@ def props(stage, layout, arguments, tools):
         notes.append("제품과 함께 잡혀 있던 물건이라 제품 표시에서도 뺐어요.")
     new = changed_only(edited, scene, subject)
     if new is None:
+        changed = gaussian_filter(np.abs(to_float(edited) - to_float(scene)).mean(axis=2), 3) > 0.08
+        if arguments["action"] != "add" and changed[subject > 0.5].mean() > 0.03:
+            # 과일 그릇 앞 딸기 두 알이 그릇과 한 덩어리로 제품에 잡혀, 지운 자리를 제품으로 되돌렸습니다(12/7).
+            # "더 자세히 알려 달라"는 말은 원인과 달랐습니다.
+            raise ValueError("지우려는 물건이 제품과 한 덩어리로 잡혀 있어 제품을 지키느라 지우지 못했어요. "
+                             "'제품 모양' 수정으로 요청해 주세요")
         raise ValueError("소품을 바꾸지 못했어요. 무엇을 어디에 둘지 조금 더 자세히 알려 주세요")
     new, erased = erase_new_writing(tools, scene, new, subject)
     keep_product(new, scene, subject).save(scene_path(stage, layout))

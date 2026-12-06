@@ -363,6 +363,18 @@ def test_props_removal_drops_a_side_piece_of_the_product_mask(ad):
     assert any("제품 표시에서도" in note for note in result["notes"])
 
 
+def test_props_removal_inside_the_product_says_why(ad):
+    class EraseInside(FakeQwen):  # 상품 마스크 안쪽 한 부분만 지움
+        def edit(self, image, prompt, seed, steps, size=None):
+            out, k = image.copy(), image.width / 800
+            out.paste((40, 30, 25), tuple(round(v * k) for v in (400, 650, 550, 800)))
+            return out
+
+    with pytest.raises(ValueError, match="제품과 한 덩어리"):
+        photo_edit(ad, "image_props", fake_tools(qwen=EraseInside()), action="remove", object="the front berries",
+                   position="")
+
+
 def test_props_removal_takes_the_faint_rim_too():
     old = Image.new("RGB", (800, 1000), (90, 90, 90))
     old.paste((110, 110, 110), (20, 380, 260, 600))  # 탁자보다 조금 밝은 접시 테두리
