@@ -1,5 +1,7 @@
 """그래픽 카드 없이 인스타그램 비율 맞추기의 틀 계산을 검증합니다."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -129,3 +131,14 @@ def test_framing_hint_fills_prompt_from_settings():
     assert framing_hint([1080, 1080], RULE)["orientation"] == "square"
     text = read_toml("prompts.toml")["plan"]["framing_hint"].format(**hint)
     assert f"top {hint['copy']}%" in text and f"{hint['share']}% of the picture width" in text
+
+
+def test_poster_command_keeps_the_ratio_and_uses_absolute_paths(tmp_path, monkeypatch):
+    from models.generative_ai.usage_examples import insta_ratio
+
+    monkeypatch.chdir(tmp_path)
+    command = insta_ratio.poster_command(tmp_path.relative_to(tmp_path) / "out", tmp_path.relative_to(tmp_path) / "f.json",
+                                         [1080, 1350])
+    assert command[1:3] == ["-m", "models.generative_ai.ad_layers.studio"]
+    assert command[-2:] == ["--canvas", "1080x1350"]
+    assert all(Path(part).is_absolute() for part in command[3:6])

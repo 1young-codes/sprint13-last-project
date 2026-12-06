@@ -18,6 +18,7 @@ result.json의 warnings가 있으면 사람이 보고 다시 만들지(--seed를
 import argparse
 import gc
 import json
+import os
 from math import ceil, sqrt
 from pathlib import Path
 
@@ -25,7 +26,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from .finish import MODULE, python_for, run_stage
-from .settings import RATIOS_FILE, condition_prompt, conditions, load_settings, project_path
+from .settings import PROJECT_ROOT, RATIOS_FILE, condition_prompt, conditions, load_settings, project_path
 
 
 def product_box(mask: np.ndarray, threshold: float) -> tuple[int, int, int, int] | None:
@@ -157,8 +158,7 @@ def generate_framed(photo: Image.Image, ratio_name: str, folder: Path, usage: st
             "warnings": warnings(image.size, box, framed, rule)}
 
 
-def make(photo: Image.Image, ratio_name: str, folder: Path, usage: str = "", seed: int = 0,
-         poster_fields: Path | None = None) -> dict:
+def make(photo: Image.Image, ratio_name: str, folder: Path, usage: str = "", seed: int = 0) -> dict:
     folder.mkdir(parents=True, exist_ok=False)
     info = generate_framed(photo, ratio_name, folder, usage, seed)
     finish = load_settings()["finish"]
@@ -168,11 +168,12 @@ def make(photo: Image.Image, ratio_name: str, folder: Path, usage: str = "", see
     Image.open(folder / "upscaled" / "framed.png").convert("RGB").resize(info["post"], Image.LANCZOS).save(
         folder / "final.png")
     (folder / "result.json").write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
-    if poster_fields is not None:
-        width, height = info["post"]
-        run_stage([python_for("poster"), "-m", f"{MODULE}.ad_layers.studio", str(folder / "final.png"),
-                   str(poster_fields), str(folder / "poster"), "--canvas", f"{width}x{height}"])
     return info
+
+
+def poster_command(folder: Path, fields: Path, post: list[int]) -> list[str]:
+    return [python_for("poster"), "-m", f"{MODULE}.ad_layers.studio", str(folder.resolve() / "final.png"),
+            str(fields.resolve()), str(folder.resolve() / "poster"), "--canvas", f"{post[0]}x{post[1]}"]
 
 
 def main():
@@ -186,10 +187,17 @@ def main():
     args = parser.parse_args()
     with Image.open(args.photo) as source:
         photo = ImageOps.exif_transpose(source).convert("RGB")
-    info = make(photo, args.ratio, args.output, args.usage, args.seed, args.poster)
+    info = make(photo, args.ratio, args.output, args.usage, args.seed)
     print(json.dumps(info, ensure_ascii=False, indent=2))
     for note in info["warnings"]:
         print(f"[확인] {note} 다시 만들려면 --seed를 바꿔 실행하세요.")
+    if args.poster is not None:
+        # 자식 프로세스로 띄우면 이 프로세스가 쥔 시스템 메모리(생성 모델 두 개를 올렸던 몫)에 포스터 모델이 더해져
+        # VM 15GB를 넘습니다 (12/6 강제 종료). 이 프로세스를 포스터로 바꿔 메모리를 모두 돌려준 뒤 시작합니다.
+        command = poster_command(args.output, args.poster, info["post"])
+        print("[실행]", " ".join(command), flush=True)
+        os.chdir(PROJECT_ROOT)
+        os.execv(command[0], command)
 
 
 if __name__ == "__main__":
