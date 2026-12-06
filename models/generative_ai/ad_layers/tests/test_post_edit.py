@@ -292,6 +292,7 @@ def test_props_keeps_only_the_new_object(ad):
             out, k = image.copy(), image.width / 800  # 실행기는 줄인 작업 사진을 넘깁니다
             out.paste((90, 80, 70), tuple(round(v * k) for v in (230, 430, 570, 820)))  # 제품 둘레가 번짐
             out.paste((240, 200, 60), tuple(round(v * k) for v in (620, 100, 760, 300)))  # 맥주잔
+            out.paste((200, 200, 200), tuple(round(v * k) for v in (585, 300, 615, 900)))  # 제품 곁으로 옮긴 젓가락
             return out
 
     before = pixels(ad)
@@ -299,6 +300,7 @@ def test_props_keeps_only_the_new_object(ad):
     after = pixels(ad)
     assert np.allclose(after[200, 690], [240, 200, 60], atol=3)  # 새 소품은 들어오고
     assert np.allclose(after[440, 240], before[440, 240], atol=3)  # 제품 둘레 번짐은 버림
+    assert np.allclose(after[[400, 700, 880], 600], [200, 200, 200], atol=3)  # 제품 곁 물건은 끊기지 않고 통째로
 
 
 def test_product_change_warns_but_keeps_background(ad, monkeypatch):

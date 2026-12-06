@@ -10,7 +10,7 @@ import gc
 
 import numpy as np
 from PIL import Image, ImageOps
-from scipy.ndimage import binary_dilation, binary_erosion, binary_opening, gaussian_filter
+from scipy.ndimage import binary_dilation, binary_erosion, binary_opening, gaussian_filter, label
 
 from ...photo_retouch.adjustments import apply as adjust, linear_to_srgb, luminance, srgb_to_linear, to_image
 from ...photo_retouch.fidelity import structure_map, to_lab
@@ -164,10 +164,15 @@ def changed_only(new: Image.Image, old: Image.Image, subject: np.ndarray) -> Ima
     Qwen은 소품을 넣으면서 그릇을 조금 키우고 젓가락을 옮겨, 원본 제품을 다시 붙이자 그릇 테두리가 겹쳐 보였습니다
     (12/6 점검). 제품 둘레의 변화와 가는 변화(젓가락 이동)는 버립니다. 받을 덩어리가 없으면 None."""
     a, b = to_float(new), to_float(old)
+    product = subject > 0.5
     diff = gaussian_filter(np.abs(a - b).mean(axis=2), 3) > 0.08
-    near = binary_dilation(subject > 0.5, iterations=max(1, round(load_settings()["post_edit"]["product_margin"]
-                                                                    * max(old.size))))
-    keep = binary_dilation(binary_opening(diff & ~near, iterations=8), iterations=10)
+    near = binary_dilation(product, iterations=max(1, round(load_settings()["post_edit"]["product_margin"]
+                                                             * max(old.size))))
+    # 제품 둘레에서는 제품 가장자리에 붙은 변화(커진 그릇 테두리)만 버립니다. 둘레 전체를 버리면 그릇 옆 젓가락이
+    # 둘레 경계에서 끊겨 두 겹으로 보였습니다(12/6 5회차).
+    pieces, _ = label(diff & ~product)
+    rim = np.isin(pieces, np.unique(pieces[binary_dilation(product, iterations=3) & (pieces > 0)])) & near
+    keep = binary_dilation(binary_opening(diff & ~product & ~rim, iterations=8), iterations=10) & ~product
     if not keep.any():
         return None
     return to_image(blend(a, b, np.clip(gaussian_filter(keep.astype(np.float32), 4), 0, 1)))
