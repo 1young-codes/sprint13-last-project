@@ -617,11 +617,13 @@ PLACES = {"top": (0.5, 0.12, "center"), "bottom": (0.5, 0.88, "center"), "left":
 
 
 def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = None, *, position: str | None = None,
-                  render: bool = True) -> dict:
+                  render: bool = True, keep_lead: bool = False) -> dict:
     """folder의 사진 레이어는 그대로 두고 글자 레이어만 서체 체계로 다시 그립니다. layout을 고쳐 돌려줍니다.
 
     position(PLACES의 키)을 주면 디자인이 계획한 자리 대신 그 자리에 제목을 우선 놓습니다(후수정의 글자 위치).
-    render=False면 글자 그림은 그리지 않고 배치만 계산합니다(뒤에서 더 고친 뒤 한 번에 그릴 때)."""
+    render=False면 글자 그림은 그리지 않고 배치만 계산합니다(뒤에서 더 고친 뒤 한 번에 그릴 때).
+    keep_lead=True면 도입 문구가 들어가는 한 제목에 합치지 않습니다(후수정: 사장님이 본 큰 제목·작은 도입 문구 구성을
+    지킵니다. 고등어 12/7: 배경을 바꾸자 108px "저녁"이 폭 기준만 넘긴 69px 두 줄 제목으로 바뀌었습니다)."""
     base = compose(layout | {"texts": []}, folder)
     fields = layout["fields"]
     headline = fields.get("headline") or next(t["text"] for t in layout["texts"] if t["role"] == "headline")
@@ -666,7 +668,7 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
         return (max(text["w"] - 2 * text.get("pad", 0) for text in heads) >= HEADLINE_WIDTH * width
                 or placed["headline_px"] >= HEADLINE_SIZE * height)
 
-    if copy["lead"] and (placed is None or not strong(texts, placed)):
+    if copy["lead"] and (placed is None or (not keep_lead and not strong(texts, placed))):
         # 작은 도입 문구 때문에 제목이 기준에 못 미치면(치킨 13차 8.1%, 세럼 14차 폭 37%) 도입 문구를 제목 첫 줄로
         # 올려 봅니다. 올린 쪽이 기준을 넘거나 더 크면 씁니다. 줄은 언어모델이 고른 의미 경계에서 바꿉니다.
         whole = copy | {"lead": "", "punch": headline, "break_after": len(copy["lead"].split())}
@@ -684,7 +686,7 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
         # 디자인이 고른 자리에서 기준에 못 미치면(치킨 23차: 젓가락 왼쪽 좁은 자리, 폭 45% 미만) 자리를 정하지 않고
         # 다시 앉혀 봅니다. 기준을 넘거나 제목이 더 크면 그 배치를 씁니다.
         tries = [{key: choice[key] for key in ("lead", "punch", "break_after")}]
-        if choice["lead"]:
+        if choice["lead"] and not keep_lead:
             tries.append({"lead": "", "punch": headline, "break_after": len(choice["lead"].split())})
         for option in tries:
             try:

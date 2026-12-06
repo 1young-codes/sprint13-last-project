@@ -299,7 +299,7 @@ def retext(stage, layout: dict) -> list[str]:
     if "typeset" not in layout:
         raise ValueError("이 광고는 서체 체계로 만든 광고가 아니라서 글자만 다시 앉힐 수 없어요")
     layout = apply_typeset(layout, stage, None, layout["typeset"], position=overrides(layout)["position"],
-                           render=False)
+                           render=False, keep_lead=True)
     base = compose(layout | {"texts": []}, stage)
     notes = apply_overrides(layout, stage, base, subject_mask(stage, layout))
     for old in stage.glob("text_*.png"):
