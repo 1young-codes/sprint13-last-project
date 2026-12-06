@@ -470,18 +470,30 @@ def composition(stage, layout, arguments, tools):
                                      "only that outer edge as the same clean, evenly lit surface as the center. Keep "
                                      f"the center unchanged. {NO_TEXT}"))
         base = to_float(canvas)
-        # Qwen 테두리가 원본 사진보다 밝아 사진이 액자처럼 보였습니다(12/6 4회차). 큰 색은 원본과 LaMa가 이어 채운
-        # 사진을 따르고 Qwen에서는 잔결만 받습니다. 원본이 남은 곳에서만 재면 깊은 테두리까지 닿지 않아 Qwen이 그린
-        # 푸른 창틀 그늘이 남았습니다(12/6 세럼 0.85배).
-        inside = (moved_subject < 0.5).astype(np.float32)
-        reach = 0.04 * max(scene.size)
-        delta = np.stack([gaussian_filter((base - redrawn)[..., c] * inside, reach) for c in range(3)], axis=-1)
-        redrawn = np.clip(redrawn + delta / np.maximum(gaussian_filter(inside, reach), 1e-3)[..., None], 0, 1)
+        # 테두리의 큰 색은 원본이 남은 곳의 색을 이어 늘린 값으로 바꾸고, Qwen에서는 가는 결만 받습니다. Qwen과
+        # LaMa 모두 끝으로 갈수록 푸른 그늘을 그렸고(12/6 세럼 0.85배), 한 크기로만 번지면 원본 그늘이 경계에서
+        # 끊겨 액자처럼 보였습니다.
+        inside = (binary_erosion(covered, iterations=8) & (moved_subject < 0.5)).astype(np.float32)
+        fine = 0.008 * max(scene.size)
+        detail = redrawn - np.stack([gaussian_filter(redrawn[..., c], fine) for c in range(3)], axis=-1)
+        redrawn = np.clip(extend(base, inside, max(scene.size)) + detail, 0, 1)
         weight = np.clip(gaussian_filter(binary_dilation(hole, iterations=8).astype(np.float32), 6), 0, 1)
         canvas = to_image(blend(redrawn, base, weight))
     canvas.save(scene_path(stage, layout))
     save_subject(stage, moved_subject)
     return notes
+
+
+def extend(image: np.ndarray, known: np.ndarray, size: int) -> np.ndarray:
+    """known 화소의 색을 모르는 곳으로 이어 늘립니다. 가는 크기부터 굵은 크기까지 겹쳐 가까운 원본 색이 먼저 옵니다."""
+    out = None
+    for sigma in reversed([0.008 * size * 2 ** k for k in range(8)]):
+        weight = gaussian_filter(known, sigma)
+        guess = (np.stack([gaussian_filter(image[..., c] * known, sigma) for c in range(3)], axis=-1)
+                 / np.maximum(weight, 1e-6)[..., None])
+        sure = np.clip(weight * 3, 0, 1)[..., None]
+        out = guess if out is None else sure * guess + (1 - sure) * out
+    return out
 
 
 def angle(stage, layout, arguments, tools):
