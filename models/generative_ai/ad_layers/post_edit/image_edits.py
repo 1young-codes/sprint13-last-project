@@ -124,8 +124,53 @@ def blend(top: np.ndarray, bottom: np.ndarray, weight: np.ndarray) -> np.ndarray
 
 def keep_product(new: Image.Image, old: Image.Image, subject: np.ndarray, feather: float = 1.5) -> Image.Image:
     """새 사진 위에 원래 제품 화소를 다시 붙입니다. 경계는 feather 화소만큼 부드럽게."""
-    weight = np.clip(gaussian_filter(subject, feather), 0, 1)
+    # 원본 제품 가장자리 화소에는 옛 배경색이 섞여 있어 새 배경 위에 갈색 테두리로 남았습니다(12/6 라테). 2화소 안쪽부터 붙입니다.
+    weight = np.clip(gaussian_filter(binary_erosion(subject > 0.5, iterations=2).astype(np.float32), feather), 0, 1)
     return to_image(blend(to_float(old), to_float(new), weight))
+
+
+def align(new: Image.Image, old: Image.Image, subject: np.ndarray) -> Image.Image:
+    """Qwen은 소품을 넣거나 배경을 바꾸며 장면 전체를 조금 줄이거나 옮깁니다(12/6 6회차: 그릇과 젓가락이 함께 왼쪽으로).
+    윤곽이 가장 잘 겹치는 배율과 이동을 찾아 새 사진을 원본 자리에 맞춥니다. 못 찾으면 그대로 둡니다.
+    subject는 받지만 쓰지 않습니다: 배경을 통째로 바꾼 경우에도 남는 윤곽은 제품뿐이라 저절로 제품에 맞춰집니다."""
+    from scipy.signal import fftconvolve
+
+    k = 256 / max(old.size)
+    small = tuple(max(1, round(side * k)) for side in old.size)
+
+    def edges(image, size):
+        gray = np.asarray(image.convert("L").resize(size, Image.Resampling.BOX), np.float32) / 255
+        gy, gx = np.gradient(gaussian_filter(gray, 1))
+        return np.hypot(gx, gy)
+
+    pad = round(0.06 * max(small))
+    x0 = y0 = pad
+    # 사진 전체(가장자리 띠 제외): 제품만 맞추면 Qwen이 그릇만 키운 경우 장면 전체를 잘못 줄입니다
+    template = edges(old, small)[pad:-pad, pad:-pad]
+    template = template - template.mean()
+    template /= np.linalg.norm(template) + 1e-6
+    ones = np.ones_like(template)
+    best = (0.0, 1.0, x0, y0)
+    for scale in np.arange(0.88, 1.121, 0.01):
+        size = tuple(round(side * scale) for side in small)
+        image = np.pad(edges(new, size), pad)  # 이동한 제품이 가장자리에 붙어도 찾도록
+        if image.shape[0] < template.shape[0] or image.shape[1] < template.shape[1]:
+            continue
+        score = fftconvolve(image, template[::-1, ::-1], mode="valid")
+        spread = fftconvolve(image ** 2, ones, mode="valid") - fftconvolve(image, ones, mode="valid") ** 2 / ones.size
+        score /= np.sqrt(np.maximum(spread, 1e-6))
+        y, x = np.unravel_index(np.argmax(score), score.shape)
+        if score[y, x] > best[0]:
+            best = (float(score[y, x]), float(scale), x - pad, y - pad)
+    quality, scale, px, py = best
+    if quality < 0.5 or (abs(scale - 1) < 0.005 and abs(px - x0) + abs(py - y0) == 0):
+        return new
+    # 원본 화소 (X, Y) 자리에 올 새 사진의 화소: ((X·k − x0 + px) / s / k, …)
+    shift_x, shift_y = (px - x0) / (scale * k), (py - y0) / (scale * k)
+    matrix = (1 / scale, 0, shift_x, 0, 1 / scale, shift_y)
+    moved = new.convert("RGB").transform(old.size, Image.Transform.AFFINE, matrix, Image.Resampling.BICUBIC)
+    inside = Image.new("L", new.size, 255).transform(old.size, Image.Transform.AFFINE, matrix, Image.Resampling.NEAREST)
+    return Image.composite(moved, new.convert("RGB"), inside)  # 밀려 비는 가장자리는 맞추기 전 사진으로
 
 
 def qwen_edit(tools, scene: Image.Image, prompt: str) -> Image.Image:
@@ -154,8 +199,8 @@ def background(stage, layout, arguments, tools):
     prompt = (f"Replace everything around the product with this setting: {arguments['scene']}. Keep the product "
               "exactly as it is, at the same position, size and angle, with a natural contact shadow on the new "
               f"surface. Light the new setting consistently with the product. {NO_TEXT}")
-    new = qwen_edit(tools, scene, prompt)
-    keep_product(new, scene, read_subject(stage, scene.size)).save(scene_path(stage, layout))
+    subject = read_subject(stage, scene.size)
+    keep_product(align(qwen_edit(tools, scene, prompt), scene, subject), scene, subject).save(scene_path(stage, layout))
     return []
 
 
@@ -168,17 +213,11 @@ def changed_only(new: Image.Image, old: Image.Image, subject: np.ndarray) -> Ima
     diff = gaussian_filter(np.abs(a - b).mean(axis=2), 3) > 0.08
     near = binary_dilation(product, iterations=max(1, round(load_settings()["post_edit"]["product_margin"]
                                                              * max(old.size))))
-    # 제품 둘레 밖의 굵은 변화에서 시작해, 바뀐 화소를 따라 제품 가장자리 바로 앞까지만 넓힙니다. 둘레 전체를 버리면
-    # 그릇 옆 젓가락이 둘레 경계에서 끊겨 두 겹으로 보였고, Qwen은 그릇도 조금 옮겨 변화가 모두 이어져 있었습니다
-    # (12/6 5·6회차). 그릇 테두리 변화는 가장자리에 붙어 있어 따라오지 않습니다.
+    # 제품 둘레 밖의 굵은 변화에서 시작해, 바뀐 화소를 따라 제품 가장자리 바로 앞까지 넓힙니다. 둘레 전체를 버리면
+    # 그릇 옆 젓가락이 둘레 경계에서 끊겨 두 겹으로 보였습니다(12/6 5회차). 장면이 밀린 것은 align이 먼저 맞춥니다.
     edge = binary_dilation(product, iterations=max(1, round(0.012 * max(old.size))))
-    # 제품 마스크가 놓친 그릇 테두리처럼 원본에서 제품에 붙어 있는 물체는 지킵니다. 바닥과 색이 다른 화소를 제품에서부터
-    # 이어 갑니다. 바닥 틈으로 떨어진 젓가락은 이어지지 않습니다.
-    floor = np.median(b[near & ~edge], axis=0)
-    solid = np.abs(b - floor).mean(axis=2) > 0.12
-    attached = binary_propagation(edge, mask=(solid | edge) & near)
-    grown = binary_propagation(binary_opening(diff & ~near, iterations=8), mask=diff & ~attached)
-    keep = binary_dilation(grown, iterations=10) & ~binary_dilation(attached, iterations=6)  # 흐린 경계도 넘지 않게
+    grown = binary_propagation(binary_opening(diff & ~near, iterations=8), mask=diff & ~edge)
+    keep = binary_dilation(grown, iterations=10) & ~product
     if not keep.any():
         return None
     return to_image(blend(a, b, np.clip(gaussian_filter(keep.astype(np.float32), 4), 0, 1)))
@@ -196,7 +235,7 @@ def props(stage, layout, arguments, tools):
         prompt = (f"Remove {arguments['object']}{where} and fill the area with the surrounding background. "
                   f"Keep everything else unchanged. {NO_TEXT}")
     subject = read_subject(stage, scene.size)
-    new = changed_only(qwen_edit(tools, scene, prompt), scene, subject)
+    new = changed_only(align(qwen_edit(tools, scene, prompt), scene, subject), scene, subject)
     if new is None:
         raise ValueError("소품을 바꾸지 못했어요. 무엇을 어디에 둘지 조금 더 자세히 알려 주세요")
     keep_product(new, scene, subject).save(scene_path(stage, layout))
@@ -208,8 +247,8 @@ def shadow(stage, layout, arguments, tools):
     # "바닥은 그대로"라고 쓰면 Qwen이 그림자도 그대로 두었습니다. 그림자 자체를 주어로 쓴 문장이 잘 바뀝니다(12/6 실험).
     prompt = (f"Change the shadow that the product casts on the surface: {arguments['instruction']}. The new shadow "
               f"must be clearly visible on the surface. Do not change anything else. {NO_TEXT}")
-    new = qwen_edit(tools, scene, prompt)
-    keep_product(new, scene, read_subject(stage, scene.size)).save(scene_path(stage, layout))
+    subject = read_subject(stage, scene.size)
+    keep_product(align(qwen_edit(tools, scene, prompt), scene, subject), scene, subject).save(scene_path(stage, layout))
     return []
 
 

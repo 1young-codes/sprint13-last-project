@@ -291,6 +291,7 @@ def test_props_keeps_only_the_new_object(ad):
         def edit(self, image, prompt, seed, steps, size=None):
             out, k = image.copy(), image.width / 800  # 실행기는 줄인 작업 사진을 넘깁니다
             out.paste((90, 80, 70), tuple(round(v * k) for v in (230, 430, 570, 820)))  # 제품 둘레가 번짐
+            out.paste((200, 40, 50), tuple(round(v * k) for v in (250, 450, 550, 800)))  # 제품은 그대로
             out.paste((240, 200, 60), tuple(round(v * k) for v in (620, 100, 760, 300)))  # 맥주잔
             out.paste((200, 200, 200), tuple(round(v * k) for v in (585, 300, 615, 900)))  # 제품 곁으로 옮긴 젓가락
             return out
@@ -372,3 +373,18 @@ def test_new_object_under_text_moves_text(ad):
     assert "복잡해져" in run.needs_retext(ad, layout, ["image_props"], before)
     assert run.needs_retext(ad, layout, ["image_props"], np.asarray(run.compose(layout | {"texts": []}, ad)
                                                                      .convert("RGB"))) is None
+
+
+def test_align_undoes_qwen_reframing():
+    old = Image.new("RGB", (800, 1000), (40, 30, 25))
+    old.paste((200, 40, 50), (250, 450, 550, 800))
+    old.paste((230, 230, 230), (600, 300, 620, 900))  # 젓가락
+    subject = np.zeros((1000, 800), np.float32)
+    subject[450:800, 250:550] = 1
+    # Qwen이 장면을 0.95배로 줄이고 왼쪽으로 30화소 옮긴 결과
+    shrunk = old.resize((760, 950), Image.Resampling.BICUBIC)
+    new = Image.new("RGB", (800, 1000), (40, 30, 25))
+    new.paste(shrunk, (-10, 25))
+    fixed = np.asarray(image_edits.align(new, old, subject), np.float32)
+    assert np.abs(fixed[440:810, 240:630] - np.asarray(old, np.float32)[440:810, 240:630]).mean() < 6
+    assert image_edits.align(old, old, subject) is old  # 이미 맞으면 그대로
