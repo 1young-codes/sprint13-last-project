@@ -208,6 +208,9 @@ def load_text_encoder(folder: Path):
     return model.eval().requires_grad_(False)
 
 
+VAE_TILE, VAE_OVERLAP = 1024, 256  # 그림 복원기 조각 크기와 겹치는 폭(픽셀)
+
+
 class QwenImageModel:
     """한 번 불러와 여러 번 씁니다. edit()은 이미지 한 장, edit_with_reference()는 참고 이미지와 함께 편집합니다."""
 
@@ -225,6 +228,9 @@ class QwenImageModel:
                                         processor=Qwen3VLProcessor.from_pretrained(folder / "processor",
                                                                                    local_files_only=True),
                                         transformer=load_transformer(folder, "cpu" if low_vram else DEVICE))
+        # 한 변이 1024보다 큰 그림은 그림 복원기(VAE)를 1024 조각으로 나눠 풉니다 (조각끼리 256 겹쳐 섞음).
+        # 1080×1920 포스터는 통째로 풀다가 그래픽 메모리(22GB)가 모자랐습니다 (12/6). 1024 이하는 그대로입니다.
+        self.pipe.vae.enable_tiling(VAE_TILE, VAE_TILE, VAE_TILE - VAE_OVERLAP, VAE_TILE - VAE_OVERLAP)
         self.current_lora = None
         register_qwen21_blocks()
         self.ratios = load_ratios(ratios_file)
