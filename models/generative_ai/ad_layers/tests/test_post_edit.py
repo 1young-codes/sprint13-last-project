@@ -413,3 +413,13 @@ def test_weak_shadow_is_retried_stronger(ad):
     photo_edit(ad, "image_shadow", fake_tools(qwen=qwen), instruction="make the shadow longer")
     assert len(qwen.prompts) == 2 and "much darker" in qwen.prompts[1]
     assert pixels(ad)[850, 180].mean() < 20  # 더 센 결과를 씀
+
+
+def test_pin_place_keeps_headline_corner():
+    from models.generative_ai.ad_layers.post_edit.text_edits import pin_place
+    layout = {"size": [1024, 1024], "texts": [{"role": "headline", "x": 70, "y": 80, "w": 650, "h": 90}]}
+    pin_place(layout)
+    assert layout["post_edit_text"]["position"] == "top_left"
+    layout["post_edit_text"]["position"] = "bottom"
+    pin_place(layout)  # 사장님이 고른 자리는 그대로
+    assert layout["post_edit_text"]["position"] == "bottom"
