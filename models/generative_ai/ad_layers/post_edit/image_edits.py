@@ -234,7 +234,10 @@ def without_ghost(tools, new: Image.Image, subject: np.ndarray) -> Image.Image:
     # 새로 그린 제품 전체와 원래 제품 자리를 함께 비웁니다. 밖으로 나온 부분만 비우면 남은 병 조각을 보고 LaMa가
     # 다시 호박색으로 채웠습니다(12/6 세럼: Qwen이 장면을 다시 짜 작은 병 하나를 새로 그림). 원본 제품은 뒤에 붙입니다.
     hole = binary_dilation(seen | product, iterations=max(1, round(0.01 * size)))
-    return to_image(inpaint(tools.model("lama"), to_float(new), hole, size))
+    filled = inpaint(tools.model("lama"), to_float(new), hole, size)
+    # 큰 구멍에서 LaMa가 세로 줄무늬를 남겨(12/6 세럼 병 목 위) 채운 자리만 살짝 흐립니다.
+    soft = np.stack([gaussian_filter(filled[..., c], 0.004 * size) for c in range(3)], axis=-1)
+    return to_image(blend(soft, filled, np.clip(gaussian_filter(hole.astype(np.float32), 2), 0, 1)))
 
 
 def shaded_like(old: Image.Image, new: Image.Image, subject: np.ndarray) -> Image.Image:
