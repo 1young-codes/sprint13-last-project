@@ -355,12 +355,12 @@ def add_remove(stage, layout, arguments, tools):
     return retext(stage, layout)
 
 
-def pin_place(layout: dict) -> None:
+def pin_place(layout: dict) -> str | None:
     """자리를 말하지 않은 수정에서 제목이 지금 자리에 머물게 합니다. 줄 수나 서체가 바뀌면 배치를 새로 계산해
     왼쪽 위 제목이 오른쪽 위로 옮겨 갔습니다(12/6 세럼 줄바꿈). 정렬 기준점(왼쪽·가운데·오른쪽 끝)이 가장 가까운 자리."""
     o = overrides(layout)
     if o["position"]:
-        return
+        return None
     x0, y0, x1, y1 = bounds(lines_of(layout["texts"], "headline"))
     width, height = layout["size"]
 
@@ -369,12 +369,22 @@ def pin_place(layout: dict) -> None:
         return np.hypot({"left": x0, "right": x1}.get(anchor, (x0 + x1) / 2) - px * width, (y0 + y1) / 2 - py * height)
 
     o["position"] = min(PLACES, key=gap)
+    return o["position"]
+
+
+def retext_in_place(stage, layout: dict) -> list[str]:
+    """제목을 지금 자리에 두고 다시 앉힙니다. 들어가지 않아 멀리 옮겨졌으면 알리고 고정을 풉니다."""
+    place = pin_place(layout)
+    notes = retext(stage, layout)
+    if place and far_from(lines_of(layout["texts"], "headline"), place, layout["size"]):
+        overrides(layout)["position"] = None
+        notes.append("바뀐 제목이 원래 자리에 들어가지 않아 가장 가까운 빈 곳으로 옮겼어요.")
+    return notes
 
 
 def font(stage, layout, arguments, tools):
     layout["typeset"]["tone"] = arguments["tone"]
-    pin_place(layout)
-    return retext(stage, layout)
+    return retext_in_place(stage, layout)
 
 
 def size(stage, layout, arguments, tools):
@@ -427,8 +437,7 @@ def break_align(stage, layout, arguments, tools):
             raise ValueError("첫 줄은 제목의 앞부분 그대로여야 해요")
     if arguments["align"]:
         overrides(layout)["align"] = arguments["align"]
-    pin_place(layout)
-    return retext(stage, layout)
+    return retext_in_place(stage, layout)
 
 
 def color(stage, layout, arguments, tools):
