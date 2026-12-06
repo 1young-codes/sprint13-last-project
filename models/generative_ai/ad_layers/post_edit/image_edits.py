@@ -355,10 +355,13 @@ def lighting(stage, layout, arguments, tools):
     rule = load_settings()["post_edit"]
     sigma = rule["light_sigma"] * max(scene.size)
     before, after = srgb_to_linear(image), srgb_to_linear(lit)
-    ratio = gaussian_filter(luminance(after), sigma) / np.maximum(gaussian_filter(luminance(before), sigma), 1e-4)
+    inside = subject > 0.5
+    # 배경 비율은 제품을 빼고 잽니다. 밝아진 제품이 섞이면 컵 테두리 바깥에 밝은 후광이 생겼습니다(12/6 라테).
+    around = (~binary_dilation(inside, iterations=max(1, round(0.01 * max(scene.size))))).astype(np.float32)
+    ratio = (gaussian_filter(luminance(after) * around, sigma)
+             / np.maximum(gaussian_filter(luminance(before) * around, sigma), 1e-4))
     background = linear_to_srgb(np.clip(before * np.clip(ratio, *rule["light_ratio"])[..., None], 0, 1))
     fine = 0.004 * max(scene.size)
-    inside = subject > 0.5
     # 조명 모델은 제품 가장자리를 어둡게 그려(라테 테두리 167→126, 12/6) 가장자리를 빼고 안쪽에서만 잽니다.
     keep = binary_erosion(inside, iterations=max(1, round(0.006 * max(scene.size)))).astype(np.float32)
     shade = (gaussian_filter(luminance(after) * keep, fine)
