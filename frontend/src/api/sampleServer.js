@@ -9,6 +9,7 @@ import { usageItems } from '../postForm.js'
 //   - 문구는 입력한 값으로만 쓴다. 실제 문구 모델처럼 적지 않은 특징은 지어내지 않는다
 //   - 각도를 3개 이상 고르면 마지막 하나는 실패로 보여 준다 (실패 안내 화면 확인용, 시연은 1~2개)
 //   - 활용 예시를 여러 개 고르면 서버처럼 항목마다 사진을 한 장씩 그린다 (AD-93, 겹친 항목은 한 번, 10개까지)
+//   - 서버가 막는 입력과 요청은 같은 문장으로 막는다 (활용 예시가 비거나 10개 넘음, 고르지 않은 사진 다시 만들기)
 
 const SAMPLE_MS = {
   queue: 800, // 순서 기다리기
@@ -26,9 +27,12 @@ const MAX_USAGES = 10
 
 const sampleJobs = new Map()
 
+// 서버(serving/api.py)가 400으로 돌려주는 것과 같은 문장. 화면은 이 문장을 입력 화면 빨간 칸에 보여 준다.
 export function createSampleJob({ photo, productName, unit, priceKrw, usageExample, notes, angles }) {
+  const usages = usageItems(usageExample) // 사진을 한 장씩 그릴 활용 예시 (고른 순서)
+  if (usages.length === 0) throw new Error('활용 예시를 입력해 주세요.') // ",,"처럼 쉼표만 넣었을 때
+  if (usages.length > MAX_USAGES) throw new Error(`활용 예시는 ${MAX_USAGES}개까지 고를 수 있습니다.`)
   const jobId = `sample-${Date.now()}`
-  const usages = usageItems(usageExample).slice(0, MAX_USAGES) // 사진을 한 장씩 그릴 활용 예시 (고른 순서)
   sampleJobs.set(jobId, {
     startedAt: Date.now(),
     photoUrl: URL.createObjectURL(photo),
@@ -169,7 +173,11 @@ function finishRedo(job) {
 export function sendSampleRedo(jobId, sample) {
   const job = sampleJobs.get(jobId)
   if (!job) return { ok: false, status: 404, message: '작업을 찾을 수 없습니다.' }
-  if (sample.kind === 'photo' && sample.post === 'product_photo' && !sample.angle) return { ok: false, status: 422, message: '어느 사진을 다시 만들지 알 수 없습니다.' }
+  // 서버처럼 처음에 고른 각도와 활용 예시만 다시 만들 수 있다 (활용 예시는 이름이 없으면 첫 활용 예시)
+  const unknown = sample.kind === 'photo' && (sample.post === 'product_photo'
+    ? !job.angles.includes(sample.angle)
+    : sample.angle != null && !job.usages.includes(sample.angle))
+  if (unknown) return { ok: false, status: 422, message: '어느 사진을 다시 만들지 알 수 없습니다.' }
   finishRedo(job)
   if (job.redo) return { ok: false, status: 409, message: '지금 만드는 중이라 끝난 뒤에 다시 만들 수 있습니다.' }
   job.redo = { ...sample, doneAt: Date.now() + SAMPLE_REDO_MS[sample.kind] }
