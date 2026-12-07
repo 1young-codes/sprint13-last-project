@@ -11,11 +11,15 @@
 
 import argparse
 import json
+from collections import Counter
 from pathlib import Path
 
 from PIL import Image, ImageOps
 
 from .layers import load_settings, to_float
+
+
+DRAWN = ("layout", "lettering", "palette", "backdrop", "accents")
 
 
 def squeeze(text: str) -> str:
@@ -44,7 +48,9 @@ def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict)
 
 def draw_request(concept: dict, texts: list[str], rule: dict) -> str:
     return rule["draw_prompt"].format(
-        concept=json.dumps(concept, ensure_ascii=False, indent=1), headline=texts[0],
+        # 이름과 한 줄 요약은 뺍니다: 그림 모델이 포스터에 글자로 그렸습니다
+        concept=json.dumps({key: concept[key] for key in DRAWN if key in concept}, ensure_ascii=False, indent=1),
+        headline=texts[0],
         lines=" / ".join(concept["headline_lines"]), others=" and ".join(f'"{text}"' for text in texts[1:]))
 
 
@@ -54,12 +60,8 @@ def wrong_lettering(ai, poster: Image.Image, texts: list[str], rule: dict) -> st
 
     seen = parse_json(ai.ask("poster_lettering", [to_float(poster)], rule["check_prompt"],
                              model=rule["check_model"])).get("lettering") or []
-    rest = squeeze("".join(seen))
-    for text in texts:
-        if squeeze(text) not in rest:
-            return " / ".join(seen)
-        rest = rest.replace(squeeze(text), "", 1)
-    return " / ".join(seen) if rest else None  # 남은 글자는 시키지 않은 문구입니다
+    # ponytail: 글자 구성만 비교합니다(읽는 순서는 배치마다 달라 믿을 수 없음). 글자 순서만 뒤바뀐 오타는 못 잡습니다.
+    return None if Counter(squeeze("".join(seen))) == Counter(squeeze("".join(texts))) else " / ".join(seen)
 
 
 def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], size: tuple[int, int], settings: dict,

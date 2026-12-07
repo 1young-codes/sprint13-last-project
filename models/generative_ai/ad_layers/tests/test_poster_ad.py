@@ -44,6 +44,7 @@ def test_wrong_or_extra_lettering_is_caught():
     read = lambda *lines: poster_ad.wrong_lettering(FakeAI({"lettering": list(lines)}), poster, TEXTS, rule)
 
     assert read("커피", "곁의 딸기", "달콤함", "딸기 생크림 케이크", "6,500원") is None
+    assert read("딸기 생크림 케이크", "6,500원", "커피 곁의", "딸기 달콤함") is None  # 읽는 순서는 상관없습니다
     assert read("커피 겹의", "딸기 달콤함", "딸기 생크림 케이크", "6,500원") is not None
     assert read("커피 곁의 딸기 달콤함", "딸기 생크림 케이크", "6,500원", "SALE") is not None
 
@@ -53,10 +54,11 @@ def test_poster_is_redrawn_with_a_new_seed_until_the_lettering_is_right(tmp_path
     ai = FakeAI({"lettering": ["커피 겹의 딸기 달콤함"]}, {"lettering": TEXTS})
     model = FakeModel()
 
-    assert poster_ad.make_poster(model, ai, Image.new("RGB", (8, 8)), {"name": "a", "headline_lines": ["커피 곁의", "딸기 달콤함"]},
+    assert poster_ad.make_poster(model, ai, Image.new("RGB", (8, 8)), {"name": "Berry Stack", "layout": "cake low", "headline_lines": ["커피 곁의", "딸기 달콤함"]},
                                  TEXTS, (64, 64), settings, tmp_path / "c1")
     record = json.loads((tmp_path / "c1" / "poster.json").read_text(encoding="utf-8"))
     assert ai.models == [settings["poster"]["check_model"]] * 2
     assert model.seeds == [settings["generation"]["seed"], settings["generation"]["seed"] + 1]
     assert record["text_ok"] and record["seed"] == model.seeds[-1] and len(record["misreads"]) == 1
+    assert "Berry Stack" not in record["prompt"] and "cake low" in record["prompt"]
     assert "커피 곁의 / 딸기 달콤함" in record["prompt"] and (tmp_path / "c1" / "ad.png").is_file()

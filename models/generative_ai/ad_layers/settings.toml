@@ -225,12 +225,13 @@ Return JSON {{"concepts": [...]}} where each concept has:
 - big_idea: one sentence
 - headline_lines: the headline split into the lines it is set on, characters unchanged
 - layout: where the product and each piece of lettering sit, their scale as a share of the frame, cropping, negative space
-- lettering: headline letterform style, weight, scale, colour (hex) and exactly how it relates to the product; then the treatment of the product name and price
-- palette: 3-5 hex colours with their roles
+- lettering: headline letterform style, weight, scale, colour and exactly how it relates to the product; then the treatment of the product name and price
+- palette: 3-5 colours with their roles
 - backdrop: setting or studio colour field, surface, lighting
 - accents: optional small graphic touches (hand-drawn strokes, sparkles, doodles), or "none"
+Name every colour in plain words (for example "deep strawberry red", "warm cream"). Never write hex codes or numbers for colours: the image model draws them as lettering.
 """
 draw_prompt = """Design a finished square Korean advertising poster for the product in the attached photo, keeping that exact product recognisable (same shape, parts, colours, label and packaging). Follow this design concept faithfully:
 {concept}
-The only lettering is exactly: "{headline}" (headline, broken as {lines}), {others}. Spell the Korean exactly. No bands, ribbons, boxes, panels, frames or borders behind or around lettering or the product. Colour codes such as #A94B5A only say which colour to use and are never drawn as lettering. No other text or logos."""
+The only lettering is exactly: "{headline}" (headline, broken as {lines}), {others}. Spell the Korean exactly. No bands, ribbons, boxes, panels, frames or borders behind or around lettering or the product. No other text or logos."""
 check_prompt = """Transcribe every piece of lettering drawn in this poster, character by character, exactly as it is drawn. Do not correct spelling and do not guess what was intended: a malformed or wrong Korean syllable must be copied as the syllable it actually looks like. Ignore lettering printed on the product's own label or packaging. Return JSON {"lettering": ["...", "..."]} in reading order, one entry per line."""
