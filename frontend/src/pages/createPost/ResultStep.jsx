@@ -3,6 +3,7 @@ import PostCard from '../../components/PostCard.jsx'
 import { USE_SAMPLE } from '../../api/postApi.js'
 import { estimateMinutes, formatDuration, redoSeconds } from '../../anglePresets.js'
 import { MAX_PHOTOS, postProgress } from '../../postProgress.js'
+import { usageSlides } from '../../postSlides.js'
 import { formatElapsed } from '../../postForm.js'
 
 // 게시글 만들기 ② 결과 (컴퓨터 화면 모양): 만드는 동안 안내, 게시글 카드 2개, 게시 버튼
@@ -28,7 +29,9 @@ function ElapsedTime({ since, estimate }) {
 function redoText(redoing) {
   if (redoing.kind === 'revise') return '수정 요청을 두 게시글 문구에 반영하는 중입니다'
   if (redoing.kind === 'caption') return `${redoing.post === 'usage_example' ? '활용 예시' : '제품 소개'} 문구와 해시태그를 다시 쓰는 중입니다`
-  if (redoing.post === 'usage_example') return '활용 예시 사진을 다시 만드는 중입니다 (약 5분)'
+  if (redoing.post === 'usage_example') {
+    return `활용 예시${redoing.angle ? ` '${redoing.angle}'` : ''} 사진을 다시 만드는 중입니다 (약 5분)`
+  }
   return '각도 사진을 다시 만드는 중입니다'
 }
 
@@ -53,7 +56,7 @@ export default function ResultStep({
   const canRedo = ready && !publishing
   const estimate = redoing
     ? formatDuration(redoSeconds(redoing))
-    : `약 ${estimateMinutes(requested.length, { usagePhoto: job.usage_photo !== false })}분`
+    : `약 ${estimateMinutes(requested.length, { usagePhoto: job.usage_photo !== false, usageCount: job.usageCount })}분`
   const captionRedo = (post) => Boolean(redoing && (redoing.kind === 'revise' || (redoing.kind === 'caption' && redoing.post === post)))
   const photoRedo = (post) => (redoing?.kind === 'photo' && redoing.post === post ? (redoing.angle ?? 'usage') : null)
 
@@ -119,8 +122,9 @@ export default function ResultStep({
           storeName={storeName}
           result={job.usage_example}
           canRedo={canRedo}
+          locked={usageSlides(job.usage_example).map((slide) => slide.key)}
           canRedoPhoto={job.usage_photo !== false}
-          onRedoPhoto={onRedoPhoto}
+          onRedoPhoto={(key) => onRedoPhoto(key, 'usage_example')}
           onRewrite={(request) => onRewrite('usage_example', request)}
           redoingKey={photoRedo('usage_example')}
           redoingCaption={captionRedo('usage_example')}
@@ -148,7 +152,7 @@ export default function ResultStep({
       {ready && (
         <p className="hint">
           게시를 누르면 팀 시연용 인스타그램 계정에 올라갑니다. 제품 소개는 대표 사진과 체크한 각도 사진이 옆으로 넘겨 보는 게시글 하나로 올라갑니다
-          {chosen.length > 1 && ` (${chosen.length}장)`}.
+          {chosen.length > 1 && ` (${chosen.length}장)`}. 활용 예시는 만든 사진이 모두 한 게시글로 올라갑니다.
           {USE_SAMPLE && ' (예시 결과에서는 실제로 올리지 않습니다.)'}
         </p>
       )}

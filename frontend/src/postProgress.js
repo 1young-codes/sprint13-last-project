@@ -1,4 +1,5 @@
 import { postSlides } from './postSlides.js'
+import { formatDuration, usagePhotoSeconds } from './anglePresets.js'
 
 // 서버가 돌려준 작업 상태(job)를 화면에 보여 줄 값으로 바꾼다. 화면 모양은 들어 있지 않다.
 // 컴퓨터 화면과 휴대폰 화면이 같이 쓴다.
@@ -32,6 +33,9 @@ export function postProgress(job, excluded = []) {
   let statusText = '사진과 문구를 만드는 중입니다'
   if (job.status === 'queued') {
     statusText = job.queue_position > 0 ? `순서를 기다리는 중입니다 (앞에 ${job.queue_position}개)` : '순서를 기다리는 중입니다'
+  } else if (job.stage === 'usage_photo' && job.usageCount > 1) {
+    // 활용 예시를 여러 개 고르면 장 수와 늘어난 시간을 알린다
+    statusText = `활용 예시 사진 ${job.usageCount}장을 만드는 중입니다 (${formatDuration(usagePhotoSeconds(job.usageCount))})`
   } else if (job.stage && STAGE_TEXT[job.stage]) {
     statusText = job.stage === 'angles' ? angleText : STAGE_TEXT[job.stage]
   } else if (product && pendingAngles.length > 0) {
