@@ -1,5 +1,6 @@
 import { ANGLE_LABELS } from '../anglePresets.js'
 import { drawAngleImage, drawUsageImage } from './sampleImages.js'
+import { usageItems } from '../postForm.js'
 
 // 서버 없이 쓰는 예시 결과. 문서(docs/api-spec.md)의 응답 모양과 단계 순서를 그대로 흉내 낸다.
 // frontend/.env.local의 VITE_API_URL이 비어 있으면 postApi.js가 이 파일을 쓴다.
@@ -7,28 +8,33 @@ import { drawAngleImage, drawUsageImage } from './sampleImages.js'
 //   - 각도 사진과 활용 예시 사진은 sampleImages.js가 올린 사진으로 그린다 ('예시' 표시가 붙음)
 //   - 문구는 입력한 값으로만 쓴다. 실제 문구 모델처럼 적지 않은 특징은 지어내지 않는다
 //   - 각도를 3개 이상 고르면 마지막 하나는 실패로 보여 준다 (실패 안내 화면 확인용, 시연은 1~2개)
+//   - 활용 예시를 여러 개 고르면 서버처럼 항목마다 사진을 한 장씩 그린다 (AD-93, 겹친 항목은 한 번, 10개까지)
 
 const SAMPLE_MS = {
   queue: 800, // 순서 기다리기
   retouch: 600, // 대표 사진 보정
   angle: 1200, // 각도 한 장
-  usage: 2000, // 활용 예시 사진
+  usage: 2000, // 활용 예시 사진 첫 장
+  usageExtra: 700, // 활용 예시가 하나 늘 때마다
   texts: 800, // 문구와 해시태그
 }
 const SAMPLE_REDO_MS = { photo: 1500, caption: 1000, revise: 1200 }
 const SAMPLE_PUBLISH_MS = 1200
 const SAMPLE_SUGGEST_MS = 600
 const FAIL_FROM_ANGLES = 3
+const MAX_USAGES = 10
 
 const sampleJobs = new Map()
 
 export function createSampleJob({ photo, productName, unit, priceKrw, usageExample, notes, angles }) {
   const jobId = `sample-${Date.now()}`
+  const usages = usageItems(usageExample).slice(0, MAX_USAGES) // 사진을 한 장씩 그릴 활용 예시 (고른 순서)
   sampleJobs.set(jobId, {
     startedAt: Date.now(),
     photoUrl: URL.createObjectURL(photo),
-    input: { productName, unit, priceKrw, usageExample, notes: notes.trim().replace(/[.!\s]+$/, '') },
+    input: { productName, unit, priceKrw, usageExample: usages.join(', '), notes: notes.trim().replace(/[.!\s]+$/, '') },
     angles,
+    usages,
     versions: {}, // 사진 key → 다시 만든 횟수 (처음은 1)
     captions: {}, // 게시글 → 다시 쓴 문구
     images: new Map(), // 그린 그림 주소 (key·version → Promise<주소>)
@@ -47,7 +53,7 @@ function image(job, key, draw) {
 
 const angleImage = (job, angle) =>
   image(job, `angle:${angle}`, (version) => drawAngleImage(job.photoUrl, angle, ANGLE_LABELS[angle] ?? angle, version))
-const usageImage = (job) => image(job, 'usage', (version) => drawUsageImage(job.photoUrl, job.input.usageExample, version))
+const usageImage = (job, usage) => image(job, `usage:${usage}`, (version) => drawUsageImage(job.photoUrl, usage, version))
 
 // ---- 문구: 입력한 값만 쓴다 ----
 
@@ -63,7 +69,9 @@ function captionOf(job, post) {
 
 function hashtagsOf(job, post) {
   const { productName, usageExample } = job.input
-  return post === 'product_photo' ? [tag(productName), '#동네가게', '#오늘의추천'] : [tag(usageExample), tag(productName), '#일상']
+  // 활용 예시를 여러 개 고르면 앞의 세 개까지 해시태그로 쓴다 ("#회,구이"처럼 붙지 않게)
+  const usages = usageItems(usageExample).slice(0, 3)
+  return post === 'product_photo' ? [tag(productName), '#동네가게', '#오늘의추천'] : [...usages.map(tag), tag(productName), '#일상']
 }
 
 // 문구 고치기와 수정 요청: 요청에 "짧게"가 있으면 짧게, "친근"이 있으면 말투를 부드럽게, 아니면 순서만 바꿔 다시 쓴다
@@ -93,7 +101,7 @@ export async function getSampleJob(jobId) {
   // 단계가 끝나는 시각 (작업 시작부터)
   const anglesFrom = SAMPLE_MS.queue + SAMPLE_MS.retouch
   const usageFrom = anglesFrom + job.angles.length * SAMPLE_MS.angle
-  const textsFrom = usageFrom + SAMPLE_MS.usage
+  const textsFrom = usageFrom + SAMPLE_MS.usage + Math.max(0, job.usages.length - 1) * SAMPLE_MS.usageExtra
   const readyAt = textsFrom + SAMPLE_MS.texts
 
   const done = Math.max(0, Math.min(job.angles.length, Math.floor((elapsed - anglesFrom) / SAMPLE_MS.angle)))
@@ -118,12 +126,17 @@ export async function getSampleJob(jobId) {
     return { ...base, status: 'running', stage, product_photo: product, usage_example: null }
   }
 
+  // 서버처럼 고른 활용 예시마다 한 장, image_url은 그중 첫 장
+  const usageImages = await Promise.all(
+    job.usages.map(async (usage) => ({ usage, image_url: await usageImage(job, usage), error: null })),
+  )
   const result = {
     ...base,
     status: 'ready',
     product_photo: product,
     usage_example: {
-      image_url: await usageImage(job),
+      image_url: usageImages[0]?.image_url ?? null,
+      usage_images: usageImages,
       caption: captionOf(job, 'usage_example'),
       hashtags: hashtagsOf(job, 'usage_example'),
       error: null,
@@ -143,7 +156,8 @@ function finishRedo(job) {
   if (!job.redo || Date.now() < job.redo.doneAt) return
   const { kind, post, angle, request } = job.redo
   if (kind === 'photo') {
-    const key = post === 'usage_example' ? 'usage' : `angle:${angle}`
+    // 활용 예시는 angle에 다시 만들 활용 예시 이름이 온다. 없으면 서버처럼 첫 활용 예시
+    const key = post === 'usage_example' ? `usage:${angle ?? job.usages[0]}` : `angle:${angle}`
     job.versions[key] = (job.versions[key] ?? 1) + 1
   }
   const posts = kind === 'revise' ? ['product_photo', 'usage_example'] : kind === 'caption' ? [post] : []

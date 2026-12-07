@@ -33,6 +33,8 @@ function withAbsoluteUrls(post) {
     ...post,
     image_url: absolute(post.image_url),
     angle_images: post.angle_images?.map((item) => ({ ...item, image_url: absolute(item.image_url) })),
+    // 활용 예시마다 만든 사진 목록(AD-93). 빠뜨리면 결과 화면과 내 피드에서 사진이 깨진다
+    usage_images: post.usage_images?.map((item) => ({ ...item, image_url: absolute(item.image_url) })),
   }
 }
 
