@@ -232,13 +232,18 @@ def test_usage_photo_process_frees_and_reloads_models(tmp_path, monkeypatch):
     # MOSS를 돌리는 동안에는 서버 모델이 내려가 있고, 끝나면(실패해도) 다시 올라온다
     during = []
 
-    def fake_run(command, **kwargs):
-        during.append((api.make_angle, api.retouch_photo))
-        if "실패" in command:
-            raise RuntimeError("가짜 생성 실패")
-        Image.new("RGB", (1216, 832)).save(tmp_path / "usage_raw.png")
+    class FakePopen:
+        def __init__(self, command, **kwargs):
+            during.append((api.make_angle, api.retouch_photo))
+            self.args, self.failed = command, "실패" in command
+            if not self.failed:
+                Image.new("RGB", (1216, 832)).save(tmp_path / "usage_raw.png")
 
-    monkeypatch.setattr(api.subprocess, "run", fake_run)
+        def wait(self, timeout=None):
+            assert api.usage_process is self  # 기다리는 동안 취소 요청이 끝낼 수 있게 잡혀 있다
+            return 1 if self.failed else 0
+
+    monkeypatch.setattr(api.subprocess, "Popen", FakePopen)
     monkeypatch.setattr(api, "load_angle_model", lambda: fake_angle)
     monkeypatch.setattr(api, "load_retouch_model", lambda: (lambda photo: photo))
     monkeypatch.setattr(api, "make_angle", fake_angle)
@@ -246,9 +251,9 @@ def test_usage_photo_process_frees_and_reloads_models(tmp_path, monkeypatch):
     assert api.usage_photo_process(tmp_path, "회").size == (1216, 832)
     assert during[0] == (api.no_angle_model, None)
     assert api.make_angle is fake_angle and api.retouch_photo is not None
-    with pytest.raises(RuntimeError):
+    with pytest.raises(api.subprocess.CalledProcessError):
         api.usage_photo_process(tmp_path, "실패")
-    assert api.make_angle is fake_angle
+    assert api.make_angle is fake_angle and api.usage_process is None
 
 
 def ready_job(client):
@@ -619,3 +624,111 @@ def test_rewrite_bad_request_is_422(client, body, detail):
 
 def test_rewrite_unknown_job_is_404(client):
     assert rewrite(client, "nope", post="both").status_code == 404
+
+
+# ---- 취소 (AD-95) ----
+
+def wait_status(client, job_id, *statuses):
+    for _ in range(100):
+        body = client.get(f"/jobs/{job_id}").json()
+        if body["status"] in statuses:
+            return body
+        time.sleep(0.05)
+    raise AssertionError(f"{statuses}가 되지 않았습니다")
+
+
+@pytest.fixture
+def blocker(monkeypatch):
+    """각도 한 장을 만들다 멈춰 서는 가짜 모델. release()로 풀고, 테스트가 끝나면 반드시 푼다."""
+    gate, calls = threading.Event(), []
+
+    def slow_angle(photo, angle, seed=0):
+        calls.append(angle)
+        gate.wait(5)
+        return photo
+
+    monkeypatch.setattr(api, "make_angle", slow_angle)
+    yield gate, calls
+    gate.set()
+
+
+def cancel(client, job_id):
+    return client.post(f"/jobs/{job_id}/cancel")
+
+
+def test_cancel_queued_job_leaves_the_line(client, blocker):
+    gate, calls = blocker
+    first = post(client, angles=["low_angle"]).json()["job_id"]
+    wait_status(client, first, "running")
+    second = post(client, angles=["tilt_up"]).json()["job_id"]
+    assert client.get(f"/jobs/{second}").json()["queue_position"] == 1
+    r = cancel(client, second)
+    assert r.status_code == 200 and r.json() == {"job_id": second, "status": "cancelled"}
+    body = client.get(f"/jobs/{second}").json()
+    assert body["message"] == api.CANCELLED and body["queue_position"] is None
+    gate.set()
+    assert wait_done(client, first)["status"] == "ready"
+    third = wait_done(client, post(client).json()["job_id"])  # 건너뛴 차례 뒤의 작업도 정상으로 돈다
+    assert third["status"] == "ready" and calls == ["low_angle"]
+    assert client.get(f"/jobs/{second}").json()["status"] == "cancelled"
+
+
+def test_cancel_running_job_stops_after_current_angle(client, blocker):
+    gate, calls = blocker
+    job_id = post(client, angles=["low_angle", "tilt_up", "high_angle"]).json()["job_id"]
+    wait_status(client, job_id, "running")
+    while not calls:
+        time.sleep(0.01)
+    assert cancel(client, job_id).json()["status"] == "running"  # 지금 각도가 끝나야 멈춘다
+    gate.set()
+    body = wait_status(client, job_id, "cancelled")
+    assert calls == ["low_angle"] and body["message"] == api.CANCELLED and body["stage"] is None
+    assert cancel(client, job_id).status_code == 409
+
+
+def test_cancel_queued_redo_keeps_previous_result(client, blocker, rewriter):
+    gate, _ = blocker
+    gate.set()
+    done = wait_done(client, post(client).json()["job_id"])
+    gate.clear()
+    busy = post(client, angles=["low_angle"]).json()["job_id"]
+    wait_status(client, busy, "running")
+    rewrite(client, done["job_id"], post="both")
+    assert cancel(client, done["job_id"]).json()["status"] == "ready"
+    gate.set()
+    wait_done(client, busy)
+    body = client.get(f"/jobs/{done['job_id']}").json()
+    assert rewriter == [] and body["product_photo"] == done["product_photo"] and body["redo_error"] is None
+    rewrite(client, done["job_id"], post="both")  # 취소한 뒤에도 다시 만들 수 있다
+    assert wait_done(client, done["job_id"])["product_photo"]["caption"] == "새 product_caption"
+
+
+def test_cancel_running_usage_photo_ends_its_process(client, monkeypatch):
+    ended = threading.Event()
+
+    class FakeProcess:
+        def terminate(self):
+            ended.set()
+
+    def usage(folder, usage, seed=0):
+        api.usage_process = FakeProcess()
+        try:
+            assert ended.wait(5), "취소가 프로세스를 끝내지 않았습니다"
+        finally:
+            api.usage_process = None
+        raise RuntimeError("끝난 프로세스")
+
+    monkeypatch.setattr(api, "make_usage_photo", usage)
+    job_id = post(client).json()["job_id"]
+    for _ in range(100):
+        if client.get(f"/jobs/{job_id}").json()["stage"] == "usage_photo":
+            break
+        time.sleep(0.02)
+    cancel(client, job_id)
+    body = wait_status(client, job_id, "cancelled")
+    assert ended.is_set() and body["usage_example"] is None
+
+
+def test_cancel_finished_or_unknown_job(client):
+    assert cancel(client, ready_job(client)).status_code == 409
+    assert cancel(client, "nope").status_code == 404

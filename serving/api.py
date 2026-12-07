@@ -46,6 +46,7 @@ REDO_PHOTO_FAILED = "사진을 다시 만들지 못했습니다. 이전 사진�
 REDO_CAPTION_FAILED = "문구를 다시 쓰지 못했습니다. 이전 문구는 그대로입니다."
 MAX_REQUEST = 200
 PUBLISH_FAILED = "인스타그램에 올리지 못했습니다. 다시 시도해 주세요."
+CANCELLED = "만들기를 그만두었습니다."
 POSTS = ("product_photo", "usage_example")
 
 log = logging.getLogger("api")
@@ -66,6 +67,16 @@ waiting: list[str] = []  # 순서를 기다리는 작업 번호
 running = 0
 lock = threading.Lock()
 work: queue.Queue = queue.Queue()
+usage_process: subprocess.Popen | None = None  # 지금 도는 활용 예시 사진 프로세스. 취소하면 끝낸다
+
+
+class Cancelled(Exception):
+    """취소 요청을 받은 작업을 단계 사이에서 멈춘다."""
+
+
+def stop_if_cancelled(job: dict) -> None:
+    if job["cancel"]:
+        raise Cancelled
 
 
 def no_angle_model(photo: Image.Image, angle: str, seed: int = 0) -> Image.Image:
@@ -102,11 +113,26 @@ def usage_photo_process(folder: Path, usage: str, seed: int = 0) -> Image.Image:
     서버 모델(약 10GB)과 MOSS 문장 인코더(15.6GB)를 같이 올리면 L4(23GB)를 넘으므로(11/30 측정)
     그동안 서버 모델을 내리고, 끝나면 다시 올린다. seed는 설정의 시드에 더할 값이다(다시 만들 때 그림을 바꾼다).
     ponytail: 요청마다 각도 모델을 다시 불러온다. 느리면 MOSS를 문장 인코딩만 따로 하거나 GPU를 나누는 방법을 본다."""
+    global usage_process
     free_gpu_models()
     try:
         with open(folder / "usage.log", "w", encoding="utf-8") as out:
-            subprocess.run([sys.executable, str(ROOT / "serving/usage_photo.py"), str(folder), usage, str(seed)], cwd=ROOT,
-                           stdout=out, stderr=subprocess.STDOUT, check=True, timeout=USAGE_TIMEOUT)
+            # run 대신 Popen: 취소 요청이 오면 다른 스레드가 이 프로세스를 끝낼 수 있게 잡아 둔다
+            process = subprocess.Popen([sys.executable, str(ROOT / "serving/usage_photo.py"), str(folder), usage, str(seed)],
+                                       cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
+            with lock:
+                usage_process = process
+            try:
+                code = process.wait(timeout=USAGE_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise
+            finally:
+                with lock:
+                    usage_process = None
+            if code != 0:
+                raise subprocess.CalledProcessError(code, process.args)
     finally:
         started = time.perf_counter()
         try:
@@ -216,6 +242,7 @@ def run_job(job_id: str) -> None:
 
     job["stage"] = "angles"
     for angle in job["angles"]:
+        stop_if_cancelled(job)  # 각도 모델은 이 프로세스 안에서 돌아 중간에 끊지 못한다. 한 장이 끝난 뒤 멈춘다
         started = time.perf_counter()
         try:
             name = f"angle_{angle}.png"
@@ -228,9 +255,11 @@ def run_job(job_id: str) -> None:
         with lock:
             post["angle_images"].append(item)
 
+    stop_if_cancelled(job)
     if job["usage_photo"]:
         job["stage"] = "usage_photo"
     usage_url, usage_error = make_usage_example(job_id, folder, job["fields"]["usage_example"])
+    stop_if_cancelled(job)  # 취소로 끝낸 활용 예시 프로세스는 실패로 돌아온다. 문구로 넘어가지 않는다
     job["stage"] = "texts"
     captions, tags, error = make_texts(job_id, job["fields"])
     usage = {"image_url": usage_url, "caption": captions["usage_caption"], "error": error or usage_error,
@@ -248,6 +277,7 @@ def redo_photo(job_id: str, post: str, angle: str | None, n: int) -> None:
     if post == "usage_example":
         job["stage"] = "usage_photo"
         url, error = make_usage_example(job_id, folder, job["fields"]["usage_example"], n)
+        stop_if_cancelled(job)
         if error:
             raise RuntimeError(error)
         with lock:
@@ -259,6 +289,7 @@ def redo_photo(job_id: str, post: str, angle: str | None, n: int) -> None:
         job["stage"] = "angles"
         name = versioned(f"angle_{angle}.png", n)
         make_angle(photo, angle, n - 1).save(folder / name)
+        stop_if_cancelled(job)  # 다 만들었어도 취소했으면 이전 사진을 둔다
         with lock:
             shots = job["product_photo"]["angle_images"]
             i = next(i for i, shot in enumerate(shots) if shot["angle"] == angle)
@@ -278,6 +309,7 @@ def redo_caption(job_id: str, post: str, request: str) -> None:
     log.info("%s 문구 다시 쓰기 %.1f초", job_id, time.perf_counter() - started)
     tags = generate_hashtags(job["fields"]["product_name"], job["fields"]["usage_example"],
                              captions.get("product_caption", ""), captions.get("usage_caption", ""))
+    stop_if_cancelled(job)
     with lock:
         for p in POSTS if post == "both" else (post,):
             target = posts[p]
@@ -292,6 +324,9 @@ def worker() -> None:
     while True:
         job_id, redo, redo_failed = work.get()  # redo가 None이면 새 작업, 아니면 다시 만들 함수
         with lock:  # 대기열에서 빼기와 running 표시를 한 번에. 사이에 조회가 끼면 queue_position을 못 구한다
+            if jobs[job_id]["skip"]:  # 기다리다 취소된 차례. 취소할 때 waiting에서 이미 뺐다
+                jobs[job_id]["skip"] -= 1
+                continue
             waiting.remove(job_id)
             running += 1
             jobs[job_id]["status"] = "running"
@@ -307,15 +342,25 @@ def worker() -> None:
                 with lock:
                     jobs[job_id].update(status="ready", stage=None)
         except Exception:
-            log.exception("%s 실패", job_id)
             with lock:
-                if redo is None:
+                job = jobs[job_id]
+                if job["cancel"]:
+                    # 새 작업은 그만둔 상태로, 다시 만들기는 이전 결과가 있으니 ready로 돌린다
+                    log.info("%s 취소", job_id)
+                    if redo is None:
+                        job.update(status="cancelled", message=CANCELLED, stage=None)
+                    else:
+                        job.update(status="ready", stage=None)
+                elif redo is None:
+                    log.exception("%s 실패", job_id)
                     jobs[job_id].update(status="failed", message=JOB_FAILED, stage=None)
                 else:  # 다시 만들기가 실패해도 이전 결과는 남아 있으니 ready로 돌린다
+                    log.exception("%s 실패", job_id)
                     jobs[job_id].update(status="ready", redo_error=redo_failed, stage=None)
         finally:
             with lock:
                 running -= 1
+                jobs[job_id]["cancel"] = False  # 다 끝난 뒤 들어온 취소 요청은 결과를 바꾸지 않는다
             log.info("%s 끝 %.1f초", job_id, time.perf_counter() - started)
 
 
@@ -384,7 +429,7 @@ def create_app() -> FastAPI:
             jobs[job_id] = {"job_id": job_id, "status": "queued", "message": "", "product_photo": None,
                             "usage_example": None, "fields": fields, "angles": list(angles), "published": {},
                             "stage": None, "usage_photo": make_usage_photo is not None,
-                            "redo_error": None, "made": 1}
+                            "redo_error": None, "made": 1, "cancel": False, "skip": 0}
             waiting.append(job_id)
         work.put((job_id, None, None))
         return {"job_id": job_id}
@@ -452,6 +497,28 @@ def create_app() -> FastAPI:
             waiting.append(job_id)
         work.put((job_id, lambda: redo_caption(job_id, post, request.strip()), REDO_CAPTION_FAILED))
         return {"job_id": job_id}
+
+    @app.post("/jobs/{job_id}/cancel")
+    def cancel_job(job_id: str):
+        """만들던 작업을 그만둔다. 기다리는 중이면 바로 빠지고, 만드는 중이면 지금 단계가 끝나는 대로 멈춘다(AD-95)."""
+        with lock:
+            job = jobs.get(job_id)
+            if job is None:
+                raise HTTPException(status_code=404, detail="없는 작업 번호입니다.")
+            if job["status"] == "queued":
+                waiting.remove(job_id)
+                job["skip"] += 1  # 대기열(work)에 남은 차례는 worker가 꺼낼 때 건너뛴다
+                if job["product_photo"] is None:  # 새 작업
+                    job.update(status="cancelled", message=CANCELLED)
+                else:  # 다시 만들기: 이전 결과가 그대로 있다
+                    job.update(status="ready")
+            elif job["status"] == "running":
+                job["cancel"] = True
+                if usage_process is not None:  # 활용 예시 사진은 따로 도는 프로세스라 바로 끝낸다
+                    usage_process.terminate()
+            else:
+                raise HTTPException(status_code=409, detail="이미 끝난 작업입니다.")
+            return {"job_id": job_id, "status": job["status"]}
 
     @app.post("/jobs/{job_id}/publish")
     def publish(job_id: str, post: str = Body("", embed=True), angles: list[str] | None = Body(None, embed=True)):
