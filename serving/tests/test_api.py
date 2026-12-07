@@ -238,6 +238,19 @@ def test_usage_photo_failure_keeps_post(client, monkeypatch):
     assert [shot["error"] for shot in usage["usage_images"]] == [api.USAGE_FAILED] * 2
 
 
+def test_usage_photo_rejected_by_check_fails_only_that_example(client, monkeypatch):
+    # 검사에서 세 번 다 떨어진 사진(None)만 실패로 두고, 나머지 사진과 대표 사진 주소는 그대로 나온다
+    def fake(folder, usages, seed=0):
+        return [None, *fake_usage(folder, usages, seed)[1:]]
+
+    monkeypatch.setattr(api, "make_usage_photo", fake)
+    usage = wait_done(client, post(client).json()["job_id"])["usage_example"]
+    shots = usage["usage_images"]
+    assert shots[0]["image_url"] is None and shots[0]["error"] == api.USAGE_FAILED
+    assert shots[1]["image_url"] and shots[1]["error"] is None
+    assert usage["image_url"] == shots[1]["image_url"] and usage["error"] is None
+
+
 def test_usage_photo_off_by_default_is_null(client):
     body = wait_done(client, post(client).json()["job_id"])
     assert body["usage_example"]["image_url"] is None and body["usage_example"]["error"] is None
@@ -261,6 +274,11 @@ def test_usage_photo_process_frees_and_reloads_models(tmp_path, monkeypatch):
     monkeypatch.setattr(api, "retouch_photo", None)  # 테스트가 끝나면 되돌리게
     assert [p.size for p in api.usage_photo_process(tmp_path, ["회", "구이"])] == [(1216, 832)] * 2
     assert during[0] == (api.no_angle_model, None)
+    # 지난번 usage_raw_1.png가 남아 있어도 이번에 못 만든(검사에서 떨어진) 사진은 None이다
+    fake_one = lambda command, **kwargs: Image.new("RGB", (8, 8)).save(tmp_path / "usage_raw_0.png")
+    monkeypatch.setattr(api.subprocess, "run", fake_one)
+    assert [p and p.size for p in api.usage_photo_process(tmp_path, ["회", "구이"])] == [(8, 8), None]
+    monkeypatch.setattr(api.subprocess, "run", fake_run)
     assert api.make_angle is fake_angle and api.retouch_photo is not None
     with pytest.raises(RuntimeError):
         api.usage_photo_process(tmp_path, ["실패"])

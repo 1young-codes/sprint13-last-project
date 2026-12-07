@@ -42,7 +42,7 @@ ANGLE_FAILED = "이 각도는 만들지 못했습니다."
 JOB_FAILED = "게시글을 만들지 못했습니다. 다시 시도해 주세요."
 CAPTION_FAILED = "문구를 만들지 못했습니다. 다시 시도해 주세요."
 USAGE_FAILED = "활용 예시 사진을 만들지 못했습니다."
-USAGE_TIMEOUT = 600  # 모델 불러오기 약 51초 + 한 장 약 66초(민기님 기록) + 문장 인코딩. 활용 예시 수만큼 곱한다. 넘으면 멈추고 실패로 둔다
+USAGE_TIMEOUT = 900  # 활용 예시 한 개당. 최대 세 번의 문장 인코딩·모델 불러오기·생성과 검사·수정 시간을 포함합니다. 넘으면 멈추고 실패로 둔다
 REDO_PHOTO_FAILED = "사진을 다시 만들지 못했습니다. 이전 사진은 그대로입니다."
 REDO_CAPTION_FAILED = "문구를 다시 쓰지 못했습니다. 이전 문구는 그대로입니다."
 MAX_REQUEST = 200
@@ -103,11 +103,14 @@ def usage_items(text: str) -> list[str]:
     return list(dict.fromkeys(item.strip() for item in re.split(r"[,，、]", text) if item.strip()))
 
 
-def usage_photo_process(folder: Path, usages: list[str], seed: int = 0) -> list[Image.Image]:
-    """활용 예시마다 한 장씩 만든다. 해석과 MOSS 생성은 별도 프로세스 하나로 돌려 MOSS를 한 번만 불러온다. 죽어도 서버는 남는다.
+def usage_photo_process(folder: Path, usages: list[str], seed: int = 0) -> list[Image.Image | None]:
+    """활용 예시마다 한 장씩 만든다. 해석·MOSS 생성·검사는 별도 프로세스 하나로 돌린다(MOSS는 다시 그리는 회차마다 한 번). 죽어도 서버는 남는다.
     서버 모델(약 10GB)과 MOSS 문장 인코더(15.6GB)를 같이 올리면 L4(23GB)를 넘으므로(11/30 측정)
     그동안 서버 모델을 내리고, 끝나면 다시 올린다. seed는 설정의 시드에 더할 값이다(다시 만들 때 그림을 바꾼다).
     ponytail: 요청마다 각도 모델을 다시 불러온다. 느리면 MOSS를 문장 인코딩만 따로 하거나 GPU를 나누는 방법을 본다."""
+    raws = [folder / f"usage_raw_{i}.png" for i in range(len(usages))]
+    for raw in raws:  # 지난번 사진이 남아 있으면 이번에 검사에서 떨어진 사진 대신 나간다
+        raw.unlink(missing_ok=True)
     free_gpu_models()
     try:
         with open(folder / "usage.log", "w", encoding="utf-8") as out:
@@ -122,7 +125,7 @@ def usage_photo_process(folder: Path, usages: list[str], seed: int = 0) -> list[
             # 다시 못 올려도 서버는 남긴다. 이후 각도는 "만들지 못했습니다"로 나간다
             log.exception("각도 모델을 다시 불러오지 못했습니다")
         log.info("모델 다시 올리기 %.1f초", time.perf_counter() - started)
-    return [Image.open(folder / f"usage_raw_{i}.png") for i in range(len(usages))]
+    return [Image.open(raw) if raw.exists() else None for raw in raws]  # 없으면 검사에서 세 번 다 떨어진 사진
 
 
 def load_retouch_model():
@@ -201,6 +204,9 @@ def make_usage_examples(job_id: str, folder: Path, usages: list[str], which: lis
     log.info("%s 활용 예시 %d장 생성 %.1f초", job_id, len(which), time.perf_counter() - started)
     items = []
     for i, photo in zip(which, photos):
+        if photo is None:
+            items.append(item(i, error=USAGE_FAILED))
+            continue
         if retouch_photo is not None:
             try:
                 photo = retouch_photo(photo)

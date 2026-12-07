@@ -9,6 +9,7 @@ lora_dir = "models/loras"                 # USAGE_EXAMPLES_LORA_DIR (가상 머�
 # ── 사진 해석 (OpenAI) ───────────────────────────────────
 [interpret]
 model = "gpt-6-luna"
+review_model = "gpt-6.2-sol"     # 생성 뒤 손질 형태·부위·수량 검사
 api_key_env = "OPENAI_API_KEY"   # 이 이름의 환경 변수, 없으면 프로젝트 루트 .env
 image_long_side = 1024
 jpeg_quality = 90
