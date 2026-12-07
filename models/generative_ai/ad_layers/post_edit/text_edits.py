@@ -194,6 +194,25 @@ def snap_left(lines: list[dict], anchor: list[dict], subject: np.ndarray, others
             return
 
 
+def recenter_row(texts: list[dict], added: dict, y0: int, y1: int, base, subject: np.ndarray) -> None:
+    """가운데에 있던 판매 정보 줄 옆에 글자를 붙였으면 줄 전체를 다시 가운데로 옮깁니다. 그대로 두자 줄이 오른쪽으로
+    치우쳐 보였습니다(12/7 케이크 '무료배송')."""
+    row = [line for line in lines_of(texts, "all") if line is not added and y0 <= line["y"] + line["h"] / 2 <= y1]
+    if not row:
+        return
+    rx0, _, rx1, _ = ink_bounds(row)
+    if abs((rx0 + rx1) / 2 - base.width / 2) > 0.05 * base.width:  # 원래 가운데 줄이 아니면 그대로
+        return
+    row.append(added)
+    rx0, _, rx1, _ = ink_bounds(row)
+    shift = round(base.width / 2 - (rx0 + rx1) / 2)
+    moved = [dict(line, x=line["x"] + shift) for line in row]
+    rest = [line for line in lines_of(texts, "all") if all(line is not other for other in row)]
+    if clear(moved, subject, rest, min(base.size)):
+        for line in row:
+            line["x"] += shift
+
+
 def place(texts: list[dict], base, subject: np.ndarray, lines: list[dict], position: str, *,
           shrink: bool = False) -> None:
     """lines를 말한 위치에 가까운 빈 자리로 옮깁니다. shrink면 자리가 없을 때 판매 정보 크기까지 줄여 봅니다."""
@@ -353,13 +372,15 @@ def apply_overrides(layout: dict, stage, base, subject: np.ndarray) -> list[str]
             scale_lines([line], anchor[0]["max_font_size"] / line["max_font_size"], (line["x"], line["y"]))
         texts.append(line)
         place(texts, base, subject, [line], extra["position"], shrink=True)
+        centered = (layout.get("typeset") or {}).get("align", "center") == "center"  # 가격 줄은 늘 left라 광고 정렬을 봅니다
         if anchor and position.startswith("next_to_"):
             _, ay0, _, ay1 = bounds(anchor)
             if not ay0 <= line["y"] + line["h"] / 2 <= ay1:
                 name = {"next_to_price": "가격", "next_to_product_name": "상품명"}.get(position, "그 글자")
                 notes.append(f"{name} 바로 옆에는 빈 자리가 없어 가장 가까운 빈 곳에 두었어요.")
+            elif centered:
+                recenter_row(texts, line, ay0, ay1, base, subject)
         others = [other for other in lines_of(texts, "all") if other is not line]
-        centered = (layout.get("typeset") or {}).get("align", "center") == "center"  # 가격 줄은 늘 left라 광고 정렬을 봅니다
         if centered and extra["position"] in ("top", "bottom", "center", ""):  # 가운데 정렬 광고면 줄을 맞춥니다
             moved = dict(line, x=round((base.width - line["w"]) / 2))
             if not collides([moved], subject, others, edge_margin(layout)):

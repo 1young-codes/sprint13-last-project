@@ -222,6 +222,16 @@ def test_align_lines_up_ink_when_pads_differ():
     assert text_edits.ink_box(lead)[0] == text_edits.ink_box(title)[0] == 46  # 둘 중 더 왼쪽 잉크에 맞춤
 
 
+def test_row_is_recentered_after_adding_beside_price():
+    name = {"role": "product_name", "x": 300, "y": 330, "w": 260, "h": 60, "pad": 10}
+    price = {"role": "price", "x": 560, "y": 330, "w": 164, "h": 60, "pad": 10}  # 줄 잉크 310~714, 가운데 512
+    extra = {"role": "extra_1", "x": 740, "y": 330, "w": 150, "h": 60, "pad": 10}
+    texts = [name, price, extra]
+    text_edits.recenter_row(texts, extra, 330, 390, Image.new("RGB", (1024, 1024)), np.zeros((1024, 1024), bool))
+    x0, _, x1, _ = text_edits.ink_bounds(texts)
+    assert abs((x0 + x1) / 2 - 512) <= 1 and extra["x"] - price["x"] == 180  # 줄 전체가 같이 움직임
+
+
 def test_beside_puts_text_on_the_price_row_or_gives_up():
     subject = np.zeros((1000, 1000), bool)
     price = {"x": 100, "y": 850, "w": 200, "h": 70, "pad": 10}
