@@ -86,13 +86,15 @@ def test_a_draft_becomes_an_ad_folder_that_post_edit_can_change(tmp_path, monkey
     foreground[240:360, 140:260] = True
     monkeypatch.setattr(scene_ad, "find_foreground", lambda scene, model, threshold: foreground)
 
-    class Detected:
-        boxes = np.array([[[40, 30], [300, 30], [300, 90], [40, 90]]], np.float32)
+    class Detected:  # 둘째 상자는 제품 위라서 글자로 보지 않습니다
+        boxes = np.array([[[40, 30], [300, 30], [300, 90], [40, 90]], [[150, 250], [250, 250], [250, 350], [150, 350]]],
+                         np.float32)
 
     class Qwen:
         def edit_with_reference(self, reference, image, prompt, seed, steps):
-            assert "first image" in prompt
-            return image.resize((416, 416))  # Qwen은 16의 배수 크기로 돌려줍니다
+            assert "first image shows the real product: A grilled mackerel on a plate." in prompt
+            assert image.size[0] < 400 * 1024 / 120 and max(image.size) == 1024  # 제품 둘레만 키워서 넘깁니다
+            return Image.new("RGB", (1024, 1024), "blue")  # Qwen은 16의 배수 크기로 돌려줍니다
 
     class Tone:
         def ask(self, step, images, text, *, model):
@@ -112,6 +114,8 @@ def test_a_draft_becomes_an_ad_folder_that_post_edit_can_change(tmp_path, monkey
     saved = load_layout(folder)
     assert saved["size"] == [400, 400] and saved["ideogram"]["caption"] == caption
     assert next(text for text in saved["texts"] if text["role"] == "headline")["text"] == HEADLINE
-    assert Image.open(folder / "scene.png").size == size
+    scene = Image.open(folder / "scene.png")
+    assert scene.size == size
+    assert scene.getpixel((200, 300)) == (0, 0, 255) and scene.getpixel((20, 20)) == (40, 30, 20)  # 제품 둘레만 바뀝니다
     retext = run.needs_retext(folder, saved, ["image_tone"])  # 후수정이 이 폴더의 글자와 피사체를 읽습니다
     assert retext is None or isinstance(retext, str)

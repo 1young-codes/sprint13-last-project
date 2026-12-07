@@ -212,6 +212,8 @@ prompt = "Show the same scene from a very low camera angle at table height, look
 [ideogram]
 captions = 3           # 상품마다 구도가 다른 시안 수
 text_margin = 0.25     # 그려진 글자를 지울 때 줄 높이 대비 넓히는 여유
+swap_margin = 0.12     # 제품을 바꿔 그릴 때 피사체 둘레에 남기는 여유 (피사체 긴 변 대비)
+swap_long_side = 1024  # 바꿔 그릴 조각의 긴 변
 rules = """ADVERTISING RULES. These take priority wherever they conflict with the rules above.
 - The attached photo shows the real product being advertised. Emit it as exactly one obj element, and describe its shape, material, colours, label and visible parts from the photo so that it is recognisable.
 - The medium is a photograph that fills the whole frame edge to edge.
@@ -219,4 +221,4 @@ rules = """ADVERTISING RULES. These take priority wherever they conflict with th
 - Emit every string listed under 'Text to typeset' as a text element with its characters exactly as given. Add no other lettering, logo, badge or watermark anywhere outside the product's own label.
 - The headline is the largest lettering. The product name and the price are much smaller and sit together.
 - No lettering overlaps the product."""
-swap_prompt = "The first image identifies the real product: its shape, proportions, materials, colours, label and visible parts. In the second image, replace the main product with that exact product, at the same position, scale and viewing angle, lit by the scene. Keep the rest of the second image unchanged. Add no text or graphics."
+swap_prompt = "The first image shows the real product: {product} In the second image, take out the similar item drawn there and put the real product from the first image in its place, at the same position and scale, resting on the same surface. Copy the real product's exact shape, layers, toppings, colours, label and packaging from the first image, and keep nothing of the drawn item's appearance. Match the lighting and shadows of the second image and keep everything else in it unchanged. Add no text or graphics."

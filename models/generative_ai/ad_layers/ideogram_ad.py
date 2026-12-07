@@ -96,10 +96,42 @@ def write_captions(ai, photo: Image.Image, brief: dict, art: dict, fields: dict,
     return captions
 
 
-def find_text(engine, image: Image.Image) -> list[list[tuple[float, float]]]:
-    """그려진 글자 줄마다 네 꼭짓점. 검출만 쓰므로 한글 인식 모델이 필요 없습니다."""
+def find_text(engine, image: Image.Image, subject: np.ndarray) -> list[list[tuple[float, float]]]:
+    """그려진 글자 줄마다 네 꼭짓점. 검출만 쓰므로 한글 인식 모델이 필요 없습니다.
+    절반 넘게 피사체 위에 있는 상자는 버립니다(케이크 1차: 시트 층을 글자 줄로 보고 케이크를 지웠습니다)."""
     boxes = engine(np.asarray(image.convert("RGB")), use_det=True, use_cls=False, use_rec=False).boxes
-    return [] if boxes is None else [[(float(x), float(y)) for x, y in box] for box in boxes]
+    found = []
+    for box in ([] if boxes is None else boxes):
+        box = [(float(x), float(y)) for x, y in box]
+        area = Image.new("L", image.size)
+        ImageDraw.Draw(area).polygon(box, fill=255)
+        inside = np.asarray(area) > 0
+        if inside.any() and subject[inside].mean() <= 0.5:
+            found.append(box)
+    return found
+
+
+def swap_product(model, photo: Image.Image, scene: Image.Image, subject: np.ndarray, product: str, rule: dict,
+                 generation: dict) -> Image.Image:
+    """그려진 제품을 사장님의 실제 제품으로 바꿉니다. 피사체 둘레만 잘라 키워서 다시 그리고 제자리에 붙입니다
+    (케이크 1차: 화면 전체를 넘기면 제품이 작아 Qwen이 그려진 케이크를 거의 그대로 뒀습니다)."""
+    from PIL import ImageFilter
+
+    ys, xs = np.nonzero(subject)
+    pad = round(rule["swap_margin"] * max(np.ptp(xs), np.ptp(ys)))
+    box = (max(0, xs.min() - pad), max(0, ys.min() - pad),
+           min(scene.width, xs.max() + pad), min(scene.height, ys.max() + pad))
+    crop = scene.crop(box)
+    scale = rule["swap_long_side"] / max(crop.size)
+    work = crop.resize((round(crop.width * scale), round(crop.height * scale)), Image.Resampling.LANCZOS)
+    drawn = model.edit_with_reference(photo, work, rule["swap_prompt"].format(product=product), generation["seed"],
+                                      generation["steps"])
+    feather = max(2, pad // 2)  # 잘라 낸 가장자리가 보이지 않게 둘레를 원래 사진과 섞습니다
+    blend = Image.new("L", crop.size)
+    blend.paste(255, (feather, feather, crop.width - feather, crop.height - feather))
+    scene = scene.copy()
+    scene.paste(drawn.resize(crop.size, Image.Resampling.LANCZOS), box[:2], blend.filter(ImageFilter.GaussianBlur(feather / 2)))
+    return scene
 
 
 def text_hole(boxes: list, size: tuple[int, int], grow: float) -> np.ndarray:
@@ -143,15 +175,18 @@ def make_ideogram_ad(photo: Image.Image, fields: dict, brief: dict, caption: dic
     settings = load_settings()
     rule, generation = settings["ideogram"], settings["generation"]
     size = draft.size
-    boxes = find_text(models["ocr"], draft)
+    threshold = settings["product"]["mask_threshold"]
     scene = draft.convert("RGB")
+    drawn_subject = find_foreground(scene, models["mask"], threshold)
+    boxes = find_text(models["ocr"], draft, drawn_subject)
     if boxes:
         erased = inpaint(models["inpaint"], to_float(scene), text_hole(boxes, size, rule["text_margin"]), max(size))
         scene = Image.fromarray((erased * 255).round().astype(np.uint8))
-    # 그려진 제품을 사장님의 실제 제품으로 바꿉니다. 결과는 검토 없이 씁니다(판단은 팀 순위 비교).
-    scene = models["generation"].edit_with_reference(photo, scene, rule["swap_prompt"], generation["seed"],
-                                                     generation["steps"]).resize(size, Image.Resampling.LANCZOS)
-    foreground = find_foreground(scene, models["mask"], settings["product"]["mask_threshold"])
+    # 결과는 검토 없이 씁니다(판단은 팀 순위 비교).
+    product = next(element["desc"] for element in caption["compositional_deconstruction"]["elements"]
+                   if element["type"] == "obj")  # 캡션의 첫 물체 요소가 실제 사진을 보고 적은 제품 설명입니다
+    scene = swap_product(models["generation"], photo, scene, drawn_subject, product, rule, generation)
+    foreground = find_foreground(scene, models["mask"], threshold)
 
     folder.mkdir(parents=True, exist_ok=True)
     draft.save(folder / "draft.png")
