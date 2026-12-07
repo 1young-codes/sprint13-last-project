@@ -504,11 +504,15 @@ def position(stage, layout, arguments, tools):
         o["moves"][role] = arguments["position"]
     target = "headline" if role == "all" else role
     before = bounds(lines_of(layout["texts"], target)) if lines_of(layout["texts"], target) else None
+    old_size = max((line["max_font_size"] for line in lines_of(layout["texts"], target)), default=0)
     notes = retext(stage, layout)
+    new_size = max((line["max_font_size"] for line in lines_of(layout["texts"], target)), default=0)
     if (lines := lines_of(layout["texts"], target)) and far_from(lines, arguments["position"], layout["size"]):
         notes.append(("고른 자리에는 글자가 들어갈 빈 곳이 없어 그대로 두었어요. "
                       "'구도' 수정으로 사진을 조금 줄이면 자리가 생길 수 있어요.") if bounds(lines) == before
                      else "고른 자리에는 글자가 들어갈 빈 곳이 없어 가장 가까운 빈 곳에 두었어요.")
+    if old_size and new_size < 0.9 * old_size:  # 옮기면서 말없이 3분의 1 작아졌습니다(12/7 버거)
+        notes.append(f"고른 자리에 맞추느라 글자를 {round(100 * (1 - new_size / old_size))}% 줄였어요.")
     return notes
 
 

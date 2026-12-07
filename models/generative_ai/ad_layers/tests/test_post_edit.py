@@ -206,6 +206,13 @@ def test_added_text_sits_beside_the_price(ad):
         assert abs((ink[1] + ink[3]) - (price_ink[1] + price_ink[3])) <= 4
 
 
+def test_moving_title_says_when_it_had_to_shrink(ad):
+    before = max(line["max_font_size"] for line in headline_lines(load_layout(ad)))
+    result = edit(ad, "text_layout", role="headline", position="left")
+    after = max(line["max_font_size"] for line in headline_lines(current(ad)))
+    assert (after < 0.9 * before) == any("줄였어요" in note for note in result["notes"])
+
+
 def test_beside_puts_text_on_the_price_row_or_gives_up():
     subject = np.zeros((1000, 1000), bool)
     price = {"x": 100, "y": 850, "w": 200, "h": 70, "pad": 10}
