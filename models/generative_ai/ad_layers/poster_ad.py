@@ -22,12 +22,13 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 from .layers import load_settings, to_float
 from .text_render import font_file
 
-DRAWN = ("layout", "lettering", "palette", "backdrop", "accents")
+DRAWN = ("layout", "headline_style", "product_style", "price_style", "lettering", "palette", "backdrop", "accents")
 GUIDE_FONTS = {
     "black_han_sans": None,
     "nanum_myeongjo": None,
     "noto_serif_kr": "Bold",
     "noto_sans_kr": "Bold",
+    "pretendard": "Bold",
 }
 
 
@@ -87,12 +88,17 @@ def _fallback_boxes(concept: dict, texts: list[str]) -> list[dict]:
     return items
 
 
+def _typography_summary(concept: dict) -> str:
+    parts = [f"{k}: {concept[k]}" for k in ("headline_style", "product_style", "price_style", "lettering") if concept.get(k)]
+    return "\n".join(parts)
+
+
 def plan_guide_boxes(ai, draft: Image.Image, plate: Image.Image, concept: dict, texts: list[str], rule: dict) -> list[dict]:
     """초안 포스터와 글자 지운 바탕을 보고, 맞는 한글 밑그림을 올릴 자리·크기·색을 정합니다."""
     from ..photo_retouch.interpret import parse_json
 
     request = rule["box_prompt"].format(
-        headline=texts[0], product=texts[1], price=texts[2], style=concept.get("lettering", ""),
+        headline=texts[0], product=texts[1], price=texts[2], style=_typography_summary(concept),
     )
     items = parse_json(ai.ask("poster_guide_boxes", [to_float(draft), to_float(plate)], request,
                               model=rule["check_model"])).get("items") or []
@@ -257,8 +263,11 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         boxes = plan_guide_boxes(ai, draft, plate, concept, texts, rule)
         guide_layer = render_guide_layer(plate, boxes)
         guide = Image.alpha_composite(plate.convert("RGBA"), guide_layer).convert("RGB")
+        fallback_style = concept.get("lettering", "")
         restyle = rule["restyle_prompt"].format(
-            lettering=concept.get("lettering", ""),
+            headline_style=concept.get("headline_style") or fallback_style,
+            product_style=concept.get("product_style") or "styled commercial product title matching the headline",
+            price_style=concept.get("price_style") or "styled commercial price callout matching the headline",
             accents=concept.get("accents", "none"),
             lines=" / ".join(f'"{item["text"]}"' for item in boxes),
         )

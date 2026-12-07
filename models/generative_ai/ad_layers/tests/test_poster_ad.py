@@ -10,8 +10,11 @@ BRIEF = {"headline": "커피 곁의 딸기 달콤함", "message": "A slice for t
 TEXTS = poster_ad.poster_texts(FIELDS, BRIEF["headline"])
 CONCEPT = {
     "name": "Berry Stack",
+    "archetype": "Twosome luxury cafe seasonal poster",
     "layout": "cake low",
-    "lettering": "bold cream display",
+    "headline_style": "champagne gold foil editorial serif",
+    "product_style": "embossed cream tracked serif with thin gold rule",
+    "price_style": "oversized gold numerals with smaller won unit",
     "headline_lines": ["커피 곁의", "딸기 달콤함"],
 }
 
@@ -72,7 +75,9 @@ def test_clean_draft_saves_plate_and_text_layer(tmp_path):
     assert poster_ad.make_poster(model, ai, Image.new("RGB", (8, 8)), CONCEPT, TEXTS, (64, 64), settings, tmp_path / "c1")
     record = json.loads((tmp_path / "c1" / "poster.json").read_text(encoding="utf-8"))
     assert record["text_ok"] and not record["repaired"]
-    assert "Berry Stack" not in record["prompt"] and "cake low" in record["prompt"]
+    assert "Berry Stack" not in record["prompt"] and "Twosome" not in record["prompt"]
+    assert "cake low" in record["prompt"] and "oversized gold numerals" in record["prompt"]
+    assert any("oversized gold numerals" in p and "embossed cream tracked serif" in p for p in model.prompts)
     assert (tmp_path / "c1" / "ad.png").is_file()
     assert (tmp_path / "c1" / "plate.png").is_file()
     layer = Image.open(tmp_path / "c1" / "text_layer.png")
@@ -108,6 +113,7 @@ def test_misspelled_draft_repairs_via_guide_and_rejects_shifted_background(tmp_p
     assert any("배경 이동" in reason for reason in record["misreads"])
     assert [item["text"] for item in record["boxes"]] == ["커피 곁의", "딸기 달콤함", FIELDS["product_name"], "6,500원"]
     assert ai.models == [settings["poster"]["check_model"]] * 3
+    assert any("oversized gold numerals" in p and "embossed cream tracked serif" in p for p in model.prompts)
     assert (tmp_path / "c1" / "ad.png").is_file()
     assert (tmp_path / "c1" / "plate.png").is_file()
     assert (tmp_path / "c1" / "text_layer.png").is_file()
