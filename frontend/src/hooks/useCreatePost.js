@@ -10,7 +10,7 @@ import {
   rewriteCaption,
 } from '../api/postApi.js'
 import { publishPosts } from '../api/feedApi.js'
-import { EMPTY_FORM, missingFields, parsePrice, toggleUsage } from '../postForm.js'
+import { EMPTY_FORM, missingFields, parsePrice, toggleUsage, usageItems } from '../postForm.js'
 import { postProgress } from '../postProgress.js'
 
 // 게시글 만들기의 "동작"만 모은 곳. 화면 모양은 들어 있지 않다.
@@ -55,7 +55,7 @@ export function useCreatePost({ onPublished } = {}) {
     if (!job || (job.status !== 'queued' && job.status !== 'running')) return undefined
     const timer = setTimeout(async () => {
       const next = await getPostJob(job.jobId)
-      setJob({ jobId: job.jobId, angles: job.angles, startedAt: job.startedAt, ...next })
+      setJob({ jobId: job.jobId, angles: job.angles, usageCount: job.usageCount, startedAt: job.startedAt, ...next })
     }, POLL_MS)
     return () => clearTimeout(timer)
   }, [job])
@@ -105,7 +105,8 @@ export function useCreatePost({ onPublished } = {}) {
         notes: form.notes.trim(),
         angles,
       })
-      setJob({ jobId, status: 'queued', angles, startedAt: Date.now() }) // startedAt: 지난 시간을 보여 주려고
+      // startedAt: 지난 시간을 보여 주려고, usageCount: 활용 예시 사진 수만큼 예상 시간을 늘리려고
+      setJob({ jobId, status: 'queued', angles, usageCount: usageItems(form.usageExample).length, startedAt: Date.now() })
       setExcluded([])
       setRedoing(null) // 새 게시글을 만들 때 이전 다시 만들기 안내가 남지 않게 (원영님 #53 리뷰)
       setRedoError('')
@@ -178,12 +179,13 @@ export function useCreatePost({ onPublished } = {}) {
     }
   }
 
-  // slideKey: 제품 소개는 각도 id, 활용 예시는 'usage'. 대표 사진('original')은 다시 만들 수 없다(#48)
-  function redoPhotoOf(slideKey) {
-    if (slideKey === 'original') return Promise.resolve()
-    const info = slideKey === 'usage'
-      ? { kind: 'photo', post: 'usage_example', angle: null }
-      : { kind: 'photo', post: 'product_photo', angle: slideKey }
+  // slideKey: 제품 소개는 각도 id, 활용 예시는 활용 예시 이름(예전 서버는 'usage'). 대표 사진('original')은 다시 만들 수 없다(#48)
+  // 활용 예시도 다시 만들 사진 이름을 angle에 담는다. 결과 화면이 그 사진에만 "다시 만드는 중"을 띄운다
+  function redoPhotoOf(slideKey, post = 'product_photo') {
+    if (post === 'product_photo' && slideKey === 'original') return Promise.resolve()
+    const info = post === 'usage_example'
+      ? { kind: 'photo', post, angle: slideKey === 'usage' ? null : slideKey }
+      : { kind: 'photo', post, angle: slideKey }
     return requestRedo(() => redoPhoto(job.jobId, info), info)
   }
 
