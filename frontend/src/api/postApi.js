@@ -33,6 +33,8 @@ function withAbsoluteUrls(post) {
     ...post,
     image_url: absolute(post.image_url),
     angle_images: post.angle_images?.map((item) => ({ ...item, image_url: absolute(item.image_url) })),
+    // 활용 예시마다 만든 사진 목록(AD-93). 빠뜨리면 결과 화면과 내 피드에서 사진이 깨진다
+    usage_images: post.usage_images?.map((item) => ({ ...item, image_url: absolute(item.image_url) })),
   }
 }
 
@@ -176,8 +178,9 @@ async function publishErrorMessage(response) {
 //   돌려주는 값: { ok: true } 또는 { ok: false, status, message }. 예외를 내지 않는다.
 
 // 사진 다시 만들기. post: 'product_photo' | 'usage_example', angle: 각도 id (제품 소개일 때 꼭 필요, 대표 사진은 다시 만들 수 없다)
+//   활용 예시는 angle에 다시 만들 활용 예시 이름을 담는다 (없으면 서버가 첫 활용 예시를 다시 만든다)
 export function redoPhoto(jobId, { post, angle = null }) {
-  const body = post === 'usage_example' ? { post } : { post, angle }
+  const body = post === 'usage_example' ? (angle ? { post, usage: angle } : { post }) : { post, angle }
   return sendRedo(jobId, 'redo/photo', body, { kind: 'photo', post, angle })
 }
 

@@ -58,7 +58,9 @@ def load_plans(run: Path, categories: list[str] | None = None) -> list[dict]:
 
 
 def jobs_of(plans: list[dict]) -> list[dict]:
-    return [{"id": p["id"], "prompt": p["option"]["prompt"], "orientation": p["orientation"], "seed": p["seed"]}
+    return [{"id": p["id"], "prompt": p["option"]["prompt"],
+             "negative_prompt": p["option"].get("negative_prompt", load_settings()["generation"]["negative_prompt"]),
+             "orientation": p["orientation"], "seed": p["seed"]}
             for p in plans]
 
 

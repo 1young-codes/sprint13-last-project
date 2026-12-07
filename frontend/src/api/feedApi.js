@@ -63,9 +63,11 @@ function toThumbnail(url) {
 export async function publishPosts({ productName, productImages, product, usage, permalinks = {} }) {
   const createdAt = new Date().toISOString()
   const stamp = Date.now()
-  const [productThumbs, usageThumb] = await Promise.all([
+  // 활용 예시는 만든 사진을 모두 넣는다 (예전 서버는 usage_images 없이 image_url 한 장)
+  const usageImages = usage?.usage_images ? usage.usage_images.map((item) => item.image_url) : [usage?.image_url]
+  const [productThumbs, usageThumbs] = await Promise.all([
     Promise.all(productImages.map(toThumbnail)),
-    toThumbnail(usage?.image_url),
+    Promise.all(usageImages.filter(Boolean).map(toThumbnail)),
   ])
   const added = [
     // 인스타그램처럼 나중에 올린 것이 앞에 온다: 활용 예시가 맨 앞, 제품 소개가 그다음
@@ -74,7 +76,7 @@ export async function publishPosts({ productName, productImages, product, usage,
       kind: 'usage',
       productName,
       createdAt,
-      images: usageThumb ? [usageThumb] : [],
+      images: usageThumbs.filter(Boolean),
       caption: usage?.caption ?? '',
       hashtags: usage?.hashtags ?? [],
       permalink: permalinks.usage ?? null,
