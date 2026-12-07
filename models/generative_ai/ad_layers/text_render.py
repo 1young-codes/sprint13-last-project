@@ -5,9 +5,11 @@
 """
 
 import html
+import io
 import re
 import urllib.request
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 
 from .layers import PROJECT_ROOT, load_settings
@@ -50,6 +52,31 @@ def font_file(name: str) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         urllib.request.urlretrieve(font["url"], path)
     return path
+
+
+@lru_cache(maxsize=64)
+def font_bytes(name: str, chars: str) -> bytes:
+    """chars만 담은 작은 폰트(굵기 축은 그대로). 24MB 본명조를 브라우저를 띄울 때마다 통째로 읽혀 글자 수정
+    한 번이 18초 걸렸습니다(12/7 케이크, 9KB로 줄이면 0.6초에 만듭니다). 줄인 본명조는 그림이 한 점도 같았지만
+    프리텐다드는 숫자 간격이 1화소 달라져, 10MB 넘는 큰 폰트만 줄입니다. fontTools가 없으면 원래 파일을 씁니다."""
+    path = font_file(name)
+    if path.stat().st_size < 10_000_000:
+        return path.read_bytes()
+    try:
+        from fontTools import subset
+        from fontTools.ttLib import TTFont
+    except ImportError:
+        return path.read_bytes()
+    font = TTFont(path)
+    options = subset.Options()
+    options.layout_features = ["*"]
+    options.notdef_outline = True
+    subsetter = subset.Subsetter(options)
+    subsetter.populate(text=chars)
+    subsetter.subset(font)
+    out = io.BytesIO()
+    font.save(out)
+    return out.getvalue()
 
 
 def phrase_html(text, parts, emphasis):
@@ -110,12 +137,20 @@ def page_html(texts: list[dict], size: tuple[int, int]) -> str:
 def typography_page(texts, size):
     from playwright.sync_api import sync_playwright
 
-    paths = {font_file(t["font"]).name: font_file(t["font"]) for t in texts}
+    used = {}
+    for t in texts:
+        used.setdefault(t["font"], set()).update(t["text"])
+    # 같은 파일을 쓰는 폰트 이름이 여럿이어도 글자를 모두 담습니다
+    files = {}
+    for name, chars in used.items():
+        files.setdefault(font_file(name).name, (name, set()))[1].update(chars)
+    bodies = {file: font_bytes(name, "".join(sorted(chars | set(" 0123456789,.원")))) for file, (name, chars)
+              in files.items()}
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page(viewport={"width": size[0], "height": size[1]})
         page.route(FONT_HOST + "*", lambda route: route.fulfill(
-            body=paths[route.request.url.removeprefix(FONT_HOST)].read_bytes(),
+            body=bodies[route.request.url.removeprefix(FONT_HOST)],
             headers={"Access-Control-Allow-Origin": "*", "Content-Type": "font/ttf"}))
         page.set_content(page_html(texts, size))
         page.evaluate("document.fonts.ready.then(() => true)")

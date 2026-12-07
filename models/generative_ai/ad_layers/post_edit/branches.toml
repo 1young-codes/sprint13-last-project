@@ -1,0 +1,435 @@
+# 후수정 분기 설명서입니다. 라우터가 사장님 요청과 가까운 분기를 여기서 찾습니다.
+# 순서가 실행 순서입니다: 사진 분기를 먼저, 글자 분기를 나중에 고칩니다(글자 자리는 사진에 따라 달라짐).
+# guide와 examples는 검색 문서이고, arguments는 언어모델이 채울 인자 설명입니다.
+# choices에 값 목록이 있으면 그 안에서만 고릅니다. "viewpoints", "tones", "roles", "roles_or_all"은 실행 때 채웁니다.
+
+# ── 사진 분기 ───────────────────────────────────────────────
+
+[[branches]]
+key = "image_angle"
+layer = "image"
+label = "촬영 각도"
+guide = "제품을 다른 촬영 각도나 시점에서 찍은 것처럼 사진을 다시 찍습니다. 위에서, 옆에서, 비스듬히 같은 카메라 위치 변경. 문구는 그대로 둡니다."
+arguments = { viewpoint = "One camera viewpoint key from the supplied viewpoints." }
+choices = { viewpoint = "viewpoints" }
+examples = [
+  "위에서 내려다본 각도로 바꿔줘",
+  "옆에서 찍은 것처럼 해줘",
+  "정면 말고 비스듬하게 보이게",
+  "좀 더 낮은 각도에서 올려다보게",
+  "카메라를 왼쪽으로 돌려서 찍은 느낌으로",
+  "탑뷰로 바꿔 주세요",
+  "45도 각도에서 본 사진으로",
+  "제품 옆면이 보이게 각도 바꿔줘",
+  "위에서 찍은 사진이 더 나을 것 같아요",
+  "오른쪽에서 본 모습으로 해줘",
+  "시점을 바꿔서 다시 만들어줘",
+  "눈높이에서 찍은 것처럼",
+  "하이앵글로 바꿔줘",
+  "로우앵글로 웅장하게",
+  "그릇 안이 보이게 위쪽에서",
+]
+
+[[branches]]
+key = "image_background"
+layer = "image"
+label = "배경"
+guide = "제품은 그대로 두고 제품 주변 배경 장소와 분위기를 새로 만듭니다. 바다, 카페, 나무 테이블, 단색 배경 같은 장면 변경."
+arguments = { scene = "English description of the new setting around the product. Do not describe the product itself." }
+examples = [
+  "배경을 바다로 바꿔줘",
+  "카페 테이블 위에 있는 것처럼",
+  "배경 그냥 흰색으로 깔끔하게",
+  "나무 식탁 위로 바꿔주세요",
+  "뒤에 벚꽃 있는 봄 느낌 배경",
+  "배경이 너무 복잡해요 단순하게",
+  "크리스마스 분위기 배경으로",
+  "대리석 위에 올려놓은 느낌",
+  "주방 배경으로 해줘",
+  "야외 피크닉 느낌으로 바꿔",
+  "배경색을 파스텔 핑크로",
+  "뒤쪽 배경 좀 어둡고 고급스럽게",
+  "시장 좌판 같은 배경",
+  "배경만 다시 만들어 주세요",
+  "가을 낙엽 있는 배경으로",
+  "검은 배경으로 바꿔줘",
+]
+
+[[branches]]
+key = "image_composition"
+layer = "image"
+label = "구도·크롭"
+guide = "사진 안에서 제품이 차지하는 크기와 여백, 확대와 축소, 잘리는 범위를 바꿉니다. 제품을 크게 보이게, 여백 넓게, 가운데로. 가까이서나 멀리서 찍은 것처럼 보이게 하는 것도 여기입니다."
+arguments = { zoom = "How much larger the product appears, from 0.6 (zoom out) to 1.6 (zoom in); 1 keeps the size.", position = "Where the product should sit in the photo." }
+choices = { position = ["keep", "center", "left", "right", "top", "bottom"] }
+examples = [
+  "제품을 더 크게 보이게 해줘",
+  "좀 더 확대해 주세요",
+  "멀리서 찍은 것처럼 작게",
+  "여백을 넓게 해줘",
+  "제품이 너무 작아요",
+  "가까이 당겨서 꽉 차게",
+  "더 가까이서 찍은 것처럼",
+  "제품을 가운데로 옮겨줘",
+  "제품을 오른쪽으로 치우치게",
+  "위쪽 여백 좀 줄여줘",
+  "줌아웃 해서 주변도 보이게",
+  "사진이 너무 꽉 차서 답답해요",
+  "제품이 잘렸어요 전체 다 보이게",
+  "구도를 바꿔줘",
+  "아래쪽을 좀 잘라줘",
+  "제품 위치를 왼쪽 아래로",
+]
+
+[[branches]]
+key = "image_product"
+layer = "image"
+label = "제품 모양"
+guide = "제품 자체의 모양, 양, 디테일, 토핑, 담음새를 고칩니다. 제품에 꽂거나 얹거나 넣는 것(빨대, 초, 고명, 얼음)도 여기입니다. 찍는 거리나 확대는 구도입니다. 배경과 글자는 그대로 둡니다. 실물과 달라질 수 있어 유사도 경고가 붙습니다."
+arguments = { instruction = "English description of the change to the product itself only." }
+examples = [
+  "토핑을 더 많이 올려줘",
+  "케이크 위에 딸기 하나 더",
+  "양이 더 푸짐해 보이게",
+  "치즈가 더 늘어나게",
+  "빵 모양을 좀 더 동그랗게",
+  "그릇에 더 가득 담아줘",
+  "크림을 더 높이 올려줘",
+  "고기를 더 두툼하게",
+  "음료에 얼음 더 넣어줘",
+  "제품 찌그러진 부분 펴줘",
+  "병 라벨이 더 잘 보이게",
+  "파슬리 같은 고명 올려줘",
+  "제품을 하나 더 놓아줘",
+  "단면이 보이게 잘라서",
+  "김이 모락모락 나게",
+  "음료에 빨대 꽂아줘",
+]
+
+[[branches]]
+key = "image_props"
+layer = "image"
+label = "소품 추가·지우기"
+guide = "제품이 아닌 주변 소품을 더하거나 지웁니다. 컵, 잔, 음료, 포크, 꽃, 냅킨, 숟가락, 곁들인 반찬 그릇이나 접시처럼 제품 옆에 따로 놓는 물건. 제품에 꽂거나 얹는 것은 제품 모양입니다. 제품과 글자는 건드리지 않습니다."
+arguments = { action = "add or remove.", object = "English name of the prop.", position = "Where to place or find it in English, or empty when not stated." }
+choices = { action = ["add", "remove"] }
+examples = [
+  "옆에 커피잔 하나 놓아줘",
+  "뒤에 있는 포크 지워줘",
+  "꽃 장식 좀 추가해줘",
+  "왼쪽에 이상한 물건 없애줘",
+  "숟가락 하나 옆에 놔줘",
+  "냅킨 깔아줘",
+  "뒤에 컵 지워 주세요",
+  "레몬 조각 옆에 두면 좋겠어",
+  "손님 손이 보이게 손 추가",
+  "구석에 쓰레기 같은 거 지워줘",
+  "와인잔 같이 놓아줘",
+  "젓가락 빼줘",
+  "허브 잎 몇 개 흩뿌려줘",
+  "소품 좀 줄여줘 너무 많아",
+  "옆에 메뉴판 놓아줘",
+  "곁들인 반찬 그릇 하나 치워줘",
+  "뒤에 있는 접시 치워줘",
+  "옆에 콜라 한 잔 놓아줘",
+]
+
+[[branches]]
+key = "image_shadow"
+layer = "image"
+label = "그림자·반사"
+guide = "제품 아래 그림자와 바닥 반사를 진하게, 연하게, 없애거나 만듭니다. 제품이 떠 보일 때 바닥에 붙여 줍니다."
+arguments = { instruction = "English description of the shadow or reflection change under the product." }
+examples = [
+  "그림자 좀 진하게",
+  "그림자 없애줘",
+  "제품이 떠 있는 것 같아요",
+  "바닥에 반사 생기게",
+  "그림자가 너무 어두워",
+  "그림자를 부드럽게",
+  "물에 비친 것처럼 반사",
+  "그림자 방향이 이상해요",
+  "바닥에 붙어 있게 해줘",
+  "그림자가 너무 길어요",
+  "광택 있는 바닥에 비치게",
+  "그림자 연하게 해주세요",
+  "아래 그림자 좀 넣어줘",
+  "제품 밑이 허전해",
+  "반사 빼줘",
+]
+
+[[branches]]
+key = "image_lighting"
+layer = "image"
+label = "조명"
+guide = "빛이 들어오는 방향과 빛의 분위기를 바꿉니다. 왼쪽 창가 빛, 노을빛, 스튜디오 조명, 역광, 아침 햇살 같은 조명 연출."
+arguments = { direction = "Where the light comes from.", prompt = "Short English description of the light quality and mood." }
+choices = { direction = ["left", "right", "top", "bottom", "none"] }
+examples = [
+  "빛을 왼쪽에서 들어오게",
+  "저녁 노을 느낌으로",
+  "햇살 받는 느낌",
+  "조명을 스튜디오처럼",
+  "역광으로 해줘",
+  "창가에서 들어오는 자연광",
+  "아침 햇살 같은 빛으로",
+  "조명이 너무 정면이라 밋밋해",
+  "오른쪽에서 빛 비추게",
+  "위에서 조명 떨어지게",
+  "촛불 조명처럼 은은하게",
+  "네온사인 조명 느낌",
+  "그늘진 부분에 빛 좀 넣어줘",
+  "빛 방향 바꿔줘",
+  "드라마틱한 조명으로",
+]
+
+[[branches]]
+key = "image_texture"
+layer = "image"
+label = "음식 질감"
+guide = "음식 표면의 질감만 살립니다. 촉촉함, 바삭함, 윤기, 신선함, 쫄깃함, 육즙. 모양과 위치는 그대로 두고 표면 느낌만 바꿉니다."
+arguments = { trait = "English texture to strengthen, such as moist, crispy, glossy, fresh, juicy, chewy.", strength = "Number from 0.3 (subtle) to 1.0 (strong)." }
+examples = [
+  "더 촉촉해 보이게",
+  "바삭바삭하게",
+  "윤기 나게 해줘",
+  "신선해 보이게",
+  "육즙이 흐르는 느낌",
+  "쫄깃해 보이게",
+  "면이 퍼져 보여요 탱탱하게",
+  "튀김옷이 더 바삭하게",
+  "과일이 싱싱해 보이게",
+  "케이크 시트 촉촉하게",
+  "소스에 광택 좀",
+  "고기가 퍽퍽해 보여",
+  "물방울 맺힌 것처럼 시원하게",
+  "빵 겉이 더 노릇노릇하게",
+  "질감 좀 살려줘",
+  "말라 보이는 거 고쳐줘",
+]
+
+[[branches]]
+key = "image_tone"
+layer = "image"
+label = "색감·밝기"
+guide = "사진 전체의 밝기, 따뜻함, 채도, 대비를 보정합니다. 새로 그리지 않고 색만 조정합니다."
+arguments = { brightness = "Integer -2..2.", warmth = "Integer -2..2 (positive is warmer).", saturation = "Integer -2..2.", contrast = "Integer -2..2." }
+choices = { brightness = [-2, -1, 0, 1, 2], warmth = [-2, -1, 0, 1, 2], saturation = [-2, -1, 0, 1, 2], contrast = [-2, -1, 0, 1, 2] }
+examples = [
+  "사진 좀 밝게",
+  "더 따뜻한 색감으로",
+  "너무 어두워요",
+  "색이 너무 진해요",
+  "쨍하게 해줘",
+  "차가운 톤으로",
+  "전체적으로 화사하게",
+  "채도 좀 낮춰줘",
+  "누렇게 보여요",
+  "선명하게 해주세요",
+  "빈티지한 색감으로",
+  "너무 밝아서 날아갔어",
+  "푸르스름한 거 고쳐줘",
+  "대비 좀 세게",
+  "색감이 칙칙해",
+]
+
+# ── 글자 분기 ───────────────────────────────────────────────
+
+[[branches]]
+key = "text_rewrite"
+layer = "text"
+label = "문구 다시 쓰기"
+guide = "제목, 상품명, 가격 문구의 내용을 바꿉니다. 말투, 길이, 새 문구, 가격 숫자 수정. 글자 모양과 위치는 그대로 둡니다."
+arguments = { role = "Text role to rewrite, from the supplied roles.", text = "Exact new Korean wording when the owner gave it, otherwise empty.", instruction = "Korean description of how to rewrite when no exact wording was given, otherwise empty." }
+choices = { role = "roles" }
+examples = [
+  "제목을 더 귀엽게 바꿔줘",
+  "가격 6000원으로 고쳐줘",
+  "문구가 너무 길어요 짧게",
+  "제목을 '오늘의 디저트'로",
+  "상품명 오타 있어요",
+  "좀 더 고급스러운 말투로",
+  "제목 다시 써줘",
+  "할인 느낌 나는 문구로",
+  "문구에 '수제' 넣어줘",
+  "가격 표시 바꿔줘 만원으로",
+  "제목에 계절감 넣어줘",
+  "반말 말고 존댓말로",
+  "상품명을 딸기라떼로 바꿔",
+  "카피가 별로예요",
+  "문장이 어색해요",
+]
+
+[[branches]]
+key = "text_add_remove"
+layer = "text"
+label = "글자 추가·삭제"
+guide = "새 글자 줄을 더하거나 기존 글자 줄을 지웁니다. 할인 문구, 영업시간, 이벤트 문구 추가, 가격이나 상품명 빼기."
+arguments = { action = "add or remove.", role = "Role to remove from the supplied roles; empty when adding.", text = "Exact Korean text to add; empty when removing.", position = "top, bottom, left, right, center, top_left, top_right, bottom_left, bottom_right, next_to_price or next_to_product_name for right beside that text, or empty for automatic placement." }
+choices = { action = ["add", "remove"], position = ["top", "bottom", "left", "right", "center", "top_left", "top_right", "bottom_left", "bottom_right", "next_to_price", "next_to_product_name", ""] }
+examples = [
+  "'오늘만 할인' 문구 넣어줘",
+  "가격 빼줘",
+  "아래쪽에 영업시간 적어줘",
+  "상품명 지워줘",
+  "이벤트 문구 하나 추가",
+  "'1+1' 써줘",
+  "가격 표시 없애 주세요",
+  "가게 이름 넣어줘",
+  "도입 문구 빼줘",
+  "'신메뉴' 라고 위에 써줘",
+  "예약 문의 전화번호 추가",
+  "글자 하나 더 넣고 싶어요",
+  "제목 말고 다 지워줘",
+  "'한정 수량' 추가해줘",
+  "작은 글씨 지워줘",
+]
+
+[[branches]]
+key = "text_font"
+layer = "text"
+label = "폰트"
+guide = "제목 글씨체(폰트) 분위기를 바꿉니다. 고딕, 명조, 붓글씨, 손글씨, 귀엽게, 고급스럽게, 힘 있게."
+arguments = { tone = "One typeface tone key from the supplied tones." }
+choices = { tone = "tones" }
+examples = [
+  "폰트 바꿔줘",
+  "글씨체를 귀엽게",
+  "손글씨 느낌으로",
+  "명조체로 해줘",
+  "고급스러운 글씨체",
+  "더 굵은 폰트로",
+  "붓글씨처럼",
+  "깔끔한 고딕으로",
+  "글꼴이 너무 딱딱해",
+  "할머니 손맛 느낌 글씨",
+  "세련된 서체로",
+  "힘 있는 굵은 글씨",
+  "폰트가 안 어울려요",
+  "글씨체 좀 부드럽게",
+  "포스터처럼 두꺼운 글씨",
+]
+
+[[branches]]
+key = "text_size"
+layer = "text"
+label = "글자 크기"
+guide = "제목, 상품명, 가격 글자의 크기를 키우거나 줄입니다. 위치와 글씨체는 그대로 둡니다."
+arguments = { role = "Text role from the supplied roles, or all.", scale = "Size multiplier from 0.5 to 1.8, such as 1.2 for a bit bigger." }
+choices = { role = "roles_or_all" }
+examples = [
+  "제목 글씨 더 크게",
+  "가격 좀 키워줘",
+  "글자가 너무 커요",
+  "상품명 작게",
+  "글씨 크기 줄여줘",
+  "가격이 잘 안 보여요",
+  "제목 좀 작게 해줘",
+  "글자 키워 주세요",
+  "가격을 제일 크게",
+  "제목이 너무 커서 부담스러워",
+  "글씨가 너무 작아 안 읽혀",
+  "상품명 두 배로",
+  "전체 글씨 조금 작게",
+  "가격 글씨 살짝만 크게",
+  "큼직하게 해줘",
+]
+
+[[branches]]
+key = "text_layout"
+layer = "text"
+label = "글자 위치"
+guide = "글자 묶음을 사진의 위, 아래, 왼쪽, 오른쪽, 가운데로 옮깁니다. 제품을 가리지 않는 빈 자리 안에서 옮깁니다."
+arguments = { role = "Text role from the supplied roles, or all.", position = "Target area of the poster." }
+choices = { role = "roles_or_all", position = ["top", "bottom", "left", "right", "center", "top_left", "top_right", "bottom_left", "bottom_right"] }
+examples = [
+  "글자를 위로 올려줘",
+  "제목 아래쪽으로",
+  "가격 오른쪽 아래에",
+  "글씨가 제품을 가려요",
+  "문구 왼쪽으로 옮겨줘",
+  "글자 위치 바꿔줘",
+  "가운데에 제목 놓아줘",
+  "가격을 제목 옆으로",
+  "글자를 구석으로",
+  "상품명 위치가 어색해",
+  "글씨를 위쪽 하늘 부분에",
+  "글자 배치 다시 해줘",
+  "레이아웃 바꿔줘",
+  "가격이 너무 멀리 떨어져 있어",
+  "제목이랑 가격 붙여줘",
+]
+
+[[branches]]
+key = "text_break_align"
+layer = "text"
+label = "줄바꿈·정렬"
+guide = "제목을 몇 줄로 나눌지, 어디서 줄을 바꿀지, 왼쪽·가운데·오른쪽 정렬을 바꿉니다."
+arguments = { role = "Text role from the supplied roles.", first_line = "Exact first words that end line one, or empty to keep the current break.", align = "left, center, right, or empty to keep." }
+choices = { role = "roles", align = ["left", "center", "right", ""] }
+examples = [
+  "제목 두 줄로 나눠줘",
+  "한 줄로 써줘",
+  "가운데 정렬로",
+  "왼쪽 정렬해줘",
+  "줄바꿈 위치가 이상해",
+  "'딸기' 다음에 줄 바꿔줘",
+  "오른쪽에 맞춰줘",
+  "세 줄로 쪼개줘",
+  "줄 나누지 마",
+  "글자 정렬 맞춰줘",
+  "단어가 이상하게 끊겨",
+  "첫 줄을 짧게",
+  "줄 간격 정리해줘",
+  "가운데로 맞춰 주세요",
+  "제목 줄바꿈 다시",
+]
+
+[[branches]]
+key = "text_color"
+layer = "text"
+label = "글자 색"
+guide = "글자 색을 바꿉니다. 빨간색, 흰색, 금색처럼 말한 색을 사진 색감에 맞추고, 배경과 대비가 모자라면 보정합니다."
+arguments = { role = "Text role from the supplied roles, or all.", color = "#RRGGBB for the requested color." }
+choices = { role = "roles_or_all" }
+examples = [
+  "글자 색 빨간색으로",
+  "제목 흰색으로 해줘",
+  "가격 색깔 바꿔줘",
+  "글씨가 배경에 묻혀요",
+  "금색 글씨로",
+  "글자 검정으로",
+  "색이 안 어울려요",
+  "글씨 좀 밝은 색으로",
+  "제품 색이랑 맞춰줘",
+  "가격 노란색",
+  "글자색 파란 계열로",
+  "글씨 색 너무 튀어요",
+  "제목만 갈색으로",
+  "핑크색 글씨",
+  "글자를 진한 초록으로",
+]
+
+[[branches]]
+key = "text_emphasis"
+layer = "text"
+label = "부분 강조색"
+guide = "제목 문구 중 특정 단어나 어절만 다른 색으로 강조합니다. 나머지 글자 색은 그대로 둡니다."
+arguments = { phrase = "Exact words inside the headline to emphasize.", color = "#RRGGBB for the emphasis." }
+examples = [
+  "'딸기'만 빨간색으로",
+  "제목에서 '할인'만 강조해줘",
+  "특정 단어만 색 다르게",
+  "'수제' 부분 눈에 띄게",
+  "가격 숫자 부분만 강조",
+  "강조 색 빼줘",
+  "'오늘만' 노란색으로 포인트",
+  "핵심 단어만 색깔 넣어줘",
+  "한 단어만 다른 색으로",
+  "'신메뉴'에 포인트 컬러",
+  "'반값' 강조해 주세요",
+  "포인트 색 바꿔줘",
+  "단어 하나만 튀게",
+  "'겨울' 글자만 파랗게",
+  "강조 단어 바꿔줘",
+]

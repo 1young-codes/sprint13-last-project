@@ -2,3 +2,5 @@
 # 설치 뒤 한 번: playwright install --with-deps chromium
 -r ../photo_retouch/requirements.txt
 playwright
+fonttools  # 글자 그릴 때 쓰는 글자만 담은 작은 폰트
+kiwipiepy  # 후수정 라우터의 BM25 형태소 분석

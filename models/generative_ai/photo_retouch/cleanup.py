@@ -33,7 +33,8 @@ def inpaint(model, crop: np.ndarray, hole: np.ndarray, long_side: int) -> np.nda
     mask = torch.from_numpy((resize(hole.astype(np.float32), size, nearest=True) > 0.5).astype(np.float32))[None, None].cuda()
     with torch.no_grad():
         filled = model(image, mask)[0].permute(1, 2, 0).float().cpu().numpy().clip(0, 1)
-    return resize(filled, (width, height))
+    # LaMa는 구멍 밖도 다시 그려 돌려줍니다(모서리 얼룩, 줄였다 키운 흐림). 구멍 밖은 원본을 그대로 둡니다(12/7 후수정).
+    return np.where(hole[..., None], resize(filled, (width, height)), crop)
 
 
 def load_inpaint_model():

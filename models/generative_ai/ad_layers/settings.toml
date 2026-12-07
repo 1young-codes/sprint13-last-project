@@ -158,3 +158,52 @@ label = "붓글씨 손글씨. 수제, 시장, 따뜻한 집밥, 손맛"
 headline = { font = "nanum_brush", tracking = -0.02, line_height = 0.95, scale = 1.25 }
 lead = { font = "pretendard", weight = 600, tracking = 0.04 }
 info = { font = "pretendard", weight = 600, tracking = 0.0 }
+
+# ── 후수정 사진 분기 (post_edit/image_edits.py) ─────────────────
+[post_edit]
+# 질감: 팀이 만든 MOSS 스타일 로라로 제품 부분만 다시 그립니다. 파일은 활용 예시와 같은 로라 폴더에 둡니다
+# (USAGE_EXAMPLES_LORA_DIR, 가상 머신: /data/models/lora).
+texture_lora = "style-project.safetensors"
+texture_lora_sha256 = "93142b6d70fa7f102305896c7d61b449ad1d0aeebc243dfa5eb6bf13e3214590"
+texture_lora_strength = 1.0
+texture_steps = 50                        # 활용 예시 생성과 같은 공식 기본값
+texture_cfg = 3.0
+texture_denoise = [0.25, 0.7]             # 질감 강도 0.3~1.0을 이 사이의 시작 노이즈로 옮김. 0.85는 조각 모양까지 바뀜(12/6)
+texture_long_side = 1024                  # 제품 주변을 이 크기로 키워 다시 그림
+texture_pad = 0.12                        # 제품 상자 둘레 여유 (상자 긴 변 대비)
+texture_min_change = 0.03                 # 제품 안 평균 화소 차이(0~1)가 이보다 작으면 한 번 더 세게 그림. 12/7 버블티·세럼 0.02, 치킨 0.07
+qwen_long_side = 768                      # 사진 편집(Qwen)을 돌리는 크기. 1024 완성 사진을 그대로 넣으면 노이즈가 남음
+# 제품 모양을 생성으로 고친 뒤 원본과 비교해 이보다 나쁘면 경고합니다(막지는 않음).
+product_warn = { iou = 0.85, structure = 0.9, delta_e = 12.0 }
+product_margin = 0.06                     # 제품 모양 편집에서 원본 배경을 지키지 않는 제품 둘레 (사진 긴 변 대비)
+# 조명: 배경에는 새 조명의 큰 밝기·색 분포만 곱합니다(배경 내용은 그대로).
+light_sigma = 0.08                        # 옮길 빛의 크기 (사진 긴 변 대비)
+light_ratio = [0.5, 1.8]                  # 배경 밝기를 바꾸는 배율 한계
+# 색감: 인자 -2~2 한 칸이 보정 값 몇에 해당하는지 (photo_retouch의 [params] 단위)
+tone_step = { brightness = 0.2, warmth = 0.3, saturation = 0.25, contrast = 0.3 }
+
+# 촬영 각도: Qwen으로 같은 장면을 다른 자리에서 다시 찍습니다. 각도 숫자만 쓰면 위에서 찍은 사진을 그대로 두어
+# (12/6 실험), 찍힌 모습(둥근 윗면이 타원, 옆면이 보임, 탁자 높이)을 문장으로 적습니다.
+[post_edit.viewpoints.top_down]
+label = "위에서 수직으로 (탑뷰)"
+prompt = "Show the same scene as a flat-lay photo taken from directly above, with the camera pointing straight down at the surface."
+
+[post_edit.viewpoints.high_angle]
+label = "하이 앵글 (비스듬히 내려다보기)"
+prompt = "Show the same scene as a 45-degree photo: the camera is in front of the table looking down diagonally, so round tops appear as ovals and the front side of the product is visible."
+
+[post_edit.viewpoints.three_quarter_left]
+label = "왼쪽 비스듬히"
+prompt = "Show the same scene as a diagonal 45-degree photo taken from the front-left corner of the table, so round tops appear as ovals and the product is seen from its left front side."
+
+[post_edit.viewpoints.three_quarter_right]
+label = "오른쪽 비스듬히"
+prompt = "Show the same scene as a diagonal 45-degree photo taken from the front-right corner of the table, so round tops appear as ovals and the product is seen from its right front side."
+
+[post_edit.viewpoints.eye_level]
+label = "눈높이 (정면)"
+prompt = "Show the same scene from a low, eye-level camera angle at table height, looking straight at the front of the product."
+
+[post_edit.viewpoints.low_angle]
+label = "로우 앵글 (올려다보기)"
+prompt = "Show the same scene from a very low camera angle at table height, looking slightly up at the product, with the table surface barely visible."

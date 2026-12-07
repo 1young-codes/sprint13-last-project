@@ -220,6 +220,56 @@ class MossImageModel:
                 self.calibration.append(recorder.remove()["cond"])
         return image
 
+    @torch.inference_mode()
+    def repaint(self, image: Image.Image, mask: Image.Image, embeds: torch.Tensor, negative: torch.Tensor, seed: int,
+                steps: int, cfg: float, denoise: float) -> Image.Image:
+        """image에서 mask가 흰 곳만 다시 그립니다(부분 재생성). 크기는 16의 배수여야 합니다.
+
+        사진을 잠재로 바꾼 뒤 denoise만큼 노이즈를 섞은 단계부터 그립니다(작을수록 원본에 가까움).
+        단계마다 mask 밖 잠재는 같은 노이즈 수준의 원본으로 되돌려 경계가 이어지게 합니다(blended latent).
+        부정 갈래의 22번 블록 건너뛰기와 CFG 결합은 공식 파이프라인과 같습니다. MagCache는 쓰지 않습니다
+        (중간에서 시작하는 단계에 맞춘 비율이 없음)."""
+        import numpy as np
+
+        pipe, vae, transformer = self.pipe, self.pipe.vae, self.pipe.transformer
+        width, height = image.size
+        if width % 16 or height % 16:
+            raise ValueError("부분 재생성 크기는 16의 배수여야 합니다")
+        pixels = torch.from_numpy(np.asarray(image.convert("RGB"), np.float32) / 127.5 - 1).permute(2, 0, 1)[None]
+        z = vae.encode(pixels.to(DEVICE, vae.dtype)).latent_dist.mode()
+        b, c, h, w = z.shape  # 디코딩의 2×2 펼치기를 거꾸로 묶고, 배치 정규화를 거꾸로 적용
+        z = z.reshape(b, c, h // 2, 2, w // 2, 2).permute(0, 1, 3, 5, 2, 4).reshape(b, c * 4, h // 2, w // 2)
+        bn, eps = vae.bn, vae.config.batch_norm_eps
+        original = ((z - bn.running_mean.to(z).view(1, -1, 1, 1))
+                    / (bn.running_var + eps).sqrt().to(z).view(1, -1, 1, 1)).float()
+        small = mask.convert("L").resize((width // 16, height // 16), Image.Resampling.BOX)
+        keep = torch.from_numpy(np.asarray(small, np.float32) / 255)[None, None].to(DEVICE)
+
+        scheduler = pipe.scheduler
+        scheduler.set_timesteps(steps, device=DEVICE)
+        sigmas = scheduler.sigmas.to(DEVICE)
+        start = min(int((sigmas[:-1] > denoise).sum()), len(scheduler.timesteps) - 1)
+        noise = torch.randn(original.shape, generator=torch.Generator(device="cpu").manual_seed(seed)).to(DEVICE)
+        latents = sigmas[start] * noise + (1 - sigmas[start]) * original
+        scheduler.set_begin_index(start)
+        positive, negative = embeds[None].to(DEVICE), negative[None].to(DEVICE)
+        masks = [torch.ones(e.shape[:2], dtype=torch.bool, device=DEVICE) for e in (positive, negative)]
+        for index in range(start, len(scheduler.timesteps)):
+            t = scheduler.timesteps[index]
+            prediction = transformer(latents, t, positive, masks[0]).sample.float()
+            if cfg != 1:
+                uncond = transformer(latents, t, negative, masks[1], skip_layers=(22,)).sample.float()
+                prediction = uncond + cfg * (prediction - uncond)
+            latents = scheduler.step(prediction, t, latents, return_dict=False)[0]
+            sigma = sigmas[index + 1]
+            latents = keep * latents + (1 - keep) * (sigma * noise + (1 - sigma) * original)
+        z = latents.to(vae.dtype)
+        z = z * (bn.running_var + eps).sqrt().to(z).view(1, -1, 1, 1) + bn.running_mean.to(z).view(1, -1, 1, 1)
+        b, c, h, w = z.shape
+        z = z.reshape(b, c // 4, 2, 2, h, w).permute(0, 1, 4, 2, 5, 3).reshape(b, c // 4, 2 * h, 2 * w)
+        decoded = vae.decode(z, return_dict=False)[0].clamp(-1, 1)
+        return pipe.image_processor.postprocess(decoded, output_type="pil")[0]
+
 
 if __name__ == "__main__":
     for key, entry in read_sources(SOURCES_FILE)["models"].items():
