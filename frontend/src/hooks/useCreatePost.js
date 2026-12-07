@@ -10,7 +10,7 @@ import {
   rewriteCaption,
 } from '../api/postApi.js'
 import { publishPosts } from '../api/feedApi.js'
-import { EMPTY_FORM, missingFields, parsePrice, toggleUsage } from '../postForm.js'
+import { EMPTY_FORM, missingFields, parsePrice, toggleUsage, usageItems } from '../postForm.js'
 import { postProgress } from '../postProgress.js'
 
 // 게시글 만들기의 "동작"만 모은 곳. 화면 모양은 들어 있지 않다.
@@ -55,7 +55,7 @@ export function useCreatePost({ onPublished } = {}) {
     if (!job || (job.status !== 'queued' && job.status !== 'running')) return undefined
     const timer = setTimeout(async () => {
       const next = await getPostJob(job.jobId)
-      setJob({ jobId: job.jobId, angles: job.angles, startedAt: job.startedAt, ...next })
+      setJob({ jobId: job.jobId, angles: job.angles, usageCount: job.usageCount, startedAt: job.startedAt, ...next })
     }, POLL_MS)
     return () => clearTimeout(timer)
   }, [job])
@@ -105,7 +105,8 @@ export function useCreatePost({ onPublished } = {}) {
         notes: form.notes.trim(),
         angles,
       })
-      setJob({ jobId, status: 'queued', angles, startedAt: Date.now() }) // startedAt: 지난 시간을 보여 주려고
+      // startedAt: 지난 시간을 보여 주려고, usageCount: 활용 예시 사진 수만큼 예상 시간을 늘리려고
+      setJob({ jobId, status: 'queued', angles, usageCount: usageItems(form.usageExample).length, startedAt: Date.now() })
       setExcluded([])
       setRedoing(null) // 새 게시글을 만들 때 이전 다시 만들기 안내가 남지 않게 (원영님 #53 리뷰)
       setRedoError('')

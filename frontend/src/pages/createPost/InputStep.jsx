@@ -100,7 +100,7 @@ export default function InputStep({ post }) {
     {submitError && <div className="card status error" role="alert">{submitError}</div>}
     <div className="footer">
       <span className="hint">
-        {canStart ? `다음을 누르면 게시글을 만들기 시작합니다. 약 ${estimateMinutes(angles.length)}분 걸립니다.` : `아직 안 넣은 칸: ${missing.join(', ')}`}
+        {canStart ? `다음을 누르면 게시글을 만들기 시작합니다. 약 ${estimateMinutes(angles.length, { usageCount: usageItems(form.usageExample).length })}분 걸립니다.` : `아직 안 넣은 칸: ${missing.join(', ')}`}
       </span>
       <button type="button" className="primary" disabled={!canStart || submitting} onClick={start}>
         {submitting ? '보내는 중…' : '다음'}

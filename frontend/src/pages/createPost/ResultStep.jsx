@@ -54,7 +54,7 @@ export default function ResultStep({
   const canRedo = ready && !publishing
   const estimate = redoing
     ? formatDuration(redoSeconds(redoing))
-    : `약 ${estimateMinutes(requested.length, { usagePhoto: job.usage_photo !== false })}분`
+    : `약 ${estimateMinutes(requested.length, { usagePhoto: job.usage_photo !== false, usageCount: job.usageCount })}분`
   const captionRedo = (post) => Boolean(redoing && (redoing.kind === 'revise' || (redoing.kind === 'caption' && redoing.post === post)))
   const photoRedo = (post) => (redoing?.kind === 'photo' && redoing.post === post ? (redoing.angle ?? 'usage') : null)
 

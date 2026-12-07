@@ -65,6 +65,7 @@ test('서버가 단계(stage)를 알려 주면 그 단계로 안내한다', () =
   assert.match(postProgress({ ...base, stage: 'angles' }).statusText, /^각도 사진을 만드는 중입니다 \(1\s\/\s2\)$/)
   assert.equal(postProgress({ ...base, stage: 'usage_photo' }).statusText, '활용 예시 사진을 만드는 중입니다 (약 5분)')
   assert.equal(postProgress({ ...base, stage: 'texts' }).statusText, '문구와 해시태그를 만드는 중입니다')
+  assert.equal(postProgress({ ...base, stage: 'usage_photo', usageCount: 3 }).statusText, '활용 예시 사진 3장을 만드는 중입니다 (약 7분)')
 })
 
 test('활용 예시 사진을 안 만드는 작업이면 각도 뒤에 문구만 만든다고 안내한다', () => {
