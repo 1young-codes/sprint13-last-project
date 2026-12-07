@@ -305,6 +305,11 @@ def changed_only(new: Image.Image, old: Image.Image, subject: np.ndarray) -> Ima
     keep = binary_dilation(grown, iterations=10) & ~product
     if not keep.any():
         return None
+    # 새 그림은 전체 색조가 원본과 조금 달라, 지운 젓가락 자리가 옅게 어두운 직사각형으로 남았습니다(12/7 치킨).
+    # 받는 곳 바로 바깥 띠에서 원본과 새 그림의 차이를 재어 그만큼 맞춥니다.
+    ring = binary_dilation(keep, iterations=12) & ~binary_dilation(keep, iterations=3) & ~edge & ~loose
+    if ring.sum() > 500:
+        a = np.clip(a + np.clip(np.median((b - a)[ring], axis=0), -0.05, 0.05), 0, 1)
     return to_image(blend(a, b, np.clip(gaussian_filter(keep.astype(np.float32), 4), 0, 1)))
 
 
