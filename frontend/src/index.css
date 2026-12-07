@@ -865,6 +865,25 @@ input[type='text'] {
   margin-top: 0;
 }
 
+/* 추천을 만드는 동안: 추천이 뜰 자리에 칸을 잡고 돌아가는 표시를 보여 준다 */
+.suggest-wait {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.suggest-wait .spinner {
+  flex-shrink: 0;
+}
+
 /* 추천 이유가 있을 때: 후보마다 한 줄 (버튼 + 이유). 좁으면 이유가 버튼 아래로 내려간다 */
 .suggest.reasons {
   flex-direction: column;
