@@ -662,6 +662,38 @@ def test_rewrite_failure_keeps_old_captions(client, monkeypatch):
     assert body["product_photo"] == first["product_photo"] and body["usage_example"] == first["usage_example"]
 
 
+def test_rewrite_retries_once_after_a_failure(client, rewriter, monkeypatch):
+    job_id = ready_job(client)
+    good = api.rewrite_product_captions
+    tries = []
+
+    def flaky(*a, **k):
+        tries.append(1)
+        if len(tries) == 1:
+            raise ValueError("가짜 일시 실패")
+        return good(*a, **k)
+
+    monkeypatch.setattr(api, "rewrite_product_captions", flaky)
+    rewrite(client, job_id, post="both")
+    body = wait_done(client, job_id)
+    assert len(tries) == 2 and body["redo_error"] is None
+    assert body["product_photo"]["caption"] == "새 product_caption"
+
+
+def test_rewrite_gives_up_after_two_failures(client, monkeypatch):
+    tries = []
+
+    def broken(*a, **k):
+        tries.append(1)
+        raise ValueError("가짜 실패")
+
+    monkeypatch.setattr(api, "rewrite_product_captions", broken)
+    job_id = ready_job(client)
+    rewrite(client, job_id, post="both")
+    body = wait_done(client, job_id)
+    assert len(tries) == 2 and body["redo_error"] == api.REDO_CAPTION_FAILED
+
+
 @pytest.mark.parametrize("body, detail", [
     ({}, "어느 문구를 다시 쓸지 알 수 없습니다."),
     ({"post": "other"}, "어느 문구를 다시 쓸지 알 수 없습니다."),

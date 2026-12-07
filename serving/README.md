@@ -15,7 +15,7 @@
 cd ~/sprint13-last-project
 export HF_HOME=/data/models/hf_cache CAMERA_ANGLE_CODE_DIR=/data/models/vendor
 set -a; . ~/.openai.env; . ~/.gemini.env; . ~/.instagram.env; set +a
-nohup /data/venv/bin/python serving/api.py > /data/outputs/na_sanghun/api.log 2>&1 < /dev/null &
+nohup /data/venv/bin/python serving/api.py >> /data/outputs/na_sanghun/api.log 2>&1 < /dev/null &
 ```
 
 - `CAMERA_ANGLE_CODE_DIR`: 깊이 모델(MoGe) 코드 위치. 빠지면 모델을 못 불러와 서버가 켜지지 않습니다.
@@ -29,7 +29,7 @@ nohup /data/venv/bin/python serving/api.py > /data/outputs/na_sanghun/api.log 2>
 모델 없이 켜기 (화면 연결 확인용, 그래픽 카드 안 씀. 각도 모델과 보정 모델을 모두 건너뜁니다. 위의 `cd`, `export`, `set -a` 줄 다음에):
 
 ```bash
-nohup /data/venv/bin/python serving/api.py --no-models > /data/outputs/na_sanghun/api.log 2>&1 < /dev/null &
+nohup /data/venv/bin/python serving/api.py --no-models >> /data/outputs/na_sanghun/api.log 2>&1 < /dev/null &
 ```
 
 각도는 모두 "이 각도는 만들지 못했습니다."로 돌려줍니다. 문구와 해시태그는 실제로 만들어서, 요청마다 OpenAI 비용이 듭니다.
