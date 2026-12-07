@@ -115,3 +115,28 @@ def test_plate_first_pipeline_styles_all_roles_and_rejects_shifted_or_eroded(tmp
     assert (tmp_path / "c1" / "guide.png").is_file()
     layer = Image.open(tmp_path / "c1" / "text_layer.png")
     assert layer.mode == "RGBA" and layer.getchannel("A").getextrema()[1] > 200
+
+
+def test_multiline_box_splits_and_distant_smudge_is_blocked():
+    ai = FakeAI({"items": [
+        {"role": "headline", "text": "커피 곁의\n딸기 달콤함", "box": [0.1, 0.10, 0.9, 0.30], "font": "do_hyeon"},
+        {"role": "product", "text": FIELDS["product_name"], "box": [0.3, 0.02, 0.7, 0.08], "font": "pretendard_bold"},
+        {"role": "price", "text": "6,500원", "box": [0.6, 0.85, 0.9, 0.93], "font": "pretendard_bold"},
+    ]})
+    items = poster_ad.plan_guide_boxes(ai, Image.new("RGB", (64, 64)), CONCEPT, TEXTS, load_settings()["poster"])
+    assert [it["text"] for it in items if it["role"] == "headline"] == ["커피 곁의", "딸기 달콤함"]
+    assert all("\n" not in it["text"] for it in items)
+
+    plate = Image.new("RGB", (256, 256), (220, 210, 200))
+    guide_layer = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+    ImageDraw.Draw(guide_layer).rectangle([70, 24, 186, 56], fill=(180, 20, 20, 255))
+    styled = plate.copy()
+    ImageDraw.Draw(styled).rectangle([70, 24, 186, 56], fill=(180, 20, 20))
+    # 글자에서 멀리 떨어진 벽 그림자 얼룩 (proximity 게이트로 차단되어야 함)
+    ImageDraw.Draw(styled).rectangle([2, 2, 24, 80], fill=(80, 60, 40))
+    boxes = [{"role": "headline", "text": "테스트", "box": [0.27, 0.09, 0.73, 0.22]}]
+    masks = [np.asarray(guide_layer.getchannel("A"), dtype=np.uint8) > 20]
+    _, text_layer, _, min_cov = poster_ad.extract_text_layer(plate, styled, boxes, guide_layer.getchannel("A"), masks)
+    alpha = np.asarray(text_layer.getchannel("A"))
+    assert min_cov > 0.9
+    assert int(alpha[10:40, 4:20].max()) == 0

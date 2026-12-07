@@ -103,6 +103,28 @@ def _typography_summary(concept: dict) -> str:
     return "\n".join(parts)
 
 
+def _split_multiline_items(items: list[dict]) -> list[dict]:
+    """모델이 한 항목 안에 줄바꿈(\\n)을 넣은 경우 세로 상자를 등분해 단행 항목으로 쪼갭니다."""
+    expanded: list[dict] = []
+    for item in items:
+        raw_text = str(item.get("text", ""))
+        parts = [line.strip() for line in raw_text.splitlines() if line.strip()]
+        if len(parts) <= 1:
+            clean = dict(item)
+            clean["text"] = parts[0] if parts else raw_text.strip()
+            if clean["text"]:
+                expanded.append(clean)
+            continue
+        x1, y1, x2, y2 = [float(v) for v in item["box"]]
+        step = (y2 - y1) / len(parts)
+        for idx, part in enumerate(parts):
+            sub = dict(item)
+            sub["text"] = part
+            sub["box"] = [x1, round(y1 + idx * step, 4), x2, round(y1 + (idx + 1) * step, 4)]
+            expanded.append(sub)
+    return expanded
+
+
 def plan_guide_boxes(ai, plate: Image.Image, concept: dict, texts: list[str], rule: dict) -> list[dict]:
     """글자 없는 깨끗한 실사 사진(plate)을 보고, 맞는 한글 밑그림을 올릴 자리·크기·색을 정합니다."""
     from ..photo_retouch.interpret import parse_json
@@ -111,8 +133,10 @@ def plan_guide_boxes(ai, plate: Image.Image, concept: dict, texts: list[str], ru
         headline=texts[0], product=texts[1], price=texts[2],
         layout=concept.get("type_layout") or concept.get("layout", ""), style=_typography_summary(concept),
     )
-    items = parse_json(ai.ask("poster_guide_boxes", [to_float(plate)], request,
-                              model=rule["check_model"])).get("items") or []
+    items = _split_multiline_items(
+        parse_json(ai.ask("poster_guide_boxes", [to_float(plate)], request,
+                          model=rule["check_model"])).get("items") or []
+    )
     if not items:
         return _fallback_boxes(concept, texts)
 
@@ -163,6 +187,7 @@ def _hex_to_rgba(value: str) -> tuple[int, int, int, int]:
 
 def _measure_styled_text(text: str, font_key: str, size: int, role: str) -> tuple[int, int, dict]:
     """가격은 숫자를 크게, '원'을 작게 맞춰 한국 상업 포스터 비례로 측정합니다."""
+    text = " ".join(text.splitlines()).strip() or " "
     main_font = load_guide_font(font_key, size)
     if role == "price" and text.endswith("원") and len(text) > 1:
         num, unit = text[:-1], "원"
@@ -295,12 +320,12 @@ def extract_text_layer(plate: Image.Image, styled: Image.Image, boxes: list[dict
 
     band = Image.new("L", (width, height), 0)
     draw = ImageDraw.Draw(band)
-    mx, my = round(220 * width / 1024), round(90 * height / 1024)
+    mx, my = max(12, round(56 * width / 1024)), max(8, round(38 * height / 1024))
     for item in boxes:
         x1, y1, x2, y2 = [float(v) for v in item["box"]]
         draw.rectangle([max(0, int(x1 * width) - mx), max(0, int(y1 * height) - my),
                         min(width, int(x2 * width) + mx), min(height, int(y2 * height) + my)], fill=255)
-    blur = max(1, round(14 * width / 1024))
+    blur = max(1, round(10 * width / 1024))
     zone_soft = np.asarray(band.filter(ImageFilter.GaussianBlur(blur)), dtype=np.float32) / 255.0
 
     outside = zone_soft < 0.05
@@ -318,14 +343,19 @@ def extract_text_layer(plate: Image.Image, styled: Image.Image, boxes: list[dict
     edge_alpha = np.clip((diff - low) / (high - low), 0.0, 1.0) * near_stroke
     core_alpha = np.clip((diff - high) / 25.0, 0.0, 1.0) * (np.asarray(core_clean, dtype=np.float32) / 255.0)
 
-    # 밑그림 글자 바로 안쪽은 그림자 위 어두운 세리프·반투명 유리 글자도 살도록 문턱을 낮춰 보강합니다
+    # 밑그림 글자·배지 주변 근접 마스크를 만들어, 멀리 떨어진 배경 그림자나 얼룩이 글자 층에 섞이지 않게 차단합니다
     guide_bin = guide_alpha.resize(plate.size).point(lambda v: 255 if v > 20 else 0)
     guide_near = np.asarray(guide_bin.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(2)),
                             dtype=np.float32) / 255.0
+    reach = guide_bin
+    for _ in range(3):
+        reach = reach.filter(ImageFilter.MaxFilter(max(5, round(29 * width / 1024) | 1)))
+    proximity = np.asarray(reach.filter(ImageFilter.GaussianBlur(max(2, round(6 * width / 1024)))),
+                           dtype=np.float32) / 255.0
     guide_floor = max(20.0, low * 0.65)
     guide_boost = np.clip((diff - guide_floor) / 30.0, 0.0, 1.0) * guide_near
 
-    alpha = np.clip(np.maximum(np.maximum(edge_alpha, core_alpha), guide_boost) * zone_soft, 0.0, 1.0)
+    alpha = np.clip(np.maximum(np.maximum(edge_alpha, core_alpha), guide_boost) * zone_soft * proximity, 0.0, 1.0)
 
     coverages = []
     pad_px = max(8, round(40 * width / 1024))
@@ -377,7 +407,6 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         headline_style=concept.get("headline_style") or fallback_style,
         product_style=concept.get("product_style") or "styled commercial product title matching the headline",
         price_style=concept.get("price_style") or "styled horizontal commercial price callout matching the headline",
-        accents=concept.get("accents", "none"),
         lines=" / ".join(f'"{item["text"]}"' for item in boxes),
     )
 
