@@ -23,11 +23,13 @@ from .layers import load_settings, to_float
 from .text_render import font_file
 
 GUIDE_FONTS = {
-    "black_han_sans": None,
-    "nanum_myeongjo": None,
-    "noto_serif_kr": "Bold",
-    "noto_sans_kr": "Bold",
-    "pretendard": "Bold",
+    "pretendard_light": ("pretendard", "Light"),
+    "pretendard_bold": ("pretendard", "Bold"),
+    "pretendard": ("pretendard", "Bold"),
+    "black_han_sans": ("black_han_sans", None),
+    "nanum_myeongjo": ("nanum_myeongjo", None),
+    "noto_serif_kr": ("noto_serif_kr", "Bold"),
+    "noto_sans_kr": ("noto_sans_kr", "Bold"),
 }
 
 
@@ -138,9 +140,8 @@ def plan_guide_boxes(ai, plate: Image.Image, concept: dict, texts: list[str], ru
 
 
 def load_guide_font(key: str, size: int) -> ImageFont.FreeTypeFont:
-    font_key = key if key in GUIDE_FONTS else "black_han_sans"
-    font = ImageFont.truetype(str(font_file(font_key)), max(12, size))
-    weight = GUIDE_FONTS[font_key]
+    font_name, weight = GUIDE_FONTS.get(key, ("black_han_sans", None))
+    font = ImageFont.truetype(str(font_file(font_name)), max(12, size))
     if weight:
         try:
             font.set_variation_by_name(weight)
