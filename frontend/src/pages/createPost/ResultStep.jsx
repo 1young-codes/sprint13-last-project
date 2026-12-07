@@ -8,9 +8,9 @@ import { formatElapsed } from '../../postForm.js'
 
 // 게시글 만들기 ② 결과 (컴퓨터 화면 모양): 만드는 동안 안내, 게시글 카드 2개, 게시 버튼
 
-// 만드는 중에 이전을 누르면 한 번 묻는다. 서버는 그 게시글을 계속 만들어서, 돌아가 다시 시작하면 그 뒤에서 순서를 기다려야 한다.
+// 만드는 중에 이전을 누르면 한 번 묻는다. 그러면 서버에 그만두라고 알리고 입력 화면으로 간다 (AD-95).
 function goBack(waiting, onBack) {
-  const question = '지금 만들던 게시글을 그만두고 입력 화면으로 갈까요? 서버는 이 게시글을 끝까지 만들어서, 다시 시작하면 그 뒤에서 기다려야 합니다.'
+  const question = '만들던 게시글을 그만두고 입력 화면으로 갈까요? 입력한 내용은 그대로 남습니다.'
   if (waiting && !window.confirm(question)) return
   onBack()
 }
@@ -92,6 +92,10 @@ export default function ResultStep({
       {/* 서버가 다시 만들기를 받지 않았거나(redoError), 다시 만들다 실패했을 때(job.redo_error). 이전 결과는 그대로 있다 */}
       {(redoError || (!waiting && job.redo_error)) && (
         <div className="card status error" role="alert">{redoError || job.redo_error}</div>
+      )}
+
+      {job.status === 'cancelled' && (
+        <div className="card status error" role="alert">{job.message || '그만둔 작업입니다. 이전을 눌러 다시 시작해 주세요.'}</div>
       )}
 
       {job.status === 'failed' && (

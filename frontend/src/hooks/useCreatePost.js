@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  cancelPostJob,
   createPostJob,
   getPostJob,
   getUsageSuggestions,
@@ -55,7 +56,8 @@ export function useCreatePost({ onPublished } = {}) {
     if (!job || (job.status !== 'queued' && job.status !== 'running')) return undefined
     const timer = setTimeout(async () => {
       const next = await getPostJob(job.jobId)
-      setJob({ jobId: job.jobId, angles: job.angles, usageCount: job.usageCount, startedAt: job.startedAt, ...next })
+      // 답을 기다리는 동안 "이전"이나 "다시 시작"으로 작업이 바뀌었으면 덮지 않는다 (그만둔 작업이 되살아나지 않게)
+      setJob((current) => (current?.jobId !== job.jobId ? current : { jobId: job.jobId, angles: job.angles, usageCount: job.usageCount, startedAt: job.startedAt, ...next }))
     }, POLL_MS)
     return () => clearTimeout(timer)
   }, [job])
@@ -199,6 +201,18 @@ export function useCreatePost({ onPublished } = {}) {
     return requestRedo(() => reviseCaptions(job.jobId, request), info)
   }
 
+  // 결과에서 "이전": 만드는 중(다시 만드는 중 포함)이면 서버에 그만두라고 알리고 입력 화면으로 간다 (AD-95).
+  // 12/4 시연에서 이전 뒤 다시 시작하면 앞 작업을 끝까지 만드느라 새 작업이 약 5분 기다렸다.
+  // 입력 화면에서는 "다음"으로 새 작업을 만들기 때문에, 그만둔 작업은 화면에서도 지운다.
+  function backToInput() {
+    if (job && (job.status === 'queued' || job.status === 'running')) {
+      cancelPostJob(job.jobId)
+      setJob(null)
+      setRedoing(null)
+    }
+    setStep(0)
+  }
+
   function restart() {
     changePhoto(null)
     setForm(EMPTY_FORM)
@@ -235,7 +249,7 @@ export function useCreatePost({ onPublished } = {}) {
     job,
     excluded,
     toggleSlide,
-    backToInput: () => setStep(0),
+    backToInput,
     publishing,
     publishError,
     publish,
