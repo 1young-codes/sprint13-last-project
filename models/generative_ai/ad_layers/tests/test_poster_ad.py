@@ -93,7 +93,8 @@ def test_plate_first_pipeline_styles_all_roles_and_rejects_shifted_or_eroded(tmp
         {"role": "price", "text": "0원", "box": [0.76, 0.80, 0.90, 0.90], "angle": 0, "color": "#FFF5E0", "font": "noto_serif_kr"},
     ]}
     ai = FakeAI(
-        {"lettering": ["SALE"]},  # 첫 번째 바탕에 엉뚱한 글자 → 바탕 한 번 재시도
+        {"lettering": ["SALE"]},  # 첫 번째 바탕에 엉뚱한 글자 → 바탕 재시도
+        {"lettering": []},        # 두 번째 바탕 깨끗함 확인
         boxes,                    # 깨끗한 바탕 위 밑그림 배치 (오타·좁은 가격 상자 자동 보정 확인)
         {"lettering": TEXTS},     # 시드 2 검수 통과 (시드 0 배경 이동, 시드 1 글자 깎임으로 건너뜀)
     )

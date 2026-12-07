@@ -58,14 +58,10 @@ def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict)
 
 
 def plate_request(concept: dict, rule: dict) -> str:
-    palette = concept.get("palette") or ""
-    if isinstance(palette, list):
-        palette = ", ".join(str(item) for item in palette)
     return rule["plate_prompt"].format(
         backdrop=concept.get("backdrop", ""),
-        layout=concept.get("layout", ""),
+        scene_layout=concept.get("scene_layout") or concept.get("layout", ""),
         accents=concept.get("accents", "none"),
-        palette=palette,
     )
 
 
@@ -108,7 +104,7 @@ def plan_guide_boxes(ai, plate: Image.Image, concept: dict, texts: list[str], ru
 
     request = rule["box_prompt"].format(
         headline=texts[0], product=texts[1], price=texts[2],
-        layout=concept.get("layout", ""), style=_typography_summary(concept),
+        layout=concept.get("type_layout") or concept.get("layout", ""), style=_typography_summary(concept),
     )
     items = parse_json(ai.ask("poster_guide_boxes", [to_float(plate)], request,
                               model=rule["check_model"])).get("items") or []
@@ -260,7 +256,17 @@ def extract_text_layer(plate: Image.Image, styled: Image.Image, boxes: list[dict
 
     alpha = np.clip(np.maximum(np.maximum(edge_alpha, core_alpha), guide_boost) * zone_soft, 0.0, 1.0)
 
-    coverages = [float(alpha[mask].mean()) for mask in item_masks if mask.any()]
+    coverages = []
+    pad_px = max(8, round(40 * width / 1024))
+    for item, mask in zip(boxes, item_masks):
+        guide_count = int(mask.sum())
+        if guide_count <= 0:
+            continue
+        x1, y1, x2, y2 = [float(v) for v in item["box"]]
+        rx1, ry1 = max(0, int(x1 * width) - pad_px), max(0, int(y1 * height) - pad_px)
+        rx2, ry2 = min(width, int(x2 * width) + pad_px), min(height, int(y2 * height) + pad_px)
+        solid = int((alpha[ry1:ry2, rx1:rx2] > 0.45).sum())
+        coverages.append(min(1.0, solid / guide_count))
     min_cov = min(coverages) if coverages else 1.0
 
     comp = plate_arr * (1.0 - alpha[..., None]) + styled_arr * alpha[..., None]
@@ -271,13 +277,15 @@ def extract_text_layer(plate: Image.Image, styled: Image.Image, boxes: list[dict
 
 
 def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, int], settings: dict) -> Image.Image:
-    """글자 없는 깨끗한 실사 상업 사진(plate)을 먼저 생성합니다. 엉뚱한 글자가 섞이면 한 번 다시 뽑습니다."""
+    """글자 없는 깨끗한 실사 상업 사진(plate)을 먼저 생성합니다. 엉뚱한 글자가 섞이면 최대 2번 다시 뽑습니다."""
     rule, generation = settings["poster"], settings["generation"]
     prompt = plate_request(concept, rule)
     base_seed, steps = generation["seed"], generation["steps"]
     plate = model.edit(photo, prompt, base_seed, steps, size=size).resize(size)
-    if read_lettering(ai, plate, rule):
-        plate = model.edit(photo, prompt, base_seed + 1, steps, size=size).resize(size)
+    for retry in (1, 2):
+        if not read_lettering(ai, plate, rule):
+            break
+        plate = model.edit(photo, prompt, base_seed + retry, steps, size=size).resize(size)
     return plate
 
 
