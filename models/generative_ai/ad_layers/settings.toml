@@ -207,3 +207,16 @@ prompt = "Show the same scene from a low, eye-level camera angle at table height
 [post_edit.viewpoints.low_angle]
 label = "로우 앵글 (올려다보기)"
 prompt = "Show the same scene from a very low camera angle at table height, looking slightly up at the product, with the table surface barely visible."
+
+# Ideogram 포스터 경로(ideogram_ad.py). 캡션 지시문 원문(ideogram_caption.json) 뒤에 rules를 덧붙여 언어모델에 보냅니다.
+[ideogram]
+captions = 3           # 상품마다 구도가 다른 시안 수
+text_margin = 0.25     # 그려진 글자를 지울 때 줄 높이 대비 넓히는 여유
+rules = """ADVERTISING RULES. These take priority wherever they conflict with the rules above.
+- The attached photo shows the real product being advertised. Emit it as exactly one obj element, and describe its shape, material, colours, label and visible parts from the photo so that it is recognisable.
+- The medium is a photograph that fills the whole frame edge to edge.
+- Never use bands, ribbons, banners, colour strips, boxes, panels, cards, frames or borders, neither behind lettering nor around the photograph or the product. Lettering sits directly on the photograph in a quiet area of it.
+- Emit every string listed under 'Text to typeset' as a text element with its characters exactly as given. Add no other lettering, logo, badge or watermark anywhere outside the product's own label.
+- The headline is the largest lettering. The product name and the price are much smaller and sit together.
+- No lettering overlaps the product."""
+swap_prompt = "The first image identifies the real product: its shape, proportions, materials, colours, label and visible parts. In the second image, replace the main product with that exact product, at the same position, scale and viewing angle, lit by the scene. Keep the rest of the second image unchanged. Add no text or graphics."
