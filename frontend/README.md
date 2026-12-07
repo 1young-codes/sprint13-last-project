@@ -27,6 +27,8 @@ npm run dev      # http://localhost:8504
 
 3. `npm run dev`를 다시 켭니다.
 
+서버에 연결하면 위쪽 줄의 계정 이름이 실제로 게시되는 팀 시연용 계정 `@part4team1`로 보이고 '예시' 표시가 없어집니다. 다른 계정에 게시하게 바꿨다면 같은 파일에 `VITE_INSTAGRAM_USERNAME=계정이름` 한 줄을 더 적습니다. 예시 결과에서는 실제로 올리지 않으므로 `@our_store_sample`과 '예시' 표시가 그대로 나옵니다.
+
 `.env.local`이 없거나 비어 있으면 서버 없이 **예시 결과**로 돌아갑니다. 시연 중 서버가 안 될 때 같은 흐름을 보여 주는 예비용으로도 씁니다.
 
 | 무엇 | 예시 결과에서 |
@@ -103,7 +105,7 @@ App.jsx  ── useApp() ──┬── desktop/DesktopApp.jsx (지금: 위쪽 
 | 예시 결과 | `src/api/sampleServer.js`, `src/api/sampleImages.js` | 서버 없이 같은 응답 모양으로 흉내 내기, 각도·활용 예시 자리 그림 그리기 |
 | | `src/api/storeApi.js` | 가게 이름, 한 줄 소개 저장 |
 | | `src/api/feedApi.js` | 게시한 게시글(내 피드) 저장 |
-| | `src/api/authApi.js` | 인스타그램 계정 연결 (지금은 예시) |
+| | `src/api/authApi.js` | 인스타그램 계정 연결 (연결은 아직 예시, 계정 이름은 서버에 연결되면 팀 시연용 계정) |
 | 동작 | `src/hooks/useApp.js` | 계정 연결과 끊기, 가게 정보, 내 피드, 지금 열린 탭 |
 | | `src/hooks/useCreatePost.js` | 게시글 만들기의 입력 검사, 시작, 2초마다 상태 묻기, 추천 묻기, 사진 빼기, 다시 만들기, 게시 |
 | | `src/hooks/useStoreForm.js` | 가게 설정 칸: 입력값, 바뀌었는지, 저장 |
