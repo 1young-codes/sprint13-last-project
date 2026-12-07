@@ -64,3 +64,24 @@ upscale_scale = 2
 angle_python = ""                # USAGE_EXAMPLES_ANGLE_PYTHON
 upscale_python = ""              # USAGE_EXAMPLES_UPSCALE_PYTHON
 retouch_python = ""              # USAGE_EXAMPLES_RETOUCH_PYTHON (가상 머신: /data/venvs/photo_retouch/bin/python)
+poster_python = ""               # USAGE_EXAMPLES_POSTER_PYTHON (가상 머신: /data/venvs/photo_retouch/bin/python, 글자를 그리는 playwright가 이 환경에만 있음)
+
+# ── 인스타그램 비율 (insta_ratio.py) ────────────────────────
+# post는 게시 크기, sdxl은 그 비율에 가장 가까운 SDXL 공식 해상도입니다. 첫 생성은 sdxl 크기로 합니다.
+[ratios]
+"1:1" = { post = [1080, 1080], sdxl = [1024, 1024] }
+"4:5" = { post = [1080, 1350], sdxl = [896, 1152] }
+"3:4" = { post = [1080, 1440], sdxl = [896, 1152] }
+"1.91:1" = { post = [1080, 566], sdxl = [1344, 768] }
+"9:16" = { post = [1080, 1920], sdxl = [768, 1344] }
+
+# 비율을 맞출 때 제품을 놓는 규칙입니다. 모두 틀(최종 사진) 대비 비율입니다.
+# 광고 레이어 설정(ad_layers/settings.toml [product])과 같은 기준으로, 위쪽은 포스터 문구 자리로 비워 둡니다.
+[framing]
+mask_threshold = 0.5             # 이보다 진한 마스크를 제품으로 봅니다
+bottom_y = 0.85                  # 제품 바닥의 세로 위치
+copy_height = 0.33               # 위에서부터 비워 둘 문구 자리
+max_share = 0.55                 # 제품이 틀 가로에서 차지할 최대 비율
+edge_margin = 0.03               # 제품과 틀 가장자리 사이 최소 여백
+fill_area = 1048576              # 가장자리를 늘려 그릴 때의 화소 수 (SDXL 1024×1024와 같음)
+fill_warning_share = 0.35        # 새로 그린 부분이 틀에서 이보다 넓으면 확인을 요청합니다

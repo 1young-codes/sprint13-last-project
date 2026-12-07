@@ -31,7 +31,13 @@ FIT_SCRIPT = """() => {
       size -= 1;
       el.style.fontSize = size + 'px';
     }
-    if (el.dataset.minFontSize && (size < minSize || !fits())) failed.push(el.id);
+    if (el.dataset.minFontSize && (size < minSize || !fits())) {
+      // 가장 작은 글자 크기로 한 줄에 쓸 때 필요한 상자 크기를 함께 돌려줘, 배치를 다시 짤 때 숫자로 알려 줍니다
+      el.style.fontSize = minSize + 'px';
+      el.style.whiteSpace = 'nowrap';
+      const need = [Math.ceil(text.getBoundingClientRect().width), Math.ceil(Math.max(el.scrollHeight, minSize / 0.9))];
+      failed.push([el.id, ...need]);
+    }
   }
   return failed;
 }"""
@@ -150,6 +156,18 @@ def fitted_text_sizes(texts, size):
     return {text["role"]: pixels for text, pixels in zip(texts, sizes, strict=True)}
 
 
+def too_small(texts, failed, size) -> str:
+    """모자란 상자마다 지금 크기와, 가장 작은 글자로 한 줄에 쓸 때 필요한 크기를 캔버스 대비 %로 적습니다.
+    가로로 긴 캔버스(1080×566)에서는 같은 %라도 상자가 낮아, 배치 모델이 정사각형 기준으로 잡으면 자주 모자랐습니다."""
+    width, height = size
+    parts = []
+    for element, need_w, need_h in failed:
+        text = texts[int(element[1:])]
+        parts.append(f"{text['role']}: 상자 {text['w'] / width:.0%}×{text['h'] / height:.0%}, "
+                     f"한 줄에 필요한 크기 {need_w / width:.0%}×{need_h / height:.0%}")
+    return f"캔버스 {width}×{height}, 폭×높이 기준 " + "; ".join(parts)
+
+
 def render_texts(texts: list[dict], size: tuple[int, int], folder: Path) -> None:
     """texts의 각 줄을 folder/<file>로 저장합니다. 줄마다 x, y, w, h, text, font, color, file이 있어야 합니다."""
     texts = [line for text in texts for line in text.get("lines", (text,))]
@@ -158,7 +176,6 @@ def render_texts(texts: list[dict], size: tuple[int, int], folder: Path) -> None
     with typography_page(texts, size) as page:
         failed = page.evaluate(FIT_SCRIPT)
         if failed:
-            roles = ", ".join(texts[int(element[1:])]["role"] for element in failed)
-            raise ValueError(f"글자 크기와 줄 수를 유지할 공간이 부족합니다 ({roles})")
+            raise ValueError(f"글자 크기와 줄 수를 유지할 공간이 부족합니다 ({too_small(texts, failed, size)})")
         for i, text in enumerate(texts):
             (folder / text["file"]).write_bytes(page.locator(f"#t{i}").screenshot(omit_background=True))
