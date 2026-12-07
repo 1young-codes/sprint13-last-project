@@ -267,7 +267,7 @@ button:disabled {
   color: var(--text);
 }
 
-/* 버튼처럼 보이는 링크 (인스타그램에서 확인하기) */
+/* 버튼처럼 보이는 링크 (내 피드 크게 보기의 인스타그램에서 보기) */
 a.button {
   display: inline-flex;
   align-items: center;
