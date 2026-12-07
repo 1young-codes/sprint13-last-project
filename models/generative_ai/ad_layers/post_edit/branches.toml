@@ -59,7 +59,7 @@ examples = [
 key = "image_composition"
 layer = "image"
 label = "구도·크롭"
-guide = "사진 안에서 제품이 차지하는 크기와 여백, 확대와 축소, 잘리는 범위를 바꿉니다. 제품을 크게 보이게, 여백 넓게, 가운데로."
+guide = "사진 안에서 제품이 차지하는 크기와 여백, 확대와 축소, 잘리는 범위를 바꿉니다. 제품을 크게 보이게, 여백 넓게, 가운데로. 가까이서나 멀리서 찍은 것처럼 보이게 하는 것도 여기입니다."
 arguments = { zoom = "How much larger the product appears, from 0.6 (zoom out) to 1.6 (zoom in); 1 keeps the size.", position = "Where the product should sit in the photo." }
 choices = { position = ["keep", "center", "left", "right", "top", "bottom"] }
 examples = [
@@ -69,6 +69,7 @@ examples = [
   "여백을 넓게 해줘",
   "제품이 너무 작아요",
   "가까이 당겨서 꽉 차게",
+  "더 가까이서 찍은 것처럼",
   "제품을 가운데로 옮겨줘",
   "제품을 오른쪽으로 치우치게",
   "위쪽 여백 좀 줄여줘",
@@ -84,7 +85,7 @@ examples = [
 key = "image_product"
 layer = "image"
 label = "제품 모양"
-guide = "제품 자체의 모양, 양, 디테일, 토핑, 담음새를 고칩니다. 제품에 꽂거나 얹거나 넣는 것(빨대, 초, 고명, 얼음)도 여기입니다. 배경과 글자는 그대로 둡니다. 실물과 달라질 수 있어 유사도 경고가 붙습니다."
+guide = "제품 자체의 모양, 양, 디테일, 토핑, 담음새를 고칩니다. 제품에 꽂거나 얹거나 넣는 것(빨대, 초, 고명, 얼음)도 여기입니다. 찍는 거리나 확대는 구도입니다. 배경과 글자는 그대로 둡니다. 실물과 달라질 수 있어 유사도 경고가 붙습니다."
 arguments = { instruction = "English description of the change to the product itself only." }
 examples = [
   "토핑을 더 많이 올려줘",

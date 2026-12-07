@@ -437,6 +437,7 @@ def test_product_change_warns_but_keeps_background(ad, monkeypatch):
     assert result["notes"] and "실물과 달라" in result["notes"][0]
     assert np.allclose(scene[30, 30], [40, 30, 25], atol=2)  # 제품 둘레 밖 배경은 원본
     assert (pixels(ad, "foreground.png") > 128).sum() > 300 * 350  # 마스크도 새 모양으로
+    assert scene[500, 700, 0] > 150  # 원래 둘레(가로 610까지)를 넘어 커진 가장자리도 잘리지 않음
 
 
 def test_lighting_moves_light_without_redrawing_background(ad, monkeypatch):

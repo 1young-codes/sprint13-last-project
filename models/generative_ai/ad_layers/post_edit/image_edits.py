@@ -394,11 +394,14 @@ def product(stage, layout, arguments, tools):
               f"camera angle and the lighting identical. {NO_TEXT}")
     new = to_float(qwen_edit(tools, scene, prompt))
     rule = load_settings()["post_edit"]
-    near = binary_dilation(subject > 0.5, iterations=max(1, round(rule["product_margin"] * max(scene.size))))
-    mixed = blend(new, to_float(scene), np.clip(gaussian_filter(near.astype(np.float32), 3), 0, 1))
     from ...photo_retouch.product_mask import product_mask
 
-    found = product_mask(tools.model("mask"), mixed)
+    # 받는 범위는 원래 제품과 새 제품을 합친 둘레입니다. 원래 제품 둘레만 받자 커진 딸기가 그 경계에서
+    # 각지게 잘렸습니다(12/7 과일). 둘레 안은 모두 새 그림이므로 새 그림의 제품 표시를 그대로 씁니다.
+    found = product_mask(tools.model("mask"), new)
+    near = binary_dilation((subject > 0.5) | (found > 0.5),
+                           iterations=max(1, round(rule["product_margin"] * max(scene.size))))
+    mixed = blend(new, to_float(scene), np.clip(gaussian_filter(near.astype(np.float32), 3), 0, 1))
     to_image(mixed).save(scene_path(stage, layout))
     save_subject(stage, found)
     change, warn = product_change(to_float(scene), mixed, subject, found), rule["product_warn"]
