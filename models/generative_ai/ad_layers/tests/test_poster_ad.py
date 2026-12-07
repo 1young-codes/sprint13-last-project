@@ -12,10 +12,11 @@ TEXTS = poster_ad.poster_texts(FIELDS, BRIEF["headline"])
 
 class FakeAI:
     def __init__(self, *answers):
-        self.answers, self.requests = list(answers), []
+        self.answers, self.requests, self.models = list(answers), [], []
 
     def ask(self, step, images, text, *, model=None):
         self.requests.append(text)
+        self.models.append(model)
         return json.dumps(self.answers.pop(0), ensure_ascii=False)
 
 
@@ -55,6 +56,7 @@ def test_poster_is_redrawn_with_a_new_seed_until_the_lettering_is_right(tmp_path
     assert poster_ad.make_poster(model, ai, Image.new("RGB", (8, 8)), {"name": "a", "headline_lines": ["커피 곁의", "딸기 달콤함"]},
                                  TEXTS, (64, 64), settings, tmp_path / "c1")
     record = json.loads((tmp_path / "c1" / "poster.json").read_text(encoding="utf-8"))
+    assert ai.models == [settings["poster"]["check_model"]] * 2
     assert model.seeds == [settings["generation"]["seed"], settings["generation"]["seed"] + 1]
     assert record["text_ok"] and record["seed"] == model.seeds[-1] and len(record["misreads"]) == 1
     assert "커피 곁의 / 딸기 달콤함" in record["prompt"] and (tmp_path / "c1" / "ad.png").is_file()

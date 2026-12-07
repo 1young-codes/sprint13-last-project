@@ -212,6 +212,8 @@ prompt = "Show the same scene from a very low camera angle at table height, look
 [poster]
 concepts = 3  # 상품마다 디자인이 다른 시안 수
 tries = 3     # 그려진 글자가 틀렸을 때 시드를 바꿔 다시 그리는 횟수(첫 장 포함)
+# 글자 검수 전용 모델. 기획에 쓰는 gpt-6-luna는 틀린 글자("달기", "겹의")를 뜻에 맞게 고쳐 읽어 통과시켰습니다(12/7, 4장 중 4장).
+check_model = "gpt-6.1-terra"
 concept_prompt = """You are an award-winning Korean advertising art director. Design a square social-media poster for a small shop's product (photo attached). Product: {product}. Campaign message: {message}
 
 Produce {count} genuinely different poster concepts that a professional design studio would be proud to publish: the kind where typography, product and colour are conceived together as one composition. The failure to avoid is a nice product photo with a caption placed in an empty corner. In a strong poster the headline lettering is a designed object with its own character and scale, the product and the lettering physically relate (overlap, tuck behind, wrap, align, echo each other's shapes), the palette is deliberate and limited, and the eye is led in a clear order.
@@ -230,5 +232,5 @@ Return JSON {{"concepts": [...]}} where each concept has:
 """
 draw_prompt = """Design a finished square Korean advertising poster for the product in the attached photo, keeping that exact product recognisable (same shape, parts, colours, label and packaging). Follow this design concept faithfully:
 {concept}
-The only lettering is exactly: "{headline}" (headline, broken as {lines}), {others}. Spell the Korean exactly. No bands, ribbons, boxes, panels, frames or borders behind or around lettering or the product. No other text or logos."""
+The only lettering is exactly: "{headline}" (headline, broken as {lines}), {others}. Spell the Korean exactly. No bands, ribbons, boxes, panels, frames or borders behind or around lettering or the product. Colour codes such as #A94B5A only say which colour to use and are never drawn as lettering. No other text or logos."""
 check_prompt = """Transcribe every piece of lettering drawn in this poster, character by character, exactly as it is drawn. Do not correct spelling and do not guess what was intended: a malformed or wrong Korean syllable must be copied as the syllable it actually looks like. Ignore lettering printed on the product's own label or packaging. Return JSON {"lettering": ["...", "..."]} in reading order, one entry per line."""

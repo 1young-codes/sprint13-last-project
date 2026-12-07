@@ -51,9 +51,9 @@ def draw_request(concept: dict, texts: list[str], rule: dict) -> str:
 def wrong_lettering(ai, poster: Image.Image, texts: list[str], rule: dict) -> str | None:
     """그려진 글자가 정해진 문구와 다르면 읽힌 글자를 돌려줍니다. 맞으면 None."""
     from ..photo_retouch.interpret import parse_json
-    from .creative_brief import MODEL
 
-    seen = parse_json(ai.ask("poster_lettering", [to_float(poster)], rule["check_prompt"], model=MODEL)).get("lettering") or []
+    seen = parse_json(ai.ask("poster_lettering", [to_float(poster)], rule["check_prompt"],
+                             model=rule["check_model"])).get("lettering") or []
     rest = squeeze("".join(seen))
     for text in texts:
         if squeeze(text) not in rest:
