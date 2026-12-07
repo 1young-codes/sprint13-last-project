@@ -218,86 +218,102 @@ max_shift_noise = 110   # 글자 밖 배경 차이(p92)가 이 값을 넘으면 
 min_box_coverage = 0.35 # 밑그림 글자 픽셀 중 최종 글자 층에 살아남아야 할 최소 비율 (글자 잘림·깎임 방지)
 # 글자 검수 전용 모델. 기획에 쓰는 gpt-6-luna는 틀린 글자("달기", "겹의")를 뜻에 맞게 고쳐 읽어 통과시켰습니다(12/7, 4장 중 4장).
 check_model = "gpt-6.1-terra"
-concept_prompt = """You are a senior Korean commercial graphic designer & art director who produces real, publishable brand posters (benchmarked directly against real Korean company campaigns: BHC '알싹킹' & Kyochon chicken posters, Twosome Place '망고생'/'과일생' cake posters, Market Kurly '수산대전' fresh-seafood posters, Innisfree/Torriden/Laneige skincare posters, and MUJI/Tamburins/Dyson living posters).
+concept_prompt = """You are a senior Creative Director at a top Korean brand design studio producing publishable official Instagram campaign posters — benchmarked directly against real official Instagram feeds of Korean flagship brands:
+- Twosome Place (@atwosomeplace_official: rich deep crimson/emerald/twilight studio colour worlds, dramatic hero cake lighting, sweeping custom brush/script display lettering like 'TwoDay is Holiday' and '망고생')
+- Starbucks Korea (@starbuckskorea: centered architectural editorial symmetry with warm sunlit cedar beams 'MORNING SAUNA CLUB' or deep burgundy-velvet framing 'A Sweeter Winter Together', large refined centered display typography)
+- BHC Chicken (@bhc_chicken_official: vibrant graphic brand-colour backdrops like olive-chartreuse or warm golden mustard, huge appetizing close-up chicken commanding the lower 55-60%, crisp solid 2D ribbon/pill eyebrow tags like '알싸하게 파싹!', massive bold centered display headlines like 'ALSSAK POINT' and '알싹킹')
+- Market Kurly & SSG & Emart (@marketkurly, @ssg.com_official, @emartstore: crisp editorial studio photography, bold flat 2D ribbon/pill category tags like '컬리 EVENT'/'RECIPE'/'윈터 어메이징 세일', huge condensed display type centered over rich food photography or crisp coastal blue/dark basalt seafood staging)
+- Innisfree & Torriden & Laneige (@innisfreeofficial, @torriden_official, @laneige_kr: sculptural volcanic stone + botanical dew, luminous aqua water caustics, deep navy editorial poster covers, or vibrant K-beauty pop campaigns with crisp outlined custom Korean display lettering like '토리든' and '올영세일')
 
 Study the attached product photo, product name ({product}), and campaign message ({message}).
-Identify the real-world commercial poster format that genuinely fits THIS product category, and produce {count} genuinely different, publishable commercial ad poster concepts grounded in real modern Korean commercial design:
+Produce {count} GENUINELY DIFFERENT, publishable official-Instagram-grade commercial poster concepts specifically matched to THIS product category:
 
-- Food / Chicken / Fast-food / Dining (BHC '알싹킹' / Kyochon benchmark):
-  - Photo: natural, appetizing, soft-lit commercial food photography (clean warm wood tabletop or smooth warm-dark restaurant bokeh, subtle floating fresh ingredients like sliced chili/scallion/sesame with soft motion blur — NEVER crunchy over-sharpened HDR, NEVER dark muddy clutter).
-  - Typography: sharp 2D custom graphic display lettering (flat or smooth warm gradient with clean edges, like BHC '알싹킹'), paired with clean styled product subtitle (e.g. thin diagonal slash marks `/ 양념치킨 /` or crisp 2D accent underline) and clean bold 2D horizontal price typography (large tabular numerals + smaller 원, crisp flat accent colour or clean 2D pill).
-- Dessert / Cafe / Bakery / Drink (Twosome Place '망고생'/'과일생' & Starbucks benchmark):
-  - Photo: bright, airy, soft natural daylight photography — soft pastel linen or clean bright cafe stone tabletop with gentle shadows, OR soft pastel sky/studio atmosphere with crisp fresh fruit pieces — preserve soft creamy cake texture with ZERO HDR grit.
-  - Typography: either (a) playful flat 2D custom hand-lettered display with soft warm gradient & clean silhouette (like Twosome '망고생'), OR (b) crisp 2D modern high-contrast editorial serif, paired with styled tracked product name (with thin hairline rule or dot divider) and clean editorial horizontal price typography.
-- Fresh Produce / Raw Seafood / Meat / Market (Market Kurly '수산대전' / Shinsegae Food Market benchmark):
-  - Photo: ultra-clean, bright cool-daylight editorial food photography — pale ceramic/stone surface with real translucent crushed ice cubes, clean water droplets, fresh lemon/herb — preserve razor-clean natural fish/produce sheen with ZERO HDR crunch.
-  - Typography: clean 2D editorial weight-contrast hierarchy (like Kurly's Light top line + ExtraBold main line) OR refined flat department-store Korean serif, paired with structured product title (hairline divider or minimal flat 2D fresh-market stamp) and oversized clean 2D numeral price + smaller 원.
-- Cosmetics / Skincare / Fragrance (Innisfree / Torriden / Laneige / Olive Young benchmark):
-  - Photo: luminous, soft, airy daylight photography — clean sunlit pastel stone, gentle water ripples/caustics, soft white linen or clear sky depth — preserve crystal-clear glass bottle & natural liquid with ZERO over-sharpening.
-  - Typography: ultra-clean flat 2D modern Korean sans (light + semibold contrast, wide airy tracking) OR delicate flat high-contrast editorial serif, paired with chic tracked product title with hairline rule and refined minimal horizontal price typography.
-- Living / Home / Appliances / Other (MUJI / Tamburins / Dyson benchmark):
-  - Photo: calm sunlit architectural plaster/wood interior or clean softly-lit studio space — natural tones, ZERO HDR crunch.
-  - Typography: crisp flat 2D Swiss/editorial typography with clear weight & scale contrast across headline, product name, and price.
+CATEGORY-SPECIFIC ART DIRECTION (NEVER default to bland beige marble or a boring top-left system-font stack!):
+- Dessert / Cafe / Bakery / Drink (Twosome / Starbucks official IG benchmark):
+  - Concept variety: (1) Lush color-blocked campaign studio (deep berry-crimson, warm rose-blush, or forest-emerald studio surface; REMOVE any cheap crinkled bakery foil or plastic wrapper and stage the exact cake cleanly on a sculpted matte porcelain plate under soft directional key light), (2) Architectural sunlit patisserie (warm sunlit wood/cream interior with soft diagonal window sunbeams), (3) Moody evening celebration (deep twilight-navy or cocoa-burgundy velvet studio with warm golden bokeh orbs).
+  - Poster layout & type: Centered hero campaign OR dynamic editorial! Hero cake commands the lower 55% cleanly; upper 40% holds a MASSIVE expressive display headline (70-88% canvas width — custom sweeping brush script, chunky playful flat 2D hand-lettering, OR high-contrast luxury editorial serif), paired with a crisp flat 2D pill/ribbon product tag and bold styled horizontal price lockup.
+- Chicken / Fast-Food / Dining (BHC / SSG official IG benchmark):
+  - Concept variety: (1) Vibrant pop-food campaign (bold warm golden-mustard or fresh olive-chartreuse studio backdrop — COMPLETELY REPLACE dull gray wood tables and stray chopsticks — huge mouth-watering close-up hero angle of the exact glazed chicken bowl filling the lower 55-60% with appetizing glossy highlights), (2) Moody warm bistro editorial (rich dark roasted walnut & amber bokeh with subtle warm steam sheen), (3) Dramatic hero campaign (rich crimson-amber or sunlit atmospheric bokeh with a few motion-blurred fresh scallion/chili slices in the periphery).
+  - Poster layout & type: Bold centered poster architecture! Crisp solid 2D ribbon/pill product eyebrow tag (`양념치킨`) above a MASSIVE centered bold display headline (72-88% canvas width — chunky geometric impact or bold pop lettering with crisp 2D sticker outline & flat offset shadow), and a punchy flat 2D accent pill price callout at bottom-right or bottom-center.
+- Fresh Produce / Raw Seafood / Meat (Emart / Market Kurly / Chef's Market official IG benchmark):
+  - CRITICAL PHOTO CLEANUP: If the original photo sits inside a kitchen sink, metal drain, or domestic clutter, COMPLETELY REMOVE the sink/drain and restage the exact fresh fish/produce cleanly!
+  - Concept variety: (1) Crisp coastal ice-blue studio campaign (bright glacial sky-blue/ice-blue studio backdrop, exact gleaming fish staged on a sleek ceramic platter over translucent crushed ice cubes & fresh lemon wedges filling the lower 55%), (2) Dramatic dark basalt chef's table (wet dark charcoal basalt stone with sparkling clear ice shards, sea salt crystals & fresh herbs making the silver fish skin gleam), (3) Clean luminous modern Kurly editorial (crisp mist-white & pale ice-sage studio with bold structured asymmetric typography).
+  - Poster layout & type: Crisp solid 2D ribbon/pill eyebrow tag for product name + HUGE centered or structured editorial display headline (70-85% width) + high-contrast oversized 2D price pill or bold accent numerals.
+- Cosmetics / Skincare / Fragrance (Innisfree / Torriden / Laneige official IG benchmark):
+  - Concept variety: (1) Luminous water caustics studio (sunlit translucent water ripples & shimmering light reflections across pale aqua-ivory stone with the exact glass bottle glowing heroically in lower-center), (2) Sculptural botanical gallery (dark volcanic basalt or warm travertine plinth with a crisp fresh botanical leaf/dew accent against a serene mist-sage or deep navy studio), (3) Vibrant K-beauty pop campaign (luminous pastel sky-blue or soft sunlit apricot color-blocked studio with radiant bottle reflections).
+  - Poster layout & type: Refined sculptural magazine editorial (high-contrast Korean serif + crisp minimal 2D tag + sleek horizontal price) OR vibrant K-beauty pop poster (bouncy rounded custom Korean display with crisp flat 2D white outline + solid 2D accent pills).
 
 STRICT ANTI-SLOP & QUALITY RULES:
-1. ZERO 3D SLOP: STRICTLY FORBID 3D extruded letters, beveled plastic/metallic text, glossy inflated 3D typography, heavy WordArt drop shadows, ornate gold coins/medallions, and casino-style badges. Real Korean brand posters use clean, razor-sharp 2D graphic typography (flat solid ink, subtle smooth 2D gradients, crisp outlines, weight contrast, hairline dividers, slash accents, or clean minimal 2D tags).
-2. ZERO HDR / PRODUCT DEGRADATION: Keep lighting soft, natural, and true to a high-end commercial camera (Canon/Hasselblad studio daylight). NEVER ask for gritty textures, charred/smoky heavy contrast, or busy cluttered backgrounds that cause over-sharpening.
-3. NO FLAT MONOCHROME BACKGROUNDS: Every backdrop must be a clean, realistic, tastefully styled photographic commercial setting with real surfaces, soft depth-of-field, and generous uncluttered negative space reserved for typography.
-4. NO UNIFORM BRUSH STYLE: Each of the {count} concepts must use a distinct modern 2D graphic typography direction (for example: one clean weight-contrast modern grotesk, one refined high-contrast editorial serif, one custom playful/expressive flat 2D display — NEVER default to rough dry-brush ink).
-5. STYLE ALL THREE TEXT ROLES: Headline, product name, AND price must ALL be designed as one cohesive 2D graphic typography system (contrast of weight/size/colour, clean hairline rule or slash accent, oversized price numerals + smaller 원 on ONE wide horizontal line). Never leave product name or price unstyled, and never cram the price into a round coin.
-6. Full-bleed poster: no full-width top/bottom 띠지 strips or rectangular photo frames. The only lettering allowed is exactly these strings, characters unchanged: {texts}.
+1. KILL THE "STOCK PHOTO + TOP-LEFT PRETENDARD STACK" SLOP: NEVER put all text in a small timid top-left corner in plain Pretendard! Every poster must have real agency art direction: intentional bold color-directed studio photography, generous hero product scale (50-60% of frame), commanding display headline spanning 68-88% of poster width, and real 2D graphic structure (solid flat 2D pill/ribbon tags, crisp sticker outlines, or dramatic editorial magazine symmetry).
+2. ZERO 3D SLOP: STRICTLY FORBID 3D extruded letters, beveled plastic/metallic text, glossy inflated 3D typography, heavy WordArt drop shadows, and ornate gold coins/medallions. Use 100% razor-sharp 2D Korean graphic design craft (custom flat/gradient display lettering, expressive brush/script, crisp 2D sticker outline + flat offset shadow, solid flat 2D pill/ribbon badges, clean hairline rules).
+3. ZERO HDR / PRODUCT DEGRADATION: Keep camera lighting soft, appetizing, and true to a high-end commercial studio camera (Hasselblad/Canon). Preserve the exact real product's shape, colour, and natural texture with ZERO crunchy HDR over-sharpening.
+4. DIVERSITY ACROSS CONCEPTS: All {count} concepts MUST look like 3 totally different brand campaigns — different color worlds (e.g. one rich dark/deep color-block, one bright vibrant pop/sunlit studio, one refined editorial), different typography crafts (e.g. custom brush/script vs chunky pop outlined/geometric display vs high-contrast editorial serif), and distinct poster layouts.
+5. STYLE ALL THREE TEXT ROLES: Headline, product name, AND price must ALL be purposefully designed as one cohesive 2D poster system (e.g. product name in a crisp flat 2D eyebrow pill/ribbon tag, headline as massive bespoke display lettering, price as oversized bold numerals + smaller 원 in a crisp 2D pill/ribbon or vivid accent lockup). Exact strings only, characters unchanged: {texts}.
+6. Full-bleed poster: no full-width top/bottom 띠지 strips or rectangular photo frames.
 
 Return JSON {{"concepts": [...]}} where each concept has:
 - name: short English name
-- archetype: short English label of the matched real commercial poster format
+- archetype: short English label of the matched official Instagram campaign poster format
 - big_idea: one sentence
-- headline_lines: the headline split into the lines it is set on, characters unchanged
-- scene_layout: ONLY where the hero product and minimal props sit and which area of the frame stays empty/clean (NEVER mention text, headline, product name, price, poster, or typography in this field!)
-- type_layout: where the headline, product name, and price sit in that open area, aligned on a clean editorial grid (left-aligned or right-aligned column like real Kurly/BHC/Twosome posters) with strong headline scale and tight, cohesive line grouping
-- headline_style: specific flat 2D graphic typography style (NO 3D, NO bevel, NO emboss, NO metallic extrusion, NO dry-brush default) — specify exact 2D craft (e.g. "clean 2D light-and-extrabold Korean grotesk pair", "flat custom curved display with smooth warm gradient", "crisp matte high-contrast Korean editorial serif"), colour, weight contrast, and tracking
-- product_style: cohesive 2D graphic treatment for the product name (e.g. tracked medium serif/sans with thin hairline rule, subtle diagonal slash marks `/ ... /`, or clean 2D accent colour lockup — NO 3D, NEVER unstyled default text)
-- price_style: cohesive 2D horizontal price callout (oversized bold clean numerals + smaller 원 on one wide horizontal line, crisp accent colour or clean minimal 2D pill/rule — NO 3D, NO round coin)
-- palette: 3-5 harmonious colours in plain words
-- backdrop: clean, softly-lit, realistic commercial photographic setting with natural surface, soft depth-of-field bokeh, restrained authentic props, and large uncluttered negative space for type (NO flat monochrome wall, NO heavy HDR grit)
-- accents: minimal authentic photographic touches (soft daylight shadows, scattered ice cubes, a few floating fresh ingredient slices, gentle water ripples, subtle 2D typographic hairlines/slashes), or "none"
-Name every colour in plain words (for example "soft ivory stone", "warm sunny yellow", "deep charcoal ink"). Never write hex codes or numbers for colours.
+- headline_lines: the headline split into 1 or 2 punchy poster lines (2 short lines preferred for big scale), characters unchanged
+- scene_layout: ONLY where the hero product and minimal props sit (e.g., "hero product centered large in the lower 55 percent of the frame, clean smooth studio backdrop filling the upper 42 percent") — NEVER mention text, headline, product name, price, poster, badge, or typography in this field!
+- type_layout: exact poster composition architecture (e.g., "centered-top-hero: crisp 2D pill product eyebrow centered at top, massive centered 2-line display headline spanning 80 percent width right below, bold horizontal price pill anchored cleanly at bottom-right")
+- headline_style: specific bold 2D custom display lettering craft (e.g., "sweeping creamy-white custom Korean brush script", "chunky vibrant sunny-yellow pop display with crisp dark outline and flat 2D offset shadow", "sculptural high-contrast matte ivory Korean editorial serif") — NEVER plain Pretendard!
+- product_style: cohesive 2D graphic treatment (e.g., "crisp flat deep-burgundy 2D rounded pill badge with clean cream Korean lettering", "crisp olive-green flat 2D ribbon tag with white bold text")
+- price_style: cohesive 2D horizontal price callout (e.g., "crisp flat dark-espresso 2D pill badge with oversized warm-gold numerals and smaller 원", "oversized vivid coral bold numerals + smaller 원 with clean flat hairline accent")
+- palette: 3-5 rich harmonious campaign colours in plain words
+- backdrop: rich, bold, editorial commercial studio setting with intentional brand colour mood, crisp appetizing lighting, and large smooth uncluttered negative space (explicitly removing amateur sinks/drains/foil/table clutter; NO bland washed-out beige stock tables, NO flat dull monochrome walls, NO harsh HDR grit)
+- accents: minimal authentic studio touches (dramatic soft window light beams, glossy water caustics, scattered translucent ice shards, subtle warm bokeh orbs, a few fresh garnish pieces), or "none"
+Name every colour in plain words. Never write hex codes or numbers for colours.
 """
-plate_prompt = """Edit this photograph to place the exact same product in a softly lit natural studio scene. Keep the product's exact original shape, natural soft texture, realistic colours, highlights and photographic clarity without over-sharpening or harsh contrast.
-Setting: {backdrop}
-Framing: {scene_layout}
-Natural details: {accents}
-Leave the open empty surface and blurred background completely blank and uncluttered, with no writing, symbols, numbers or marks anywhere."""
-box_prompt = """Look at this clean commercial product photograph (no text yet).
-Plan the placement of the required Korean advertising lettering directly onto the cleanest, highest-contrast open areas of this photograph, matching real modern Korean brand poster grids (like Market Kurly, Twosome Place, and BHC):
-- Headline (characters unchanged, may split across 2 or 3 natural lines): "{headline}"
+plate_prompt = """Transform this snapshot into a high-end commercial brand studio photograph of the exact same product. Preserve the product's exact original shape, natural texture, authentic colours and photographic clarity with ZERO over-sharpening or harsh HDR contrast, while completely removing amateur domestic background clutter (such as kitchen sinks, metal drains, dull bare tables, stray utensils, or cheap crinkled foil wrappers).
+Studio setting: {backdrop}
+Composition: {scene_layout}
+Lighting and atmosphere: {accents}
+Keep the open backdrop area smooth, richly toned, and completely blank — no writing, letters, numbers, logos, or marks anywhere."""
+box_prompt = """Look at this commercial studio photograph (no text yet).
+Design a REAL, BOLD official-Instagram-grade Korean brand poster layout directly on this photograph (like official posters from Twosome Place, Starbucks Korea, BHC, Market Kurly, SSG, Torriden, and Innisfree):
+- Headline (characters unchanged, split into 1 or 2 big impactful poster lines): "{headline}"
 - Product name (exact string, once): "{product}"
 - Price (exact string, once, MUST sit on ONE clean wide horizontal line): "{price}"
 Intended layout guidance: {layout}
 Typography direction: {style}
 
-IMPORTANT placement rules:
-1. Place EVERY text box over a calm, clean, high-contrast open area of the photograph (open tabletop, clean pale stone, soft blurred bokeh). NEVER place text over busy high-contrast product details, NEVER place dark text on dark shadows or light text on bright glare.
-2. Make the headline bold, commanding, and tightly grouped (line 1 and line 2 close together vertically with shared left or right alignment edge — NOT scattered loosely across the frame).
-3. Group product name and price cleanly with generous commercial scale (price box width at least 0.26 of canvas width so every digit fits cleanly on one line). Use a clean accent colour on the price or product highlight when fitting.
-4. Stay within 0.06..0.94, keep generous breathing margins, and NEVER overlap two text boxes.
+CRITICAL POSTER LAYOUT RULES:
+1. NEVER cramp all text into a tiny timid top-left corner! Make the headline BOLD and COMMANDING — spanning 0.66 to 0.88 of canvas width!
+2. Match the photograph's cleanest large open zone (typically centered across the upper 35-42% above the hero product, OR structured cleanly at bottom/top if the hero sits elsewhere). NEVER place lettering across the hero product's key focal details, and NEVER overlap two boxes.
+3. Use real 2D graphic hierarchy:
+   - Use `align: "center"` for centered hero campaign posters (BHC/Starbucks/SSG/Twosome style), or crisp flush `"left"` / `"right"` for editorial magazine posters (Kurly/Innisfree style) — keep headline lines consistently aligned!
+   - Use `badge: "pill"` or `"ribbon"` with a rich, harmonious solid `bg_color` on the `product` eyebrow tag and/or `price` callout whenever fitting (like BHC, Kurly, SSG, Emart posters!) so product name & price look genuinely designed!
+   - Use `badge: "outline"` with contrasting `bg_color` for vibrant K-pop/food/beauty pop headlines (like Torriden / Olive Young / BHC!), or `"none"` for clean luxury editorial serif / brush script headlines!
+4. Choose expressive display fonts that match the concept — NEVER default to plain `pretendard_light` for headlines!
+   - Chunky bold pop / impact: `"gasoek_one"`, `"do_hyeon"`, `"black_han_sans"`
+   - Expressive brush / hand-lettered cafe / dessert: `"nanum_brush"`
+   - Refined luxury editorial / skincare / cafe serif: `"gowun_batang"`, `"nanum_myeongjo"`, `"noto_serif_kr"`
+   - Crisp 2D pill/ribbon tags & bold price numerals: `"pretendard_bold"`, `"do_hyeon"`, `"noto_sans_kr"`
+5. Price box width MUST be at least 0.28 of canvas width so every digit + 원 fits cleanly on one line with bold commercial presence. Stay within 0.05..0.95.
 
 Return JSON {{"items": [...]}} with one entry per line:
 - role: "headline" | "product" | "price"
 - text: exact Korean string
 - box: [x1, y1, x2, y2] normalised 0..1 bounding box
-- angle: rotation in degrees (0 for clean editorial/modern posters; at most -6 to 6 only for playful pop posters)
-- color: hex colour like "#1E1E1E" or "#FFF9EE" with STRONG luminance contrast against the exact pixels behind that box
-- font: one of "pretendard_light", "pretendard_bold", "black_han_sans", "nanum_myeongjo", "noto_serif_kr", "noto_sans_kr" (use weight contrast like "pretendard_light" + "pretendard_bold" for modern editorial pairs!)
+- align: "center" | "left" | "right"
+- angle: rotation in degrees (0 for centered/editorial posters; -5 to 5 only for lively brush/pop campaigns)
+- color: hex colour like "#FFF9EE" or "#1D1A18" with STRONG contrast against its background or badge
+- badge: "none" | "pill" | "ribbon" | "outline"
+- bg_color: hex colour for pill/ribbon fill or outline stroke (required when badge != "none", e.g. "#4A1822", "#1F3B2C", "#F6C945", "#1C1A19")
+- font: one of "gasoek_one", "do_hyeon", "black_han_sans", "nanum_brush", "gowun_batang", "nanum_myeongjo", "noto_serif_kr", "noto_sans_kr", "pretendard_bold", "pretendard_light"
 """
-restyle_prompt = """Refine ALL Korean lettering already placed on this commercial photograph — the headline, the product name, AND the price — into razor-sharp, publishable 2D Korean commercial graphic design typography (like real posters from Market Kurly, Twosome Place, BHC, or Innisfree):
-- Headline style: {headline_style}
-- Product name style: {product_style}
-- Price callout style: {price_style}
+restyle_prompt = """Elevate and transform ALL Korean lettering and 2D graphic badges on this commercial photograph into publishable, top-agency Korean official-Instagram poster graphic design (matching the craft of Twosome Place, Starbucks Korea, BHC, Market Kurly, SSG, Torriden, and Innisfree):
+- Headline craft: {headline_style}
+- Product name craft: {product_style}
+- Price callout craft: {price_style}
 - Subtle 2D graphic accents: {accents}
-CRITICAL RULES:
-1. STRICTLY 2D GRAPHIC TYPOGRAPHY ONLY: NO 3D extrusion, NO plastic/metallic bevels, NO heavy emboss, NO WordArt drop shadows, NO ornate gold coins, and NO default rough dry-brush ink! Use crisp flat ink or smooth subtle 2D gradient, bespoke letterform polish, strong weight/scale contrast, clean thin hairline dividers, slash accents, or minimal flat 2D accent colour.
-2. Cleanly replace every guide letter with crisp finished lettering (leave ZERO double outlines or faint ghost pixels behind the letters), styling ALL THREE roles cohesively as one real design-agency layout.
-3. Preserve EVERY SINGLE Korean character and EVERY SINGLE digit in its exact position with exact spelling and strokes — do NOT alter, drop, duplicate, or add any character or digit. Exact lettering to appear once each: {lines}.
-4. Do NOT add any extra English words, small descriptions, logos, watermarks, or duplicate prices.
-5. Keep the product and commercial photograph 100% identical — zero over-sharpening, zero colour shift, zero HDR noise. Full-bleed poster."""
+CRITICAL DESIGN RULES:
+1. ACTIVELY UPGRADE THE LETTERFORMS — DO NOT leave plain mechanical computer fonts untouched! Reshape the guide lettering into authentic bespoke 2D brand typography matching the headline craft above (e.g. fluid custom brush/script strokes, chunky bouncy custom pop display with crisp 2D sticker outline & flat offset shadow, sharp high-contrast magazine editorial serif with custom terminals, or bold ultra-clean condensed campaign display) with rich harmonious flat ink or smooth 2D gradient, and polish any 2D pill/ribbon badges into crisp designer-grade graphic elements.
+2. STRICTLY 2D GRAPHIC DESIGN ONLY: NO 3D extrusion, NO plastic/metallic bevels, NO inflated glossy 3D letters, NO heavy blurry WordArt drop shadows, and NO ornate gold coins!
+3. Cleanly replace every guide stroke with crisp finished artwork (ZERO double outlines or faint ghost pixels behind letters).
+4. Preserve EVERY SINGLE Korean character and EVERY SINGLE digit in its exact position with 100% accurate spelling and strokes — do NOT alter, drop, duplicate, or add any character or digit. Exact lettering to appear once each: {lines}.
+5. Do NOT add any extra English words, small descriptions, logos, watermarks, or extra prices.
+6. Keep the hero product and commercial studio photograph 100% identical — zero over-sharpening, zero colour shift, zero HDR noise. Full-bleed poster."""
 check_prompt = """Transcribe every piece of lettering drawn in this poster, character by character, exactly as it is drawn. Do not correct spelling and do not guess what was intended: a malformed or wrong Korean syllable or missing digit must be copied as it actually looks. Ignore lettering printed on the product's own label or packaging. Return JSON {"lettering": ["...", "..."]} in reading order, one entry per line."""

@@ -23,13 +23,17 @@ from .layers import load_settings, to_float
 from .text_render import font_file
 
 GUIDE_FONTS = {
-    "pretendard_light": ("pretendard", "Light"),
-    "pretendard_bold": ("pretendard", "Bold"),
-    "pretendard": ("pretendard", "Bold"),
+    "gasoek_one": ("gasoek_one", None),
+    "do_hyeon": ("do_hyeon", None),
     "black_han_sans": ("black_han_sans", None),
+    "nanum_brush": ("nanum_brush", None),
+    "gowun_batang": ("gowun_batang", None),
     "nanum_myeongjo": ("nanum_myeongjo", None),
     "noto_serif_kr": ("noto_serif_kr", "Bold"),
     "noto_sans_kr": ("noto_sans_kr", "Bold"),
+    "pretendard_light": ("pretendard", "Light"),
+    "pretendard_bold": ("pretendard", "Bold"),
+    "pretendard": ("pretendard", "Bold"),
 }
 
 
@@ -81,15 +85,16 @@ def wrong_lettering(ai, poster: Image.Image, texts: list[str], rule: dict) -> st
 
 def _fallback_boxes(concept: dict, texts: list[str]) -> list[dict]:
     lines = concept.get("headline_lines") or [texts[0]]
-    items = []
+    items = [
+        {"role": "product", "text": texts[1], "box": [0.28, 0.04, 0.72, 0.10], "align": "center",
+         "angle": 0, "color": "#FFF9EE", "font": "pretendard_bold", "badge": "pill", "bg_color": "#262220"},
+    ]
     for index, line in enumerate(lines):
-        y1 = 0.06 + index * 0.13
-        items.append({"role": "headline", "text": line, "box": [0.07, y1, 0.93, y1 + 0.11],
-                      "angle": 0, "color": "#FFF6E5", "font": "black_han_sans"})
-    items.append({"role": "product", "text": texts[1], "box": [0.07, 0.80, 0.50, 0.90],
-                  "angle": 0, "color": "#FFF6E5", "font": "noto_serif_kr"})
-    items.append({"role": "price", "text": texts[2], "box": [0.60, 0.82, 0.93, 0.91],
-                  "angle": 0, "color": "#FFF6E5", "font": "noto_sans_kr"})
+        y1 = 0.12 + index * 0.12
+        items.append({"role": "headline", "text": line, "box": [0.08, y1, 0.92, y1 + 0.11], "align": "center",
+                      "angle": 0, "color": "#FFF6E5", "font": "do_hyeon", "badge": "none"})
+    items.append({"role": "price", "text": texts[2], "box": [0.60, 0.85, 0.93, 0.94], "align": "right",
+                  "angle": 0, "color": "#FFF9EE", "font": "pretendard_bold", "badge": "pill", "bg_color": "#262220"})
     return items
 
 
@@ -156,56 +161,122 @@ def _hex_to_rgba(value: str) -> tuple[int, int, int, int]:
         return (255, 255, 255, 255)
 
 
+def _measure_styled_text(text: str, font_key: str, size: int, role: str) -> tuple[int, int, dict]:
+    """가격은 숫자를 크게, '원'을 작게 맞춰 한국 상업 포스터 비례로 측정합니다."""
+    main_font = load_guide_font(font_key, size)
+    if role == "price" and text.endswith("원") and len(text) > 1:
+        num, unit = text[:-1], "원"
+        unit_font = load_guide_font(font_key, max(12, round(size * 0.62)))
+        nl, nt, nr, nb = main_font.getbbox(num)
+        ul, ut, ur, ub = unit_font.getbbox(unit)
+        gap = max(2, round(size * 0.06))
+        total_w = (nr - nl) + gap + (ur - ul)
+        total_h = max(nb - nt, ub - ut)
+        return total_w, total_h, {
+            "split": True, "num": num, "unit": unit, "main_font": main_font, "unit_font": unit_font,
+            "nl": nl, "nt": nt, "nw": nr - nl, "nh": nb - nt, "ul": ul, "ut": ut, "uh": ub - ut, "gap": gap,
+        }
+    left, top, right, bottom = main_font.getbbox(text)
+    return right - left, bottom - top, {"split": False, "main_font": main_font, "left": left, "top": top}
+
+
+def _draw_styled_text(draw: ImageDraw.ImageDraw, x: int, y: int, text: str, info: dict,
+                      fill: tuple[int, int, int, int], stroke_w: int = 0,
+                      stroke_fill: tuple[int, int, int, int] | None = None) -> None:
+    kwargs = {"stroke_width": stroke_w, "stroke_fill": stroke_fill} if stroke_w else {}
+    if info["split"]:
+        draw.text((x - info["nl"], y - info["nt"]), info["num"], font=info["main_font"], fill=fill, **kwargs)
+        unit_y = y + max(0, info["nh"] - info["uh"] - max(1, round(info["nh"] * 0.04)))
+        draw.text((x + info["nw"] + info["gap"] - info["ul"], unit_y - info["ut"]),
+                  info["unit"], font=info["unit_font"], fill=fill, **kwargs)
+    else:
+        draw.text((x - info["left"], y - info["top"]), text, font=info["main_font"], fill=fill, **kwargs)
+
+
 def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Image, list[np.ndarray]]:
-    """정해진 자리와 색에 맞는 한글 밑그림을 투명 층으로 그리고, 항목별 글자 픽셀 마스크를 함께 돌려줍니다."""
+    """정해진 자리·정렬·2D 그래픽 배지(pill/ribbon/outline)에 맞는 한글 밑그림을 투명 층으로 그립니다."""
     width, height = plate.size
     plate_arr = np.asarray(plate.convert("RGB"), dtype=np.float32)
     canvas = Image.new("RGBA", plate.size, (0, 0, 0, 0))
     item_masks: list[np.ndarray] = []
     for item in items:
         text = item["text"]
+        role = item.get("role", "headline")
+        badge = (item.get("badge") or "none").strip().lower()
         x1, y1, x2, y2 = [float(v) for v in item["box"]]
         bw = max(24, int((x2 - x1) * width))
         bh = max(16, int((y2 - y1) * height))
-        font_key = item.get("font", "black_han_sans")
+        pad_x_ratio = 0.82 if badge in ("pill", "ribbon") else 0.96
+        pad_y_ratio = 0.68 if badge in ("pill", "ribbon") else 0.92
+        font_key = item.get("font", "do_hyeon")
         lo, hi, best = 12, min(bh * 2, 260), 24
         while lo <= hi:
             mid = (lo + hi) // 2
-            font = load_guide_font(font_key, mid)
-            left, top, right, bottom = font.getbbox(text)
-            if (right - left) <= bw * 0.96 and (bottom - top) <= bh * 0.94:
+            tw, th, _ = _measure_styled_text(text, font_key, mid, role)
+            if tw <= bw * pad_x_ratio and th <= bh * pad_y_ratio:
                 best = mid
                 lo = mid + 1
             else:
                 hi = mid - 1
-        font = load_guide_font(font_key, best)
-        left, top, right, bottom = font.getbbox(text)
+        tw, th, info = _measure_styled_text(text, font_key, best, role)
         rgba = _hex_to_rgba(item.get("color", "#FFFFFF"))
+        fg_luma = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
 
         rx1, ry1 = max(0, int(x1 * width)), max(0, int(y1 * height))
         rx2, ry2 = min(width, max(rx1 + 1, int(x2 * width))), min(height, max(ry1 + 1, int(y2 * height)))
         bg_mean = plate_arr[ry1:ry2, rx1:rx2].mean(axis=(0, 1))
         bg_luma = 0.299 * bg_mean[0] + 0.587 * bg_mean[1] + 0.114 * bg_mean[2]
-        fg_luma = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
-        stroke_w = max(2, round(5 * width / 1024)) if abs(fg_luma - bg_luma) < 75 else 0
-        stroke_fill = (250, 245, 235, 255) if fg_luma < 128 else (25, 20, 18, 255)
 
-        pad = max(8, round(28 * width / 1024))
-        stamp = Image.new("RGBA", ((right - left) + pad * 2, (bottom - top) + pad * 2), (0, 0, 0, 0))
-        ImageDraw.Draw(stamp).text(
-            (pad - left, pad - top), text, font=font, fill=rgba,
-            stroke_width=stroke_w, stroke_fill=stroke_fill if stroke_w else None,
-        )
+        pad_x = max(16, round(best * 0.48)) if badge in ("pill", "ribbon") else max(12, round(28 * width / 1024))
+        pad_y = max(10, round(best * 0.28)) if badge in ("pill", "ribbon") else max(12, round(28 * width / 1024))
+        extra = max(8, round(14 * width / 1024)) if badge == "outline" else 4
+        stamp_w, stamp_h = tw + (pad_x + extra) * 2, th + (pad_y + extra) * 2
+        stamp = Image.new("RGBA", (stamp_w, stamp_h), (0, 0, 0, 0))
+        text_only = Image.new("RGBA", (stamp_w, stamp_h), (0, 0, 0, 0))
+        draw_stamp = ImageDraw.Draw(stamp)
+        tx, ty = pad_x + extra, pad_y + extra
+
+        if badge in ("pill", "ribbon"):
+            bg_hex = item.get("bg_color") or ("#22201E" if fg_luma >= 128 else "#FAF4E8")
+            bg_rgba = _hex_to_rgba(bg_hex)
+            rect = [extra, extra, stamp_w - extra - 1, stamp_h - extra - 1]
+            radius = (stamp_h - extra * 2) // 2 if badge == "pill" else max(3, round(5 * width / 1024))
+            draw_stamp.rounded_rectangle(rect, radius=radius, fill=bg_rgba)
+            _draw_styled_text(draw_stamp, tx, ty, text, info, rgba)
+        elif badge == "outline":
+            out_hex = item.get("bg_color") or ("#1E1B18" if fg_luma >= 128 else "#FFFDF8")
+            out_rgba = _hex_to_rgba(out_hex)
+            stroke_w = max(4, round(9 * width / 1024))
+            sh_dx, sh_dy = max(2, round(4 * width / 1024)), max(3, round(6 * width / 1024))
+            _draw_styled_text(draw_stamp, tx + sh_dx, ty + sh_dy, text, info, out_rgba, stroke_w=stroke_w, stroke_fill=out_rgba)
+            _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, stroke_w=stroke_w, stroke_fill=out_rgba)
+        else:
+            stroke_w = max(2, round(4 * width / 1024)) if abs(fg_luma - bg_luma) < 70 else 0
+            stroke_fill = (250, 245, 235, 255) if fg_luma < 128 else (25, 20, 18, 255)
+            _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, stroke_w=stroke_w, stroke_fill=stroke_fill if stroke_w else None)
+
+        _draw_styled_text(ImageDraw.Draw(text_only), tx, ty, text, info, rgba)
+
         angle = float(item.get("angle", 0.0) or 0.0)
         if abs(angle) > 0.5:
             stamp = stamp.rotate(-angle, resample=Image.Resampling.BICUBIC, expand=True)
-        cx, cy = int(((x1 + x2) / 2.0) * width), int(((y1 + y2) / 2.0) * height)
-        px = max(0, min(width - stamp.width, cx - stamp.width // 2))
+            text_only = text_only.rotate(-angle, resample=Image.Resampling.BICUBIC, expand=True)
+
+        align = (item.get("align") or "center").strip().lower()
+        cy = int(((y1 + y2) / 2.0) * height)
+        if align == "left":
+            px = int(x1 * width) - extra
+        elif align == "right":
+            px = int(x2 * width) - stamp.width + extra
+        else:
+            px = int(((x1 + x2) / 2.0) * width) - stamp.width // 2
+        px = max(0, min(width - stamp.width, px))
         py = max(0, min(height - stamp.height, cy - stamp.height // 2))
-        single = Image.new("RGBA", plate.size, (0, 0, 0, 0))
-        single.alpha_composite(stamp, (px, py))
-        canvas.alpha_composite(single)
-        item_masks.append(np.asarray(single.getchannel("A"), dtype=np.uint8) > 20)
+
+        canvas.alpha_composite(stamp, (px, py))
+        single_text = Image.new("RGBA", plate.size, (0, 0, 0, 0))
+        single_text.alpha_composite(text_only, (px, py))
+        item_masks.append(np.asarray(single_text.getchannel("A"), dtype=np.uint8) > 20)
     return canvas, item_masks
 
 
