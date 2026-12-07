@@ -38,9 +38,11 @@ def generate(jobs: list[dict], output_dir: Path, condition_names: list[str] | No
     chosen = conditions(condition_names)
     info_file = output_dir / "generate_info.json"
     files = [lora_file(c) for c in chosen]  # 오래 걸리는 생성 전에 로라부터 확인
-    negative = settings["negative_prompt"]
+    negatives = {job["id"]: job.get("negative_prompt", settings["negative_prompt"]) for job in jobs}
+    if any(not isinstance(value, str) for value in negatives.values()):
+        raise ValueError("negative_prompt는 문자열이어야 합니다")
     prompts = [condition_prompt(c, job["prompt"]) for c in chosen for job in jobs]
-    embeddings = encode_prompts([negative, *prompts], project_path("output_dir") / "embeddings")
+    embeddings = encode_prompts([*negatives.values(), *prompts], project_path("output_dir") / "embeddings")
     # 이어서 만들 때 앞서 만든 조건의 기록을 지우지 않게 합칩니다
     info = json.loads(info_file.read_text(encoding="utf-8")) if info_file.is_file() else {"conditions": {}}
     info |= {"steps": settings["steps"], "cfg": settings["cfg"]}
@@ -61,7 +63,7 @@ def generate(jobs: list[dict], output_dir: Path, condition_names: list[str] | No
             width, height = settings["sizes"][job["orientation"]]
             started = time.perf_counter()
             image = model.generate(torch.load(embeddings[condition_prompt(condition, job["prompt"])]),
-                                   torch.load(embeddings[negative]), width, height, job["seed"],
+                                   torch.load(embeddings[negatives[job["id"]]]), width, height, job["seed"],
                                    settings["steps"], settings["cfg"])
             image.save(folder / f"{job['id']}.png")
             seconds[job["id"]] = round(time.perf_counter() - started, 1)
