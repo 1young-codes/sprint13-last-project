@@ -22,9 +22,9 @@ export function missingFields(photo, form) {
   ].filter(Boolean)
 }
 
-// 활용 예시 칸에 적힌 항목들 (쉼표로 나눈다)
+// 활용 예시 칸에 적힌 항목들 (쉼표로 나눈다). 겹치면 한 번만 둔다(서버 usage_items와 같다)
 export function usageItems(text) {
-  return text.split(/[,，、]/).map((item) => item.trim()).filter(Boolean)
+  return [...new Set(text.split(/[,，、]/).map((item) => item.trim()).filter(Boolean))]
 }
 
 // 추천 후보를 눌렀을 때: 이미 있으면 빼고, 없으면 쉼표로 이어 붙인다.

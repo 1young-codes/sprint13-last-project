@@ -29,7 +29,9 @@ function ElapsedTime({ since, estimate }) {
 function redoText(redoing) {
   if (redoing.kind === 'revise') return '수정 요청을 두 게시글 문구에 반영하는 중입니다'
   if (redoing.kind === 'caption') return `${redoing.post === 'usage_example' ? '활용 예시' : '제품 소개'} 문구와 해시태그를 다시 쓰는 중입니다`
-  if (redoing.post === 'usage_example') return '활용 예시 사진을 다시 만드는 중입니다 (약 5분)'
+  if (redoing.post === 'usage_example') {
+    return `활용 예시${redoing.angle ? ` '${redoing.angle}'` : ''} 사진을 다시 만드는 중입니다 (약 5분)`
+  }
   return '각도 사진을 다시 만드는 중입니다'
 }
 
