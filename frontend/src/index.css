@@ -695,11 +695,17 @@ input[type='text'] {
   gap: 8px;
 }
 
+/* 내 피드 크게 보기: 사진 칸은 첫 장 비율 그대로 두고, 문구가 길어도 늘어나지 않게 한다 (AD-89) */
+.feed-post .post-photo {
+  align-self: start;
+}
+
+/* 인스타그램 프로필 격자처럼 세로로 긴 칸(3:4)에 사진 가운데를 보여 준다 (AD-89) */
 .tile {
   position: relative;
   display: grid;
   place-items: center;
-  aspect-ratio: 1 / 1;
+  aspect-ratio: 3 / 4;
   overflow: hidden;
   background: #dde1e8;
   border-radius: 6px;
