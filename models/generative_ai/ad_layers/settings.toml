@@ -210,8 +210,9 @@ prompt = "Show the same scene from a very low camera angle at table height, look
 
 # 포스터 경로(poster_ad.py). 언어모델이 디자인 콘셉트를 짜고, Qwen이 제품 사진을 보고 글자까지 한 번에 그립니다.
 [poster]
-concepts = 3  # 상품마다 디자인이 다른 시안 수
-tries = 3     # 그려진 글자가 틀렸을 때 시드를 바꿔 다시 그리는 횟수(첫 장 포함)
+concepts = 3          # 상품마다 디자인이 다른 시안 수
+tries = 3             # 밑그림 레터링 재시도 횟수
+max_shift_noise = 130 # 글자 밖 배경 차이가 이 값을 넘으면 구도가 밀린 것으로 보고 다음 시드를 시도
 # 글자 검수 전용 모델. 기획에 쓰는 gpt-6-luna는 틀린 글자("달기", "겹의")를 뜻에 맞게 고쳐 읽어 통과시켰습니다(12/7, 4장 중 4장).
 check_model = "gpt-6.1-terra"
 concept_prompt = """You are an award-winning Korean advertising art director. Design a square social-media poster for a small shop's product (photo attached). Product: {product}. Campaign message: {message}
@@ -234,4 +235,26 @@ Name every colour in plain words (for example "deep strawberry red", "warm cream
 draw_prompt = """Design a finished square Korean advertising poster for the product in the attached photo, keeping that exact product recognisable (same shape, parts, colours, label and packaging). Follow this design concept faithfully:
 {concept}
 The only lettering is exactly: "{headline}" (headline, broken as {lines}), {others}. Spell the Korean exactly. No bands, ribbons, boxes, panels, frames or borders behind or around lettering or the product. No other text or logos."""
+erase_prompt = "Remove all lettering and typographic marks from this poster and continue the background and objects naturally where they were. Keep the product, backdrop, lighting and decorative strokes exactly as they are."
+box_prompt = """Look at Picture 1 (the draft Korean poster) and Picture 2 (the same scene with lettering removed).
+Plan the placement of the required Korean lettering on Picture 2 so it keeps the strong visual design and hierarchy of Picture 1, while placing EVERY piece of text on a clean, high-contrast area of Picture 2 so every Korean syllable is unmistakably readable:
+- Headline (characters unchanged, may split across 2 or 3 natural lines matching Picture 1's visual rhythm): "{headline}"
+- Product name (exact string, once): "{product}"
+- Price (exact string, once): "{price}"
+Lettering style description: {style}
+
+IMPORTANT layout rules:
+1. NEVER place dark text on top of a dark product/bowl, and NEVER place light text on top of a bright highlight. If Picture 1 overlapped the dark product, shift that box onto the clean contrasting backdrop right beside or above/below the product.
+2. Give each box a width-to-height aspect ratio that fits its character count comfortably (do not squeeze a long line into a narrow box). Stay within 0.04..0.96 and avoid overlapping two text boxes.
+3. Ignore any misspellings or duplicated words in Picture 1.
+
+Return JSON {{"items": [...]}} with one entry per line:
+- role: "headline" | "product" | "price"
+- text: exact Korean string
+- box: [x1, y1, x2, y2] normalised 0..1 bounding box
+- angle: rotation in degrees (-12 to 12, negative = tilted up-right, 0 = horizontal)
+- color: hex colour like "#FFF4DC" matching Picture 1's lettering colour and high-contrast against Picture 2 at that box
+- font: one of "black_han_sans", "nanum_myeongjo", "noto_serif_kr", "noto_sans_kr"
+"""
+restyle_prompt = """Restyle ONLY the Korean lettering already placed on this poster into bespoke, expressive commercial poster typography following this design: {lettering}. Optional small graphic accents near the lettering: {accents}. Transform the flat font into rich designed lettering with natural stroke texture, weight variation, depth, highlights, outlines or shadows so it looks hand-crafted by a professional Korean graphic designer. CRITICAL: keep every single Korean character in its exact position with exact spelling and strokes — do not alter, drop, duplicate, or add any syllable. Exact lettering: {lines}. Keep the product, backdrop, colour, and lighting completely unchanged. No bands, boxes, frames or extra text."""
 check_prompt = """Transcribe every piece of lettering drawn in this poster, character by character, exactly as it is drawn. Do not correct spelling and do not guess what was intended: a malformed or wrong Korean syllable must be copied as the syllable it actually looks like. Ignore lettering printed on the product's own label or packaging. Return JSON {"lettering": ["...", "..."]} in reading order, one entry per line."""
