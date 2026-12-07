@@ -273,8 +273,13 @@ def redo_caption(job_id: str, post: str, request: str) -> None:
     keys = {"product_photo": "product_caption", "usage_example": "usage_caption"}
     current = {keys[p]: posts[p]["caption"] for p in POSTS if posts[p]["caption"]}  # 처음에 못 만든 문구(빈 문자열)는 새로 쓴다
     started = time.perf_counter()
-    captions = {**current, **rewrite_product_captions(
-        **job["fields"], target=post, revision_request=request, current_captions=current)}
+    try:
+        rewritten = rewrite_product_captions(**job["fields"], target=post, revision_request=request, current_captions=current)
+    except Exception:
+        # 12/4 시연에서 한 번 실패했고 원인은 확인하지 못했다(AD-85). 한 번 더 해 보고, 또 실패하면 예외를 올린다.
+        log.warning("%s 문구 다시 쓰기 실패, 한 번 더 시도합니다", job_id, exc_info=True)
+        rewritten = rewrite_product_captions(**job["fields"], target=post, revision_request=request, current_captions=current)
+    captions = {**current, **rewritten}
     log.info("%s 문구 다시 쓰기 %.1f초", job_id, time.perf_counter() - started)
     tags = generate_hashtags(job["fields"]["product_name"], job["fields"]["usage_example"],
                              captions.get("product_caption", ""), captions.get("usage_caption", ""))
