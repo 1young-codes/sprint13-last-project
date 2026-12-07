@@ -178,12 +178,13 @@ export function useCreatePost({ onPublished } = {}) {
     }
   }
 
-  // slideKey: 제품 소개는 각도 id, 활용 예시는 'usage'. 대표 사진('original')은 다시 만들 수 없다(#48)
-  function redoPhotoOf(slideKey) {
-    if (slideKey === 'original') return Promise.resolve()
-    const info = slideKey === 'usage'
-      ? { kind: 'photo', post: 'usage_example', angle: null }
-      : { kind: 'photo', post: 'product_photo', angle: slideKey }
+  // slideKey: 제품 소개는 각도 id, 활용 예시는 활용 예시 이름(예전 서버는 'usage'). 대표 사진('original')은 다시 만들 수 없다(#48)
+  // 활용 예시도 다시 만들 사진 이름을 angle에 담는다. 결과 화면이 그 사진에만 "다시 만드는 중"을 띄운다
+  function redoPhotoOf(slideKey, post = 'product_photo') {
+    if (post === 'product_photo' && slideKey === 'original') return Promise.resolve()
+    const info = post === 'usage_example'
+      ? { kind: 'photo', post, angle: slideKey === 'usage' ? null : slideKey }
+      : { kind: 'photo', post, angle: slideKey }
     return requestRedo(() => redoPhoto(job.jobId, info), info)
   }
 
