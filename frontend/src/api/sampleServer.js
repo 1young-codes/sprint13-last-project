@@ -92,6 +92,7 @@ function rewrite(job, post, request = '') {
 export async function getSampleJob(jobId) {
   const job = sampleJobs.get(jobId)
   if (!job) return { status: 'failed', message: '작업을 찾을 수 없습니다.' }
+  if (job.cancelled) return { job_id: jobId, status: 'cancelled', message: '그만둔 작업입니다.', stage: null, product_photo: null, usage_example: null }
   finishRedo(job)
 
   const elapsed = Date.now() - job.startedAt
@@ -173,6 +174,23 @@ export function sendSampleRedo(jobId, sample) {
   finishRedo(job)
   if (job.redo) return { ok: false, status: 409, message: '지금 만드는 중이라 끝난 뒤에 다시 만들 수 있습니다.' }
   job.redo = { ...sample, doneAt: Date.now() + SAMPLE_REDO_MS[sample.kind] }
+  return { ok: true }
+}
+
+// ---- 그만두기 ----
+
+// 서버처럼: 새 작업은 cancelled, 다시 만들기는 이전 결과를 둔 ready. 이미 끝난 작업은 409
+export function cancelSampleJob(jobId) {
+  const job = sampleJobs.get(jobId)
+  if (!job) return { ok: false, status: 404 }
+  finishRedo(job)
+  if (job.redo) {
+    job.redo = null
+    return { ok: true }
+  }
+  const readyAt = SAMPLE_MS.queue + SAMPLE_MS.retouch + job.angles.length * SAMPLE_MS.angle + SAMPLE_MS.usage + SAMPLE_MS.texts
+  if (job.cancelled || Date.now() - job.startedAt >= readyAt) return { ok: false, status: 409 }
+  job.cancelled = true
   return { ok: true }
 }
 
