@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanSuggestions, EMPTY_FORM, formatElapsed, missingFields, parsePrice, readSuggestions, toggleUsage, usageItems } from './postForm.js'
+import { cleanSuggestions, EMPTY_FORM, formatElapsed, missingFields, parsePrice, readSuggestions, toggleUsageSelection, usagePayload } from './postForm.js'
 
 test('가격: 쉼표, 빈칸, "원"을 붙여 써도 숫자만 읽는다', () => {
   assert.equal(parsePrice('25000'), 25000)
@@ -14,7 +14,7 @@ test('가격: 0, 음수, 소수, 글자는 받지 않는다', () => {
   }
 })
 
-const FILLED = { productName: '자연산 도미', unit: '1마리', price: '25000', usageExample: '회, 소금구이', notes: '' }
+const FILLED = { ...EMPTY_FORM, productName: '자연산 도미', unit: '1마리', price: '25000', usageSelections: ['회', '소금구이'] }
 
 test('빠진 칸: 다 넣으면 비어 있고, 기타는 비어도 된다', () => {
   assert.deepEqual(missingFields({ name: 'domi.jpg' }, FILLED), [])
@@ -29,24 +29,33 @@ test('빠진 칸: 빈칸만 넣거나 가격이 잘못되면 빠진 것으로 �
   assert.deepEqual(missingFields({ name: 'domi.jpg' }, form), ['품목', '가격'])
 })
 
-test('활용 예시 항목: 쉼표로 나누고 빈칸을 정리한다', () => {
-  assert.deepEqual(usageItems(' 회,  소금구이 ,, 맑은탕 '), ['회', '소금구이', '맑은탕'])
-  assert.deepEqual(usageItems(''), [])
+test('활용 예시 요청: 선택 항목과 메모를 따로 담고 합친 문자열도 보낸다', () => {
+  for (const [usageSelections, usageNote, usageExample] of [
+    [[], '버터를 바르거나, 에어후라이기에 5분 돌려도 됨', '버터를 바르거나, 에어후라이기에 5분 돌려도 됨'],
+    [['도미찜'], '', '도미찜'],
+    [['회', '구이'], '', '회, 구이'],
+    [[], '현관에 두고 열쇠 담는 용도', '현관에 두고 열쇠 담는 용도'],
+    [['버터 토스트'], '에어후라이기에 5분 돌려도 됨', '에어후라이기에 5분 돌려도 됨, 버터 토스트'],
+  ]) {
+    assert.deepEqual(usagePayload({ usageSelections, usageNote: ` ${usageNote} ` }), {
+      usageExample, usageSelections, usageNote,
+    })
+    assert.deepEqual(missingFields({}, { ...FILLED, usageSelections, usageNote }), [])
+  }
 })
 
-test('추천 누르기: 없으면 쉼표로 이어 붙이고, 이미 있으면 뺀다', () => {
-  assert.equal(toggleUsage('', '회'), '회')
-  assert.equal(toggleUsage('회', '소금구이'), '회, 소금구이')
-  assert.equal(toggleUsage('회, 소금구이', '회'), '소금구이')
-  assert.equal(toggleUsage('직접 쓴 말', '회'), '직접 쓴 말, 회')
+test('추천 누르기: 선택 목록에 없으면 추가하고 이미 있으면 뺀다', () => {
+  assert.deepEqual(toggleUsageSelection([], '회'), ['회'])
+  assert.deepEqual(toggleUsageSelection(['회'], '소금구이'), ['회', '소금구이'])
+  assert.deepEqual(toggleUsageSelection(['회', '소금구이'], '회'), ['소금구이'])
 })
 
 test('추천 후보: 후보 안의 쉼표는 가운뎃점으로 바꿔서, 눌렀을 때 하나로 들어가고 다시 누르면 빠진다', () => {
   const [item] = cleanSuggestions(['회, 초밥'])
   assert.equal(item, '회·초밥')
-  const once = toggleUsage('', item)
-  assert.deepEqual(usageItems(once), ['회·초밥'])
-  assert.equal(toggleUsage(once, item), '')
+  const once = toggleUsageSelection([], item)
+  assert.deepEqual(once, ['회·초밥'])
+  assert.deepEqual(toggleUsageSelection(once, item), [])
 })
 
 test('추천 후보: 빈 후보와 겹치는 후보는 뺀다', () => {

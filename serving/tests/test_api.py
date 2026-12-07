@@ -546,6 +546,63 @@ def rewrite(client, job_id, **body):
     return client.post(f"/jobs/{job_id}/redo/caption", json=body)
 
 
+@pytest.mark.parametrize("sent_usage, extra, combined, details", [
+    ("회, 구이", {}, "회, 구이", {}),
+    ("도미구이", {"usage_selections": ["도미찜"]}, "도미찜",
+     {"usage_selections": ["도미찜"], "usage_note": ""}),
+    (None, {"usage_selections": [" 회 ", "구이"]}, "회, 구이",
+     {"usage_selections": ["회", "구이"], "usage_note": ""}),
+    (None, {"usage_note": "버터를 바르거나, 에어후라이기에 5분 돌려도 됨"},
+     "버터를 바르거나, 에어후라이기에 5분 돌려도 됨",
+     {"usage_selections": [], "usage_note": "버터를 바르거나, 에어후라이기에 5분 돌려도 됨"}),
+    ("샌드위치", {"usage_selections": [" 버터 토스트 "], "usage_note": " 그대로, 에어후라이기에 5분 돌려도 됨 "},
+     "그대로, 에어후라이기에 5분 돌려도 됨, 버터 토스트",
+     {"usage_selections": ["버터 토스트"], "usage_note": "그대로, 에어후라이기에 5분 돌려도 됨"}),
+])
+def test_job_passes_the_same_usage_to_images_and_captions(client, monkeypatch, sent_usage, extra, combined, details):
+    generated, rewritten, image_inputs = [], [], []
+
+    def generate(**fields):
+        generated.append(fields)
+        return fake_captions(**fields)
+
+    def regenerate(**fields):
+        rewritten.append(fields)
+        return {"usage_caption": "새 활용 예시"}
+
+    def make_image(folder, usage, seed):
+        image_inputs.append(usage)
+        return Image.new("RGB", (32, 32))
+
+    monkeypatch.setattr(api, "generate_product_captions", generate)
+    monkeypatch.setattr(api, "rewrite_product_captions", regenerate)
+    monkeypatch.setattr(api, "make_usage_photo", make_image)
+    payload = {key: value for key, value in FIELDS.items() if key != "usage_example"}
+    if sent_usage is not None:
+        payload["usage_example"] = sent_usage
+    response = post(client, {**payload, **extra})
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+    assert wait_done(client, job_id)["status"] == "ready"
+    assert rewrite(client, job_id, post="usage_example").status_code == 202
+    assert wait_done(client, job_id)["usage_example"]["caption"] == "새 활용 예시"
+    photo_response = client.post(f"/jobs/{job_id}/redo/photo", json={"post": "usage_example"})
+    assert photo_response.status_code == 202
+    assert wait_done(client, job_id)["usage_example"]["image_url"].endswith("usage_example_2.png")
+
+    assert image_inputs == [combined, combined]
+    expected = {"usage_example": combined, **details}
+    assert len(generated) == len(rewritten) == 1
+    for fields in (generated[0], rewritten[0]):
+        assert {k: v for k, v in fields.items() if k.startswith("usage_")} == expected
+
+
+def test_empty_explicit_usage_does_not_fall_back_to_conflicting_legacy_value(client):
+    response = post(client, {**FIELDS, "usage_note": ""})
+    assert response.status_code == 422
+    assert response.json()["detail"] == "활용 예시를 입력해 주세요."
+
+
 @pytest.fixture
 def rewriter(monkeypatch):
     calls = []

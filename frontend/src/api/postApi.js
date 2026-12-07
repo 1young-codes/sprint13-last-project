@@ -51,7 +51,9 @@ async function errorMessage(response) {
 //   photo: 사진 파일, productName: 품목, unit: 단위, priceKrw: 가격(0보다 큰 정수),
 //   usageExample: 활용 예시, notes: 기타(선택), angles: 고른 각도 id 목록(비면 원본 각도 그대로)
 // 돌려주는 값: { jobId }. 입력이 잘못되면 서버의 한국어 문장을 담은 Error를 던진다.
-export async function createPostJob({ photo, productName, unit, priceKrw, usageExample, notes = '', angles = [] }) {
+export async function createPostJob({
+  photo, productName, unit, priceKrw, usageExample, usageSelections = [], usageNote = '', notes = '', angles = [],
+}) {
   if (USE_SAMPLE) return createSampleJob({ photo, productName, unit, priceKrw, usageExample, notes, angles })
 
   const form = new FormData()
@@ -60,6 +62,8 @@ export async function createPostJob({ photo, productName, unit, priceKrw, usageE
   form.append('unit', unit)
   form.append('price_krw', String(priceKrw))
   form.append('usage_example', usageExample)
+  usageSelections.forEach((label) => form.append('usage_selections', label))
+  if (usageNote) form.append('usage_note', usageNote)
   form.append('notes', notes)
   angles.forEach((angle) => form.append('angles', angle))
 

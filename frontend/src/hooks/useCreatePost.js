@@ -10,7 +10,7 @@ import {
   rewriteCaption,
 } from '../api/postApi.js'
 import { publishPosts } from '../api/feedApi.js'
-import { EMPTY_FORM, missingFields, parsePrice, toggleUsage } from '../postForm.js'
+import { EMPTY_FORM, missingFields, parsePrice, toggleUsageSelection, usagePayload } from '../postForm.js'
 import { postProgress } from '../postProgress.js'
 
 // 게시글 만들기의 "동작"만 모은 곳. 화면 모양은 들어 있지 않다.
@@ -78,9 +78,8 @@ export function useCreatePost({ onPublished } = {}) {
     }
   }, [productName])
 
-  // 후보를 누르면 활용 예시 칸에 넣거나 뺀다
   function pickSuggestion(suggestion) {
-    setForm((prev) => ({ ...prev, usageExample: toggleUsage(prev.usageExample, suggestion) }))
+    setForm((prev) => ({ ...prev, usageSelections: toggleUsageSelection(prev.usageSelections, suggestion) }))
   }
 
   function setField(name, value) {
@@ -101,7 +100,7 @@ export function useCreatePost({ onPublished } = {}) {
         productName: form.productName.trim(),
         unit: form.unit.trim(),
         priceKrw: price,
-        usageExample: form.usageExample.trim(),
+        ...usagePayload(form),
         notes: form.notes.trim(),
         angles,
       })

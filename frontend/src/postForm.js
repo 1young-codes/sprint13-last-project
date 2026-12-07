@@ -1,7 +1,7 @@
 // 게시글 만들기 입력값 검사. 화면 모양과 서버 연결이 들어 있지 않아 테스트에서 바로 부를 수 있다.
 
 // 문구 생성 함수(유진님, generate_product_captions)가 받는 값과 같은 칸
-export const EMPTY_FORM = { productName: '', unit: '', price: '', usageExample: '', notes: '' }
+export const EMPTY_FORM = { productName: '', unit: '', price: '', usageSelections: [], usageNote: '', notes: '' }
 
 // 가격은 0보다 큰 정수만 받는다. 쉼표나 '원'을 붙여 써도 숫자만 읽는다.
 export function parsePrice(text) {
@@ -18,24 +18,26 @@ export function missingFields(photo, form) {
     !form.productName.trim() && '품목',
     !form.unit.trim() && '단위',
     parsePrice(form.price) === null && '가격',
-    !form.usageExample.trim() && '활용 예시',
+    !form.usageSelections.length && !form.usageNote.trim() && '활용 예시',
   ].filter(Boolean)
 }
 
-// 활용 예시 칸에 적힌 항목들 (쉼표로 나눈다)
-export function usageItems(text) {
-  return text.split(/[,，、]/).map((item) => item.trim()).filter(Boolean)
+export function toggleUsageSelection(selections, suggestion) {
+  return selections.includes(suggestion)
+    ? selections.filter((item) => item !== suggestion)
+    : [...selections, suggestion]
 }
 
-// 추천 후보를 눌렀을 때: 이미 있으면 빼고, 없으면 쉼표로 이어 붙인다.
-export function toggleUsage(text, suggestion) {
-  const items = usageItems(text)
-  const next = items.includes(suggestion) ? items.filter((item) => item !== suggestion) : [...items, suggestion]
-  return next.join(', ')
+export function usagePayload({ usageSelections, usageNote }) {
+  const note = usageNote.trim()
+  return {
+    usageExample: [note, ...usageSelections].filter(Boolean).join(', '),
+    usageSelections,
+    usageNote: note,
+  }
 }
 
-// 추천 후보 정리: 후보 안의 쉼표는 가운뎃점으로 바꾼다.
-// 칸은 쉼표로 항목을 나누기 때문에, "회, 초밥" 같은 후보는 눌러도 선택으로 보이지 않고 두 번 들어가게 된다 (#35 상훈님 의견).
+// 기존 서버의 후보 안 쉼표는 가운뎃점으로 표시한다.
 export function cleanSuggestions(list) {
   const cleaned = list.map((item) => item.replace(/\s*[,，、]\s*/g, '·').trim()).filter(Boolean)
   return [...new Set(cleaned)]

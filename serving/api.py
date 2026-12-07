@@ -18,7 +18,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -337,6 +337,11 @@ def create_app() -> FastAPI:
     def bad(message: str):
         raise HTTPException(status_code=422, detail=message)
 
+    async def has_usage_details(request: Request) -> bool:
+        # Form parsing treats an empty string as missing, but an explicitly sent field takes precedence.
+        form = await request.form()
+        return "usage_selections" in form or "usage_note" in form
+
     @app.post("/jobs", status_code=202)
     def create_job(
         photo: UploadFile | None = File(None),
@@ -346,9 +351,18 @@ def create_app() -> FastAPI:
         usage_example: str = Form(""),
         notes: str = Form(""),
         angles: list[str] = Form([]),
+        usage_selections: list[str] | None = Form(None),
+        usage_note: str | None = Form(None),
+        use_usage_details: bool = Depends(has_usage_details),
     ):
         if photo is None:
             bad("제품 사진을 올려 주세요.")
+        selections = [label.strip() for label in (usage_selections or [])]
+        usage_memo = (usage_note or "").strip()
+        if any(not label for label in selections):
+            bad("선택한 활용 예시는 비워 둘 수 없습니다.")
+        if use_usage_details:
+            usage_example = ", ".join(part for part in [usage_memo, *selections] if part)
         # 화면에 그대로 보여주므로 값 이름 대신 화면에 보이는 이름으로 쓴다
         for label, value in (("품목 이름을", product_name), ("단위를", unit), ("활용 예시를", usage_example)):
             if not value.strip():
@@ -380,6 +394,8 @@ def create_app() -> FastAPI:
         image.save(folder / "input.png")
         fields = {"product_name": product_name.strip(), "unit": unit.strip(), "price_krw": int(price),
                   "usage_example": usage_example.strip(), "notes": notes.strip()}
+        if use_usage_details:
+            fields.update(usage_selections=selections, usage_note=usage_memo)
         with lock:
             jobs[job_id] = {"job_id": job_id, "status": "queued", "message": "", "product_photo": None,
                             "usage_example": None, "fields": fields, "angles": list(angles), "published": {},
