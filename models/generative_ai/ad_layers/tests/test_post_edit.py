@@ -200,6 +200,20 @@ def test_added_text_sits_beside_the_price(ad):
     px0, py0, px1, py1 = text_edits.bounds(text_edits.lines_of(texts, "price"))
     gap = np.hypot(max(px0 - x1, 0, x0 - px1), max(py0 - y1, 0, y0 - py1))
     assert gap <= y1 - y0  # 가격 상자에 붙어 있음(오른쪽에 자리가 없으면 바로 위·아래)
+    ink = text_edits.ink_bounds(text_edits.lines_of(texts, "extra_1"))
+    price_ink = text_edits.ink_bounds(text_edits.lines_of(texts, "price"))
+    if ink[0] >= price_ink[2]:  # 같은 줄이면 높이 가운데가 맞음
+        assert abs((ink[1] + ink[3]) - (price_ink[1] + price_ink[3])) <= 4
+
+
+def test_beside_puts_text_on_the_price_row_or_gives_up():
+    subject = np.zeros((1000, 1000), bool)
+    price = {"x": 100, "y": 850, "w": 200, "h": 70, "pad": 10}
+    extra = {"x": 0, "y": 0, "w": 150, "h": 60, "pad": 10}
+    left, top = text_edits.beside([extra], [price], subject, [price], 1000)
+    assert left > 300 and top + 30 == 850 + 35  # 가격 오른쪽, 높이 가운데가 같음
+    subject[800:1000, 330:600] = True  # 가격 오른쪽에 제품
+    assert text_edits.beside([extra], [price], subject, [price], 1000) is None
 
 
 def test_line_break_follows_owner_and_bad_requests_make_no_version(ad):

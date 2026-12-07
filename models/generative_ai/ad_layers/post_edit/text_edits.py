@@ -122,8 +122,10 @@ def resize(texts: list[dict], layout: dict, subject: np.ndarray, role: str, fact
 
 
 def free_spot(base, subject: np.ndarray, taken: list[dict], w: int, h: int,
-              position: str | tuple[float, float]) -> tuple[int, int] | None:
-    """제품, 결이 센 곳, 다른 글자를 피한 w×h 자리의 왼쪽 위. 말한 위치(PLACES 키 또는 화면 비율 점)에 가장 가까운 곳."""
+              position: str | tuple[float, float], pad: int = 0) -> tuple[int, int] | None:
+    """제품, 결이 센 곳, 다른 글자를 피한 w×h 자리의 왼쪽 위. 말한 위치(PLACES 키 또는 화면 비율 점)에 가장 가까운 곳.
+    자리는 둘레 여백 pad를 뺀 잉크 크기로 잽니다. 여백까지 재자 상품명 위 빈 곳이 5화소 차로 막혔습니다(12/7 과일)."""
+    w, h = w - 2 * pad, h - 2 * pad
     rule = load_settings()["type"]
     width, height = base.size
     blocked_text = np.zeros_like(subject)
@@ -146,8 +148,50 @@ def free_spot(base, subject: np.ndarray, taken: list[dict], w: int, h: int,
         if inside.any():
             distance = np.hypot(lefts[inside] + w / 2 - px * width, tops[inside] + h / 2 - py * height)
             best = int(np.argmin(distance))
-            return round(lefts[inside][best]), round(tops[inside][best])
+            return round(lefts[inside][best]) - pad, round(tops[inside][best]) - pad
     return None
+
+
+def beside(lines: list[dict], anchor: list[dict], subject: np.ndarray, others: list[dict], short: int):
+    """anchor 바로 오른쪽, 같은 높이의 자리가 비어 있으면 그 왼쪽 위. 격자로 찾으면 8화소 칸에 맞춰져 가격보다
+    조금 떠 보였습니다(12/7 치킨)."""
+    rule = load_settings()["type"]
+    x0, y0, x1, y1 = bounds(lines)
+    ax0, ay0, ax1, ay1 = bounds(anchor)
+    left, top = round(ax1 + 0.3 * (ay1 - ay0)), round((ay0 + ay1 - (y1 - y0)) / 2)
+    moved = [dict(line, x=line["x"] + left - x0, y=line["y"] + top - y0) for line in lines]
+    return (left, top) if clear(moved, subject, others, short) else None
+
+
+def ink_bounds(lines: list[dict]) -> tuple[int, int, int, int]:
+    boxes = [ink_box(line) for line in lines]
+    return min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)
+
+
+def clear(lines: list[dict], subject: np.ndarray, others: list[dict], short: int) -> bool:
+    """화면 안이고, 다른 글자와 겹치지 않고, 제품과 서체 체계의 간격 이상 떨어졌는지."""
+    rule = load_settings()["type"]
+    gap = round(rule["gap"] * short)
+    x0, y0, x1, y1 = ink_bounds(lines)
+    return not collides(lines, subject, others, rule["margin"] * short * 0.5) and         not subject[max(0, y0 - gap):y1 + gap, max(0, x0 - gap):x1 + gap].any()
+
+
+def snap_left(lines: list[dict], anchor: list[dict], subject: np.ndarray, others: list[dict], short: int) -> None:
+    """바로 위나 아래에 놓였으면 왼쪽 끝을 anchor 묶음에 맞춥니다. 격자로 찾은 자리가 상품명보다 16화소
+    안쪽에서 시작해 어긋나 보였습니다(12/7 과일)."""
+    group = [line for line in others if abs(ink_box(line)[0] - ink_bounds(anchor)[0]) < 2] or anchor
+    gx0, gy0, _, gy1 = ink_bounds(group)
+    x0, y0, x1, y1 = ink_bounds(lines)
+    ax1 = ink_bounds(anchor)[2]
+    if x0 >= ax1 or y0 > gy1 + (y1 - y0) or y1 < gy0 - (y1 - y0):  # 같은 줄 옆이거나 멀리 놓였음
+        return
+    # 묶음 왼쪽 끝에, 안 되면 anchor 오른쪽 끝에 맞춥니다('상품명 가격'이 한 줄인 광고).
+    for shift in (gx0 - x0, ax1 - x1):
+        moved = [dict(line, x=line["x"] + shift) for line in lines]
+        if abs(shift) <= 0.2 * short and clear(moved, subject, others, short):
+            for line, new in zip(lines, moved):
+                line["x"] = new["x"]
+            return
 
 
 def place(texts: list[dict], base, subject: np.ndarray, lines: list[dict], position: str, *,
@@ -155,18 +199,21 @@ def place(texts: list[dict], base, subject: np.ndarray, lines: list[dict], posit
     """lines를 말한 위치에 가까운 빈 자리로 옮깁니다. shrink면 자리가 없을 때 판매 정보 크기까지 줄여 봅니다."""
     others = [line for line in lines_of(texts, "all") if line not in lines]
     smallest = load_settings()["type"]["info_min"] * min(base.size)
+    pad = min(line.get("pad", 0) for line in lines)
     while True:
         x0, y0, x1, y1 = bounds(lines)
         target = position or DEFAULT_PLACE
         if target.startswith("next_to_"):  # "가격 옆에": 그 글자 바로 오른쪽에서 가장 가까운 빈 자리(12/7 과일)
             anchor = lines_of(texts, target.removeprefix("next_to_"))
+            if anchor and (spot := beside(lines, anchor, subject, others, min(base.size))):
+                break
             if anchor:
                 ax0, ay0, ax1, ay1 = bounds(anchor)
                 gap = 0.3 * (ay1 - ay0)
                 target = ((ax1 + gap + (x1 - x0) / 2) / base.width, (ay0 + ay1) / 2 / base.height)
             else:
                 target = DEFAULT_PLACE
-        spot = free_spot(base, subject, others, x1 - x0, y1 - y0, target)
+        spot = free_spot(base, subject, others, x1 - x0, y1 - y0, target, pad)
         if spot is not None:
             break
         if not shrink or max(line["max_font_size"] for line in lines) * 0.85 < smallest:
@@ -175,6 +222,8 @@ def place(texts: list[dict], base, subject: np.ndarray, lines: list[dict], posit
     for line in lines:
         line["x"] += spot[0] - x0
         line["y"] += spot[1] - y0
+    if (position or "").startswith("next_to_") and (anchor := lines_of(texts, position.removeprefix("next_to_"))):
+        snap_left(lines, anchor, subject, others, min(base.size))
 
 
 def extra_layer(text: str, role: str, layout: dict, pixels: np.ndarray) -> dict:
@@ -293,8 +342,19 @@ def apply_overrides(layout: dict, stage, base, subject: np.ndarray) -> list[str]
         notes.append(shift_note(o["emphasis"]["color"], holder["emphasis"]["color"]))
     for extra in o["extras"]:
         line = extra_layer(extra["text"], extra["role"], layout, pixels)
+        position = extra["position"] or ""
+        anchor = lines_of(texts, position.removeprefix("next_to_")) if position.startswith("next_to_") else []
+        if anchor:
+            # 가격 옆 문구는 가격과 같은 크기로 둡니다. 제목 절반 크기로는 가격 옆 좁은 자리에 못 들어가 그릇 너머
+            # 오른쪽 위에 놓였습니다(12/7 과일 '무료배송').
+            scale_lines([line], anchor[0]["max_font_size"] / line["max_font_size"], (line["x"], line["y"]))
         texts.append(line)
         place(texts, base, subject, [line], extra["position"], shrink=True)
+        if anchor and position.startswith("next_to_"):
+            _, ay0, _, ay1 = bounds(anchor)
+            if not ay0 <= line["y"] + line["h"] / 2 <= ay1:
+                name = {"next_to_price": "가격", "next_to_product_name": "상품명"}.get(position, "그 글자")
+                notes.append(f"{name} 바로 옆에는 빈 자리가 없어 가장 가까운 빈 곳에 두었어요.")
         others = [other for other in lines_of(texts, "all") if other is not line]
         centered = (layout.get("typeset") or {}).get("align", "center") == "center"  # 가격 줄은 늘 left라 광고 정렬을 봅니다
         if centered and extra["position"] in ("top", "bottom", "center", ""):  # 가운데 정렬 광고면 줄을 맞춥니다
