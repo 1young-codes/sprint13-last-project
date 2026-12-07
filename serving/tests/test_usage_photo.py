@@ -90,6 +90,65 @@ def test_usage_photo_retries_clear_mismatches_and_never_returns_rejected_image(t
     assert [entry["matches"] for entry in checks] == verdicts
 
 
+@pytest.mark.parametrize("failed_attempt", [1, 2, 3])
+@pytest.mark.parametrize("error_type", [TimeoutError, ConnectionError, ValueError])
+def test_check_error_returns_latest_candidate_without_marking_it_passed(tmp_path, monkeypatch, failed_attempt, error_type):
+    import json
+    from PIL import Image
+    from serving import usage_photo
+
+    Image.new("RGB", (8, 8)).save(tmp_path / "input.png")
+    generated = []
+
+    class Planner:
+        def plan(self, photo, usage):
+            return {"options": [{"prompt": "One boneless ribeye"}]}
+
+        def check(self, photo, option):
+            if len(generated) == failed_attempt:
+                raise error_type("검사 호출 실패")
+            return {"matches": False, "defects": ["갈비뼈가 보임"]}
+
+        def revise(self, option, defects):
+            return {**option, "prompt": option["prompt"] + " revised"}
+
+    def generate(jobs, folder, conditions):
+        generated.append(jobs[0])
+        target = folder / conditions[0]
+        target.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (8, 8), (len(generated), 0, 0)).save(target / f"{jobs[0]['id']}.png")
+
+    monkeypatch.setattr(usage_photo, "Planner", Planner)
+    monkeypatch.setattr(usage_photo, "generate", generate)
+    result = usage_photo.main(tmp_path, "스테이크")
+    assert len(generated) == failed_attempt
+    assert Image.open(result).getpixel((0, 0)) == (failed_attempt, 0, 0)
+    checks = json.loads((tmp_path / "usage_checks.json").read_text(encoding="utf-8"))
+    assert [entry["matches"] for entry in checks] == [False] * (failed_attempt - 1) + [None]
+    assert checks[-1]["error"] == f"{error_type.__name__}: 검사 호출 실패"
+    assert checks[-1]["file"] == usage_photo.RAW
+
+
+def test_generation_error_is_not_treated_as_check_error(tmp_path, monkeypatch):
+    from PIL import Image
+    from serving import usage_photo
+
+    Image.new("RGB", (8, 8)).save(tmp_path / "input.png")
+
+    class Planner:
+        def plan(self, photo, usage):
+            return {"options": [{"prompt": "One grilled fillet"}]}
+
+    def generate(*args):
+        raise RuntimeError("생성 실패")
+
+    monkeypatch.setattr(usage_photo, "Planner", Planner)
+    monkeypatch.setattr(usage_photo, "generate", generate)
+    with pytest.raises(RuntimeError, match="생성 실패"):
+        usage_photo.main(tmp_path, "구이")
+    assert not (tmp_path / usage_photo.RAW).exists()
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="부모가 죽으면 같이 끝나기는 리눅스에서만 된다")
 def test_child_dies_with_server(tmp_path):
     # 서버(부모)를 강제로 끄면 생성 프로세스(자식)도 끝나서 그래픽 메모리를 붙잡지 않는다 (민기님 리뷰)

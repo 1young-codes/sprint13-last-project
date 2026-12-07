@@ -59,12 +59,17 @@ def main(folder: Path, usage: str, seed: int = 0) -> Path:
                "orientation": "landscape", "seed": settings["seed"] + seed + attempt}
         generate([job], folder / "moss", [condition])
         candidate = folder / "moss" / condition / f"{job['id']}.png"
-        check = planner.check(Image.open(candidate).convert("RGB"), plan["options"][0])
+        photo = Image.open(candidate).convert("RGB")
+        try:
+            check = planner.check(photo, plan["options"][0])
+        except Exception as error:
+            check = {"matches": None, "defects": [], "error": f"{type(error).__name__}: {error}"}
+        use_candidate = check["matches"] is not False
         checks.append({"attempt": attempt + 1, "seed": job["seed"], **check,
                        "option": option,
-                       "file": RAW if check["matches"] else str(candidate.relative_to(folder))})
+                       "file": RAW if use_candidate else str(candidate.relative_to(folder))})
         (folder / "usage_checks.json").write_text(json.dumps(checks, ensure_ascii=False, indent=2), encoding="utf-8")
-        if check["matches"]:
+        if use_candidate:
             candidate.replace(out)
             return out
         if attempt + 1 < MAX_ATTEMPTS:
