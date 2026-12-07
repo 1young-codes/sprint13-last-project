@@ -4,5 +4,3 @@
 playwright
 fonttools  # 글자 그릴 때 쓰는 글자만 담은 작은 폰트
 kiwipiepy  # 후수정 라우터의 BM25 형태소 분석
-rapidocr  # Ideogram 초안에 그려진 글자 위치 찾기 (검출만)
-onnxruntime

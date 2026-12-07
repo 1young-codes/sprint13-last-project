@@ -208,17 +208,27 @@ prompt = "Show the same scene from a low, eye-level camera angle at table height
 label = "로우 앵글 (올려다보기)"
 prompt = "Show the same scene from a very low camera angle at table height, looking slightly up at the product, with the table surface barely visible."
 
-# Ideogram 포스터 경로(ideogram_ad.py). 캡션 지시문 원문(ideogram_caption.json) 뒤에 rules를 덧붙여 언어모델에 보냅니다.
-[ideogram]
-captions = 3           # 상품마다 구도가 다른 시안 수
-text_margin = 0.25     # 그려진 글자를 지울 때 줄 높이 대비 넓히는 여유
-swap_margin = 0.12     # 제품을 바꿔 그릴 때 피사체 둘레에 남기는 여유 (피사체 긴 변 대비)
-swap_long_side = 1024  # 바꿔 그릴 조각의 긴 변
-rules = """ADVERTISING RULES. These take priority wherever they conflict with the rules above.
-- The attached photo shows the real product being advertised. Emit it as exactly one obj element, and describe its shape, material, colours, label and visible parts from the photo so that it is recognisable.
-- The medium is a photograph that fills the whole frame edge to edge.
-- Never use bands, ribbons, banners, colour strips, boxes, panels, cards, frames or borders, neither behind lettering nor around the photograph or the product. Lettering sits directly on the photograph in a quiet area of it.
-- Emit every string listed under 'Text to typeset' as a text element with its characters exactly as given. Add no other lettering, logo, badge or watermark anywhere outside the product's own label.
-- The headline is the largest lettering. The product name and the price are much smaller and sit together.
-- No lettering overlaps the product."""
-swap_prompt = "The first image shows the real product: {product} In the second image, take out the similar item drawn there and put the real product from the first image in its place, at the same position and scale, resting on the same surface. Copy the real product's exact shape, layers, toppings, colours, label and packaging from the first image, and keep nothing of the drawn item's appearance. Match the lighting and shadows of the second image and keep everything else in it unchanged. Add no text or graphics."
+# 포스터 경로(poster_ad.py). 언어모델이 디자인 콘셉트를 짜고, Qwen이 제품 사진을 보고 글자까지 한 번에 그립니다.
+[poster]
+concepts = 3  # 상품마다 디자인이 다른 시안 수
+tries = 3     # 그려진 글자가 틀렸을 때 시드를 바꿔 다시 그리는 횟수(첫 장 포함)
+concept_prompt = """You are an award-winning Korean advertising art director. Design a square social-media poster for a small shop's product (photo attached). Product: {product}. Campaign message: {message}
+
+Produce {count} genuinely different poster concepts that a professional design studio would be proud to publish: the kind where typography, product and colour are conceived together as one composition. The failure to avoid is a nice product photo with a caption placed in an empty corner. In a strong poster the headline lettering is a designed object with its own character and scale, the product and the lettering physically relate (overlap, tuck behind, wrap, align, echo each other's shapes), the palette is deliberate and limited, and the eye is led in a clear order.
+
+The only lettering allowed is exactly these strings, characters unchanged: {texts}. You may break the headline across lines. Never use bands, ribbons, banners, colour strips, boxes, panels, cards, frames or borders behind or around lettering or the product. The image is full-bleed. Keep the real product recognisable and appealing.
+
+Return JSON {{"concepts": [...]}} where each concept has:
+- name: short English name
+- big_idea: one sentence
+- headline_lines: the headline split into the lines it is set on, characters unchanged
+- layout: where the product and each piece of lettering sit, their scale as a share of the frame, cropping, negative space
+- lettering: headline letterform style, weight, scale, colour (hex) and exactly how it relates to the product; then the treatment of the product name and price
+- palette: 3-5 hex colours with their roles
+- backdrop: setting or studio colour field, surface, lighting
+- accents: optional small graphic touches (hand-drawn strokes, sparkles, doodles), or "none"
+"""
+draw_prompt = """Design a finished square Korean advertising poster for the product in the attached photo, keeping that exact product recognisable (same shape, parts, colours, label and packaging). Follow this design concept faithfully:
+{concept}
+The only lettering is exactly: "{headline}" (headline, broken as {lines}), {others}. Spell the Korean exactly. No bands, ribbons, boxes, panels, frames or borders behind or around lettering or the product. No other text or logos."""
+check_prompt = """Transcribe every piece of lettering drawn in this poster, character by character, exactly as it is drawn. Do not correct spelling and do not guess what was intended: a malformed or wrong Korean syllable must be copied as the syllable it actually looks like. Ignore lettering printed on the product's own label or packaging. Return JSON {"lettering": ["...", "..."]} in reading order, one entry per line."""
