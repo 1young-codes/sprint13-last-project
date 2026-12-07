@@ -213,6 +213,15 @@ def test_moving_title_says_when_it_had_to_shrink(ad):
     assert (after < 0.9 * before) == any("줄였어요" in note for note in result["notes"])
 
 
+def test_align_lines_up_ink_when_pads_differ():
+    lead = {"role": "lead", "text": "소금구이로", "x": 31, "y": 600, "w": 493, "h": 80, "pad": 15}
+    title = {"role": "headline_1", "text": "저녁", "x": 80, "y": 700, "w": 382, "h": 200, "pad": 41}
+    layout = {"texts": [{"role": "headline", "lines": [lead, title]}]}
+    text_edits.overrides(layout)["align"] = "left"
+    text_edits.apply_overrides(layout, None, Image.new("RGB", (1024, 1024)), np.zeros((1024, 1024), bool))
+    assert text_edits.ink_box(lead)[0] == text_edits.ink_box(title)[0] == 46  # 둘 중 더 왼쪽 잉크에 맞춤
+
+
 def test_beside_puts_text_on_the_price_row_or_gives_up():
     subject = np.zeros((1000, 1000), bool)
     price = {"x": 100, "y": 850, "w": 200, "h": 70, "pad": 10}
@@ -227,7 +236,7 @@ def test_line_break_follows_owner_and_bad_requests_make_no_version(ad):
     edit(ad, "text_break_align", role="headline", first_line="오후 커피와", align="left")
     lines = [line for line in headline_lines(current(ad)) if line["role"] != "lead"]
     assert [line["text"] for line in lines] == ["오후 커피와", "딸기 한 조각"]
-    assert len({line["x"] for line in lines}) == 1  # 왼쪽 정렬
+    assert len({text_edits.ink_box(line)[0] for line in headline_lines(current(ad))}) == 1  # 도입 문구까지 잉크 왼쪽 끝이 같음
 
     with pytest.raises(ValueError):
         edit(ad, "text_emphasis", phrase="초코", color="#FF0000")

@@ -326,9 +326,12 @@ def apply_overrides(layout: dict, stage, base, subject: np.ndarray) -> list[str]
         if lines_of(texts, role) and abs(factor - 1) > 0.01:
             notes.append(resize(texts, layout, subject, role, factor))
     if o["align"] and (heads := lines_of(texts, "headline")):
-        x0, _, x1, _ = bounds(heads)
+        # 상자가 아니라 잉크 끝을 맞춥니다. 줄마다 둘레 여백이 달라 상자 끝을 맞추자 도입 문구가 제목보다 30화소
+        # 왼쪽으로 나왔습니다(12/7 고등어).
+        x0, _, x1, _ = ink_bounds(heads)
         for line in heads:
-            line["x"] = {"left": x0, "right": x1 - line["w"]}.get(o["align"], round((x0 + x1 - line["w"]) / 2))
+            pad, ink = line.get("pad", 0), line["w"] - 2 * line.get("pad", 0)
+            line["x"] = {"left": x0, "right": x1 - ink}.get(o["align"], round((x0 + x1 - ink) / 2)) - pad
             line["align"] = o["align"]
     for role, color in o["color"].items():
         if lines := lines_of(texts, role):
