@@ -732,3 +732,43 @@ def test_cancel_running_usage_photo_ends_its_process(client, monkeypatch):
 def test_cancel_finished_or_unknown_job(client):
     assert cancel(client, ready_job(client)).status_code == 409
     assert cancel(client, "nope").status_code == 404
+
+
+def test_cancel_while_writing_texts_ends_cancelled(client, monkeypatch):
+    gate, started = threading.Event(), threading.Event()
+
+    def slow_captions(**fields):
+        started.set()
+        gate.wait(5)
+        return fake_captions(**fields)
+
+    monkeypatch.setattr(api, "generate_product_captions", slow_captions)
+    job_id = post(client).json()["job_id"]
+    try:
+        assert started.wait(5)
+        cancel(client, job_id)
+    finally:
+        gate.set()
+    assert wait_status(client, job_id, "cancelled")["message"] == api.CANCELLED
+
+
+def test_usage_process_started_after_cancel_is_ended_at_once(tmp_path, monkeypatch):
+    # 서버 모델을 내리는 사이(usage_process가 비어 있을 때) 취소가 들어와도, 프로세스를 띄우자마자 끝낸다
+    ended = []
+
+    class FakePopen:
+        def __init__(self, command, **kwargs):
+            self.args = command
+
+        def terminate(self):
+            ended.append(True)
+
+        def wait(self, timeout=None):
+            return -15 if ended else 0
+
+    monkeypatch.setattr(api.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(api, "load_gpu_models", lambda: None)
+    monkeypatch.setitem(api.jobs, "cancelling", {"cancel": True})
+    with pytest.raises(api.subprocess.CalledProcessError):
+        api.usage_photo_process(tmp_path, "회")
+    assert ended == [True]

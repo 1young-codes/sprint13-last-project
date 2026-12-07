@@ -122,6 +122,8 @@ def usage_photo_process(folder: Path, usage: str, seed: int = 0) -> Image.Image:
                                        cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
             with lock:
                 usage_process = process
+                if any(job["cancel"] for job in jobs.values()):  # 서버 모델을 내리는 사이에 들어온 취소 (원영님 리뷰)
+                    process.terminate()
             try:
                 code = process.wait(timeout=USAGE_TIMEOUT)
             except subprocess.TimeoutExpired:
@@ -262,6 +264,7 @@ def run_job(job_id: str) -> None:
     stop_if_cancelled(job)  # 취소로 끝낸 활용 예시 프로세스는 실패로 돌아온다. 문구로 넘어가지 않는다
     job["stage"] = "texts"
     captions, tags, error = make_texts(job_id, job["fields"])
+    stop_if_cancelled(job)  # 문구를 쓰는 중에 들어온 취소 (원영님 리뷰)
     usage = {"image_url": usage_url, "caption": captions["usage_caption"], "error": error or usage_error,
              "hashtags": tags["usage_example"]}
     with lock:
