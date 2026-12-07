@@ -360,24 +360,37 @@ def without_erased_pieces(new: Image.Image, old: Image.Image, subject: np.ndarra
     return np.where(np.isin(pieces, gone), 0, subject).astype(np.float32)
 
 
-def darkened(new: Image.Image, old: Image.Image, subject: np.ndarray) -> float:
-    """제품 밖에서 눈에 띄게(15/255 넘게) 어두워진 화소의 비율."""
-    change = (to_float(new) - to_float(old)).mean(axis=2) < -15 / 255
+def changed_area(new: Image.Image, old: Image.Image, subject: np.ndarray) -> float:
+    """제품 밖에서 눈에 띄게(15/255 넘게) 밝기가 바뀐 화소의 비율. 진해진 것만 세자 '부드럽게'도 진하게 다시
+    그렸습니다(12/7 케이크)."""
+    change = np.abs((to_float(new) - to_float(old)).mean(axis=2)) > 15 / 255
     return float(change[subject < 0.5].mean())
+
+
+def side_of(subject: np.ndarray) -> str:
+    """제품이 사진의 어느 쪽에 있는지. 그림자 모델이 제품 대신 옆 커피잔 그림자를 바꿨습니다(12/7 케이크)."""
+    xs = np.nonzero(subject > 0.5)[1]
+    middle = xs.mean() / subject.shape[1] if xs.size else 0.5
+    return "on the left side" if middle < 0.4 else "on the right side" if middle > 0.6 else "in the center"
 
 
 def shadow(stage, layout, arguments, tools):
     scene = read_scene(stage, layout)
     subject = read_subject(stage, scene.size)
     # "바닥은 그대로"라고 쓰면 Qwen이 그림자도 그대로 두었습니다. 그림자 자체를 주어로 쓴 문장이 잘 바뀝니다(12/6 실험).
-    prompt = (f"Change the shadow that the product casts on the surface: {arguments['instruction']}. The new shadow "
-              f"must be clearly visible on the surface. Do not change anything else. {NO_TEXT}")
+    target = f"the main product {side_of(subject)} of the photo"
+    prompt = (f"Change the shadow that {target} casts on the surface: {arguments['instruction']}. Make the change "
+              f"clearly noticeable. Do not change anything else, including other objects and their shadows. {NO_TEXT}")
     new = align(qwen_edit(tools, scene, prompt), scene, subject)
-    if darkened(new, scene, subject) < 0.04:  # 바뀐 게 거의 안 보이면(12/6 라테 0.013) 더 세게 한 번 더
-        stronger = (f"{arguments['instruction']}. The product's shadow on the surface must become much darker and "
-                    f"much larger than before, obvious at a glance. Do not change anything else. {NO_TEXT}")
+    if changed_area(new, scene, subject) < 0.04:  # 바뀐 게 거의 안 보이면(12/6 라테 0.013) 같은 방향으로 더 세게
+        stronger = (f"The shadow of {target}: {arguments['instruction']}. Make this change much stronger, obvious at "
+                    f"a glance. Do not change anything else. {NO_TEXT}")
         again = align(qwen_edit(tools, scene, stronger, retry=1), scene, subject)
-        new = max((new, again), key=lambda image: darkened(image, scene, subject))
+        new = max((new, again), key=lambda image: changed_area(image, scene, subject))
+    # 제품 둘레 밖은 원본입니다. 다른 물건의 그림자까지 바뀌지 않게 합니다.
+    near = binary_dilation(subject > 0.5, iterations=max(1, round(0.15 * max(scene.size))))
+    weight = np.clip(gaussian_filter(near.astype(np.float32), 0.03 * max(scene.size)) * 2, 0, 1)
+    new = to_image(blend(to_float(new), to_float(scene), weight))
     keep_product(new, scene, subject).save(scene_path(stage, layout))
     return []
 

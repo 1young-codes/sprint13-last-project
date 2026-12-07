@@ -621,8 +621,24 @@ def test_weak_shadow_is_retried_stronger(ad):
 
     qwen = Timid()
     photo_edit(ad, "image_shadow", fake_tools(qwen=qwen), instruction="make the shadow longer")
-    assert len(qwen.prompts) == 2 and "much darker" in qwen.prompts[1]
-    assert pixels(ad)[850, 180].mean() < 20  # 더 센 결과를 씀
+    assert len(qwen.prompts) == 2 and "much stronger" in qwen.prompts[1] and "darker" not in qwen.prompts[1]
+    assert "in the center" in qwen.prompts[0]  # 제품이 어느 쪽인지 알려 줌
+    assert pixels(ad)[850, 300].mean() < 20  # 더 센 결과를 씀
+    assert pixels(ad)[50, 50].mean() > 30  # 제품 둘레 밖은 원본
+
+
+def test_shadow_change_far_from_product_is_ignored(ad):
+    class Elsewhere(FakeQwen):  # 제품과 먼 오른쪽 위 구석만 바꿈
+        def edit(self, image, prompt, seed, steps, size=None):
+            self.prompts.append(prompt)
+            out = image.copy()
+            k = image.width / 800
+            out.paste((230, 230, 230), tuple(round(v * k) for v in (650, 20, 790, 120)))
+            return out
+
+    before = pixels(ad)
+    photo_edit(ad, "image_shadow", fake_tools(qwen=Elsewhere()), instruction="soften the shadow")
+    assert np.abs(pixels(ad)[30:110, 660:780] - before[30:110, 660:780]).mean() < 3
 
 
 def test_pin_place_keeps_headline_corner():
