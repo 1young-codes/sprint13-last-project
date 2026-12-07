@@ -11,7 +11,6 @@ export default function PublishedStep({ storeName, storeBio, feed, published, on
   const product = published?.product
   const usage = published?.usage
   const count = [product, usage].filter((item) => item?.ok).length
-  const link = product?.permalink || (usage?.ok && usage.permalink) || null
 
   return (
     <>
@@ -41,12 +40,8 @@ export default function PublishedStep({ storeName, storeBio, feed, published, on
       </div>
 
       <div className="footer end">
-        {/* 올라갔지만 게시물 주소를 못 받으면 링크를 숨긴다 (원영님 안내) */}
-        {link && (
-          <a className="button secondary" href={link} target="_blank" rel="noreferrer">
-            인스타그램에서 확인하기
-          </a>
-        )}
+        {/* "인스타그램에서 확인하기"는 뺐다 (AD-84). 버튼 하나가 늘 제품 소개 게시물로 가서, 피드 맨 왼쪽(활용 예시)을
+            생각하고 누르면 다른 게시물이 열린 것처럼 보였다. 게시물마다 인스타그램에서 보기는 내 피드 탭에서 한다. */}
         <button type="button" className="secondary" onClick={() => onGoTo?.('feed')}>내 피드 보기</button>
         <button type="button" className="primary" onClick={onMore}>게시글 더 만들기</button>
       </div>
