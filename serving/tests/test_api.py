@@ -196,24 +196,38 @@ def test_usage_suggestions_failure_is_empty_list(client, monkeypatch):
     assert res.status_code == 200 and res.json() == {"suggestions": [], "items": []}
 
 
-def test_usage_photo_is_made_from_chosen_example(client, monkeypatch):
-    # 고른 활용 예시가 생성 함수로 가고, 결과 사진이 usage_example.image_url로 나온다 (초록색으로 표시)
+def fake_usage(folder, usages, seed=0):
+    # 활용 예시마다 한 장. 순서를 초록색 값으로 표시한다
+    return [Image.new("RGB", (1216, 832), (0, 255, i)) for i in range(len(usages))]
+
+
+def test_usage_photo_is_made_for_every_chosen_example(client, monkeypatch):
+    # 고른 활용 예시가 모두 생성 함수로 한 번에 가고, 고른 순서대로 한 장씩 나온다
     seen = []
 
-    def fake(folder, usage, seed=0):
-        seen.append(usage)
-        return Image.new("RGB", (1216, 832), (0, 255, 0))
+    def fake(folder, usages, seed=0):
+        seen.append(usages)
+        return fake_usage(folder, usages, seed)
 
     monkeypatch.setattr(api, "make_usage_photo", fake)
-    body = wait_done(client, post(client).json()["job_id"])
-    usage = body["usage_example"]
-    assert seen == ["회, 구이"] and usage["error"] is None and usage["caption"] == "회, 구이 활용"
-    image = Image.open(io.BytesIO(client.get(usage["image_url"]).content))
-    assert image.getpixel((0, 0)) == (0, 255, 0)
+    data = {**FIELDS, "usage_example": "회, 구이, 회"}  # 겹친 항목은 한 번만 만든다
+    usage = wait_done(client, post(client, data).json()["job_id"])["usage_example"]
+    assert seen == [["회", "구이"]] and usage["error"] is None
+    assert [shot["usage"] for shot in usage["usage_images"]] == ["회", "구이"]
+    assert usage["image_url"] == usage["usage_images"][0]["image_url"]
+    colors = [Image.open(io.BytesIO(client.get(shot["image_url"]).content)).getpixel((0, 0))
+              for shot in usage["usage_images"]]
+    assert colors == [(0, 255, 0), (0, 255, 1)]
+
+
+def test_too_many_usage_examples_is_422(client):
+    data = {**FIELDS, "usage_example": ", ".join(f"요리{i}" for i in range(api.MAX_PHOTOS + 1))}
+    r = post(client, data)
+    assert r.status_code == 422 and r.json() == {"detail": f"활용 예시는 {api.MAX_PHOTOS}개까지 고를 수 있습니다."}
 
 
 def test_usage_photo_failure_keeps_post(client, monkeypatch):
-    def broken(folder, usage, seed=0):
+    def broken(folder, usages, seed=0):
         raise RuntimeError("가짜 생성 실패")
 
     monkeypatch.setattr(api, "make_usage_photo", broken)
@@ -221,6 +235,7 @@ def test_usage_photo_failure_keeps_post(client, monkeypatch):
     usage = body["usage_example"]
     assert body["status"] == "ready" and body["product_photo"]["image_url"]
     assert usage["image_url"] is None and usage["error"] == api.USAGE_FAILED and usage["caption"]
+    assert [shot["error"] for shot in usage["usage_images"]] == [api.USAGE_FAILED] * 2
 
 
 def test_usage_photo_off_by_default_is_null(client):
@@ -236,18 +251,19 @@ def test_usage_photo_process_frees_and_reloads_models(tmp_path, monkeypatch):
         during.append((api.make_angle, api.retouch_photo))
         if "실패" in command:
             raise RuntimeError("가짜 생성 실패")
-        Image.new("RGB", (1216, 832)).save(tmp_path / "usage_raw.png")
+        for i in range(len(command) - 4):  # python, 스크립트, 폴더, 시드 뒤가 활용 예시
+            Image.new("RGB", (1216, 832)).save(tmp_path / f"usage_raw_{i}.png")
 
     monkeypatch.setattr(api.subprocess, "run", fake_run)
     monkeypatch.setattr(api, "load_angle_model", lambda: fake_angle)
     monkeypatch.setattr(api, "load_retouch_model", lambda: (lambda photo: photo))
     monkeypatch.setattr(api, "make_angle", fake_angle)
     monkeypatch.setattr(api, "retouch_photo", None)  # 테스트가 끝나면 되돌리게
-    assert api.usage_photo_process(tmp_path, "회").size == (1216, 832)
+    assert [p.size for p in api.usage_photo_process(tmp_path, ["회", "구이"])] == [(1216, 832)] * 2
     assert during[0] == (api.no_angle_model, None)
     assert api.make_angle is fake_angle and api.retouch_photo is not None
     with pytest.raises(RuntimeError):
-        api.usage_photo_process(tmp_path, "실패")
+        api.usage_photo_process(tmp_path, ["실패"])
     assert api.make_angle is fake_angle
 
 
@@ -421,21 +437,29 @@ def test_publish_usage_example_after_photo_is_made(client, instagram, monkeypatc
     # 활용 예시 사진(AD-61)이 있으면 활용 예시 게시글도 올라간다. 사진이 없으면 409다
     job_id = ready_job(client)
     assert client.post(f"/jobs/{job_id}/publish", json={"post": "usage_example"}).status_code == 409
-    monkeypatch.setattr(api, "make_usage_photo", lambda folder, usage, seed=0: Image.new("RGB", (1216, 832)))
+    monkeypatch.setattr(api, "make_usage_photo", fake_usage)
+    job_id = wait_done(client, post(client, {**FIELDS, "usage_example": "회"}).json()["job_id"])["job_id"]
+    r = client.post(f"/jobs/{job_id}/publish", json={"post": "usage_example"})
+    assert r.status_code == 200
+    assert instagram["upload"] == [api.OUTPUT_DIR / job_id / "usage_example_0.png"]
+    assert instagram["publish"] == [("https://h.example/x.jpg", "회 활용\n\n#도미회")]
+
+
+def test_publish_many_usage_examples_as_one_carousel(client, instagram, monkeypatch):
+    monkeypatch.setattr(api, "make_usage_photo", fake_usage)
     job_id = ready_job(client)
     r = client.post(f"/jobs/{job_id}/publish", json={"post": "usage_example"})
     assert r.status_code == 200
-    assert instagram["upload"] == [api.OUTPUT_DIR / job_id / "usage_example.png"]
-    assert instagram["publish"] == [("https://h.example/x.jpg", "회, 구이 활용\n\n#도미회")]
+    assert instagram["upload"] == [api.OUTPUT_DIR / job_id / f"usage_example_{i}.png" for i in (0, 1)]
 
 
 def test_stage_shows_usage_photo_step(client, monkeypatch):
     # 화면이 "활용 예시 사진을 만드는 중"을 보여 줄 수 있게, 만드는 동안 stage가 usage_photo다
     seen = []
 
-    def fake(folder, usage, seed=0):
+    def fake(folder, usages, seed=0):
         seen.append(api.jobs[folder.name]["stage"])
-        return Image.new("RGB", (1216, 832))
+        return fake_usage(folder, usages)
 
     monkeypatch.setattr(api, "make_usage_photo", fake)
     job_id = post(client).json()["job_id"]
@@ -493,21 +517,34 @@ def test_redo_failure_keeps_old_result_and_next_redo_clears_reason(client, monke
     assert body["product_photo"]["angle_images"][0]["image_url"].endswith("angle_low_angle_3.png")
 
 
-def test_redo_usage_photo_draws_with_new_seed(client, monkeypatch):
-    seeds = []
+def test_redo_usage_photo_draws_only_that_example_with_new_seed(client, monkeypatch):
+    calls = []
 
-    def fake(folder, usage, seed=0):
-        seeds.append(seed)
-        return Image.new("RGB", (1216, 832), (0, 255, seed))
+    def fake(folder, usages, seed=0):
+        calls.append((usages, seed))
+        return [Image.new("RGB", (1216, 832), (0, 255, seed)) for _ in usages]
 
     monkeypatch.setattr(api, "make_usage_photo", fake)
     first = wait_done(client, post(client).json()["job_id"])
     job_id = first["job_id"]
+    assert redo(client, job_id, post="usage_example", usage="구이").status_code == 202
+    usage = wait_done(client, job_id)["usage_example"]
+    assert calls == [(["회", "구이"], 0), (["구이"], 1)]
+    assert usage["usage_images"][0] == first["usage_example"]["usage_images"][0]
+    shot = usage["usage_images"][1]
+    assert shot["usage"] == "구이" and shot["image_url"].endswith("usage_example_1_2.png")
+    assert usage["caption"] == first["usage_example"]["caption"] and usage["error"] is None
+    assert Image.open(io.BytesIO(client.get(shot["image_url"]).content)).getpixel((0, 0)) == (0, 255, 1)
+    # 고르지 않으면 첫 활용 예시를 다시 만든다(예전 화면)
     assert redo(client, job_id, post="usage_example").status_code == 202
     usage = wait_done(client, job_id)["usage_example"]
-    assert seeds == [0, 1] and usage["image_url"].endswith("usage_example_2.png")
-    assert usage["caption"] == first["usage_example"]["caption"] and usage["error"] is None
-    assert Image.open(io.BytesIO(client.get(usage["image_url"]).content)).getpixel((0, 0)) == (0, 255, 1)
+    assert calls[-1] == (["회"], 2) and usage["image_url"].endswith("usage_example_0_3.png")
+
+
+def test_redo_unknown_usage_example_is_422(client, monkeypatch):
+    monkeypatch.setattr(api, "make_usage_photo", fake_usage)
+    r = redo(client, ready_job(client), post="usage_example", usage="찜")
+    assert r.status_code == 422 and r.json() == {"detail": "어느 사진을 다시 만들지 알 수 없습니다."}
 
 
 def test_redo_usage_photo_when_server_does_not_make_it_is_409(client):
