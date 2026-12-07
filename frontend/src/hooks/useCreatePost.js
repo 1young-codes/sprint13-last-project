@@ -65,8 +65,13 @@ export function useCreatePost({ onPublished } = {}) {
   const productName = form.productName.trim()
   const suggestions = found.name === productName ? found.list : []
   const suggesting = productName !== '' && found.name !== productName
+  // 같은 품목으로 이미 받은 후보가 있으면 다시 묻지 않는다 (AD-87).
+  // 추천 서버는 물을 때마다 이름을 조금씩 다르게 준다("도미회" → "자연산 도미 회").
+  // "게시글 더 만들기" 뒤 같은 품목을 넣으면 예전 후보가 바로 보이는데, 다시 물으면 15초 뒤 목록이 통째로 바뀌어
+  // 눌러 둔 체크가 풀리고, 다시 누르면 비슷한 항목이 활용 예시 칸에 두 번 들어갔다 (12/4 시연4 3:58~).
+  const foundName = found.name
   useEffect(() => {
-    if (!productName) return undefined
+    if (!productName || foundName === productName) return undefined
     const controller = new AbortController()
     const timer = setTimeout(async () => {
       const list = await getUsageSuggestions(productName, { signal: controller.signal })
@@ -76,7 +81,7 @@ export function useCreatePost({ onPublished } = {}) {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [productName])
+  }, [productName, foundName])
 
   // 후보를 누르면 활용 예시 칸에 넣거나 뺀다
   function pickSuggestion(suggestion) {
