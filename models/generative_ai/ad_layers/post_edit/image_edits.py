@@ -265,10 +265,37 @@ def without_ghost(tools, new: Image.Image, subject: np.ndarray) -> Image.Image:
     # 새로 그린 제품 전체와 원래 제품 자리를 함께 비웁니다. 밖으로 나온 부분만 비우면 남은 병 조각을 보고 LaMa가
     # 다시 호박색으로 채웠습니다(12/6 세럼: Qwen이 장면을 다시 짜 작은 병 하나를 새로 그림). 원본 제품은 뒤에 붙입니다.
     hole = binary_dilation(seen | product, iterations=max(1, round(0.01 * size)))
-    filled = inpaint(tools.model("lama"), to_float(new), hole, size)
+    filled = match_surroundings(inpaint(tools.model("lama"), to_float(new), hole, size), to_float(new), hole)
     # 큰 구멍에서 LaMa가 세로 줄무늬를 남겨(12/6 세럼 병 목 위) 채운 자리만 살짝 흐립니다.
     soft = np.stack([gaussian_filter(filled[..., c], 0.004 * size) for c in range(3)], axis=-1)
     return to_image(blend(soft, filled, np.clip(gaussian_filter(hole.astype(np.float32), 2), 0, 1)))
+
+
+def match_surroundings(filled: np.ndarray, image: np.ndarray, hole: np.ndarray) -> np.ndarray:
+    """채운 자리를 구멍 밖 둘레에 맞춥니다. 둘레가 매끈한 배경이면 둘레 색을 부드럽게 이어 채우고, 무늬가 있으면 채운
+    무늬는 두고 큰 색 분포만 둘레에 맞춥니다. 분홍 배경에서 LaMa가 병 자리를 회녹색·노란 기둥으로 채워, 스포이트와
+    병 사이 틈과 흰 꼭지 둘레에 안개처럼 남았습니다(12/7 세럼)."""
+    size = max(hole.shape)
+    known, inside = (~hole).astype(np.float32), hole.astype(np.float32)
+
+    def low(values, weight, sigma):
+        return np.stack([gaussian_filter(values[..., c] * weight, sigma) for c in range(3)], axis=-1),             gaussian_filter(weight, sigma)
+
+    ring = binary_dilation(hole, iterations=max(1, round(0.03 * size))) & ~hole
+    detail = image - np.stack([gaussian_filter(image[..., c], 3) for c in range(3)], axis=-1)
+    if ring.any() and detail[ring].std() < 0.012:  # 매끈한 배경: 작은 번짐부터 큰 구멍까지 가까운 둘레 색으로
+        smooth, done = np.zeros_like(filled), np.zeros(hole.shape, bool)
+        for sigma in (0.01 * size, 0.03 * size, 0.08 * size, 0.2 * size):
+            total, weight = low(image, known, sigma)
+            ready = ~done & (weight > 0.1)
+            smooth[ready] = total[ready] / weight[ready][:, None]
+            done |= ready
+        total, weight = low(image, known, 0.5 * size)
+        smooth[~done] = total[~done] / np.maximum(weight[~done], 1e-6)[:, None]
+        return np.where(hole[..., None], np.clip(smooth, 0, 1), filled)
+    (around, a_weight), (mine, m_weight) = low(image, known, 0.1 * size), low(filled, inside, 0.1 * size)
+    shift = around / np.maximum(a_weight, 1e-6)[..., None] - mine / np.maximum(m_weight, 1e-6)[..., None]
+    return np.where(hole[..., None], np.clip(filled + shift, 0, 1), filled)
 
 
 def shaded_like(old: Image.Image, new: Image.Image, subject: np.ndarray) -> Image.Image:

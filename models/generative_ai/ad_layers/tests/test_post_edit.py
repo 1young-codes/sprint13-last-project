@@ -683,6 +683,28 @@ def test_background_erases_qwen_ghost_product(ad, monkeypatch):
     assert np.allclose(scene[600, 400], [200, 40, 50], atol=3)  # 원래 상품은 그대로
 
 
+def test_inpainted_hole_takes_the_color_of_its_surroundings():
+    rng = np.random.default_rng(0)
+    hole = np.zeros((200, 200), bool)
+    hole[40:160, 70:130] = True
+    plain = np.zeros((200, 200, 3), np.float32)
+    plain[:] = [0.95, 0.75, 0.78]  # 매끈한 분홍 배경
+    filled = plain.copy()
+    filled[hole] = [0.6, 0.65, 0.55]  # LaMa가 회녹색 기둥으로 채움
+    filled[90:100, 95:105] = 1.0  # 흰 번짐
+    fixed = image_edits.match_surroundings(filled, plain, hole)
+    assert np.abs(fixed[hole] - [0.95, 0.75, 0.78]).max() < 0.02  # 번짐까지 둘레 색으로
+    assert np.array_equal(fixed[~hole], filled[~hole])
+
+    marble = np.clip(plain + rng.normal(0, 0.05, plain.shape), 0, 1).astype(np.float32)  # 무늬 있는 배경
+    filled = marble.copy()
+    filled[hole] = [0.6, 0.65, 0.55]
+    filled[hole] += rng.normal(0, 0.05, (hole.sum(), 3))  # 채운 무늬
+    fixed = image_edits.match_surroundings(filled, marble, hole)
+    assert np.abs(fixed[hole].mean(axis=0) - marble[~hole].mean(axis=0)).max() < 0.03  # 큰 색은 둘레를 따라감
+    assert fixed[hole].std(axis=0).mean() > 0.03  # 무늬는 남음
+
+
 def test_composition_keeps_edge_cut_product_on_the_edge(ad, monkeypatch):
     from models.generative_ai.photo_retouch import cleanup
 
