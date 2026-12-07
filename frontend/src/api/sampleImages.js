@@ -60,11 +60,13 @@ function drawBlurredBackground(ctx, image, width, height) {
 
 // 왼쪽 아래에 둔다 (왼쪽 위는 피드의 '새 게시물' 표시와 겹친다)
 // 결과 카드와 피드는 사진의 가운데 정사각형만 보여 주므로, 세로·가로 사진에서도 잘리지 않게 그 안쪽에 그린다.
+// 내 피드 칸은 세로로 긴 3:4로 자르므로(AD-89), 정사각형과 3:4 둘 다에서 보이는 가운데 영역 안에 그린다.
 function drawBadge(ctx, text, width, height) {
-  const side = Math.min(width, height)
-  const left = (width - side) / 2
-  const bottom = (height + side) / 2
-  const size = Math.round(side * 0.032)
+  const safeWidth = Math.min(width, height * 0.75)
+  const safeHeight = Math.min(width, height)
+  const left = (width - safeWidth) / 2
+  const bottom = (height + safeHeight) / 2
+  const size = Math.round(Math.min(width, height) * 0.032)
   ctx.save()
   ctx.font = `600 ${size}px system-ui, sans-serif`
   const padX = size * 0.7
