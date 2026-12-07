@@ -1,14 +1,14 @@
-"""언어모델이 디자인 콘셉트를 짜고, Qwen-Image 2.1이 제품 사진을 보고 글자까지 포스터를 한 번에 그립니다.
+"""언어모델이 상품군에 맞는 실제 상업 포스터 콘셉트를 짜고, Qwen-Image 2.1이 실사 장면(plate)과
+디자인 레터링 글자 층(text_layer)을 분리 생성해 합성합니다.
 
     python -m models.generative_ai.ad_layers.poster_ad items.json 사진폴더 출력폴더
 
-상품마다 출력폴더/NN_이름/ 아래에 plan.json(기획과 콘셉트)과 c1/, c2/ ...(ad.png, plate.png, text_layer.png,
-poster.json)을 만듭니다. 이미 있는 기획과 포스터는 다시 만들지 않습니다.
+상품마다 출력폴더/NN_이름/ 아래에 plan.json(기획과 콘셉트)과 c1/, c2/ ...(ad.png, plate.png,
+text_layer.png, guide.png, poster.json)을 만듭니다. 이미 있는 기획과 포스터는 다시 만들지 않습니다.
 
-장면·글자·제품을 따로 만들어 이어 붙이면 단계마다 디자인이 깎여 "사진 위에 글자만 얹은" 결과가 됐습니다(12/7 케이크).
-그래서 한 번에 포스터 초안을 그린 뒤, 글자를 지운 깨끗한 바탕(plate)과 투명 글자 층(text_layer)으로 분리합니다.
-초안의 한글이 틀렸으면 바탕 위에 맞는 한글 밑그림을 제자리에 얹어 모델이 디자인 레터링으로 다시 그리게 하고,
-바뀐 글자 영역만 원본 바탕 위에 합성해 배경 열화 없이 한글 정확도를 확보합니다.
+복잡한 실사 배경에서 초안의 글자를 나중에 지우면 뭉개지거나 덜 지워져 오타가 남았습니다(12/7 poster5).
+그래서 처음부터 글자 없는 깨끗한 실사 상업 사진(plate)을 먼저 만든 뒤, 그 위 여백에 정확한 한글 밑그림을
+올려 제목·제품명·가격 전체를 디자인 레터링으로 스타일링하고 글자 영역만 투명 층으로 뽑아 합성합니다.
 """
 
 import argparse
@@ -22,7 +22,6 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 from .layers import load_settings, to_float
 from .text_render import font_file
 
-DRAWN = ("layout", "headline_style", "product_style", "price_style", "lettering", "palette", "backdrop", "accents")
 GUIDE_FONTS = {
     "black_han_sans": None,
     "nanum_myeongjo": None,
@@ -56,20 +55,28 @@ def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict)
     return concepts[:rule["concepts"]]
 
 
-def draw_request(concept: dict, texts: list[str], rule: dict) -> str:
-    return rule["draw_prompt"].format(
-        # 이름과 한 줄 요약은 뺍니다: 그림 모델이 포스터에 글자로 그렸습니다
-        concept=json.dumps({key: concept[key] for key in DRAWN if key in concept}, ensure_ascii=False, indent=1),
-        headline=texts[0],
-        lines=" / ".join(concept["headline_lines"]), others=" and ".join(f'"{text}"' for text in texts[1:]))
+def plate_request(concept: dict, rule: dict) -> str:
+    palette = concept.get("palette") or ""
+    if isinstance(palette, list):
+        palette = ", ".join(str(item) for item in palette)
+    return rule["plate_prompt"].format(
+        backdrop=concept.get("backdrop", ""),
+        layout=concept.get("layout", ""),
+        accents=concept.get("accents", "none"),
+        palette=palette,
+    )
+
+
+def read_lettering(ai, poster: Image.Image, rule: dict) -> list[str]:
+    from ..photo_retouch.interpret import parse_json
+
+    return parse_json(ai.ask("poster_lettering", [to_float(poster)], rule["check_prompt"],
+                             model=rule["check_model"])).get("lettering") or []
 
 
 def wrong_lettering(ai, poster: Image.Image, texts: list[str], rule: dict) -> str | None:
     """그려진 글자가 정해진 문구와 다르면 읽힌 글자를 돌려줍니다. 맞으면 None."""
-    from ..photo_retouch.interpret import parse_json
-
-    seen = parse_json(ai.ask("poster_lettering", [to_float(poster)], rule["check_prompt"],
-                             model=rule["check_model"])).get("lettering") or []
+    seen = read_lettering(ai, poster, rule)
     # ponytail: 글자 구성만 비교합니다(읽는 순서는 배치마다 달라 믿을 수 없음). 글자 순서만 뒤바뀐 오타는 못 잡습니다.
     return None if Counter(squeeze("".join(seen))) == Counter(squeeze("".join(texts))) else " / ".join(seen)
 
@@ -78,13 +85,13 @@ def _fallback_boxes(concept: dict, texts: list[str]) -> list[dict]:
     lines = concept.get("headline_lines") or [texts[0]]
     items = []
     for index, line in enumerate(lines):
-        y1 = 0.06 + index * 0.14
-        items.append({"role": "headline", "text": line, "box": [0.08, y1, 0.92, y1 + 0.12],
-                      "angle": 0, "color": "#FFFFFF", "font": "black_han_sans"})
-    items.append({"role": "product", "text": texts[1], "box": [0.08, 0.82, 0.54, 0.91],
-                  "angle": 0, "color": "#FFFFFF", "font": "noto_sans_kr"})
-    items.append({"role": "price", "text": texts[2], "box": [0.58, 0.84, 0.92, 0.92],
-                  "angle": 0, "color": "#FFFFFF", "font": "noto_sans_kr"})
+        y1 = 0.06 + index * 0.13
+        items.append({"role": "headline", "text": line, "box": [0.07, y1, 0.93, y1 + 0.11],
+                      "angle": 0, "color": "#FFF6E5", "font": "black_han_sans"})
+    items.append({"role": "product", "text": texts[1], "box": [0.07, 0.80, 0.50, 0.90],
+                  "angle": 0, "color": "#FFF6E5", "font": "noto_serif_kr"})
+    items.append({"role": "price", "text": texts[2], "box": [0.60, 0.82, 0.93, 0.91],
+                  "angle": 0, "color": "#FFF6E5", "font": "noto_sans_kr"})
     return items
 
 
@@ -93,14 +100,15 @@ def _typography_summary(concept: dict) -> str:
     return "\n".join(parts)
 
 
-def plan_guide_boxes(ai, draft: Image.Image, plate: Image.Image, concept: dict, texts: list[str], rule: dict) -> list[dict]:
-    """초안 포스터와 글자 지운 바탕을 보고, 맞는 한글 밑그림을 올릴 자리·크기·색을 정합니다."""
+def plan_guide_boxes(ai, plate: Image.Image, concept: dict, texts: list[str], rule: dict) -> list[dict]:
+    """글자 없는 깨끗한 실사 사진(plate)을 보고, 맞는 한글 밑그림을 올릴 자리·크기·색을 정합니다."""
     from ..photo_retouch.interpret import parse_json
 
     request = rule["box_prompt"].format(
-        headline=texts[0], product=texts[1], price=texts[2], style=_typography_summary(concept),
+        headline=texts[0], product=texts[1], price=texts[2],
+        layout=concept.get("layout", ""), style=_typography_summary(concept),
     )
-    items = parse_json(ai.ask("poster_guide_boxes", [to_float(draft), to_float(plate)], request,
+    items = parse_json(ai.ask("poster_guide_boxes", [to_float(plate)], request,
                               model=rule["check_model"])).get("items") or []
     if not items:
         return _fallback_boxes(concept, texts)
@@ -122,6 +130,10 @@ def plan_guide_boxes(ai, draft: Image.Image, plate: Image.Image, concept: dict, 
             item["text"] = texts[1]
         elif item.get("role") == "price":
             item["text"] = texts[2]
+            x1, y1, x2, y2 = [float(v) for v in item["box"]]
+            if (x2 - x1) < 0.26:  # 가격 숫자가 좁아 0이 빠지거나 두 줄로 쪼개지지 않게 최소 너비 보장
+                cx = min(max((x1 + x2) / 2.0, 0.17), 0.83)
+                item["box"] = [round(cx - 0.13, 3), y1, round(cx + 0.13, 3), y2]
     return items
 
 
@@ -147,11 +159,12 @@ def _hex_to_rgba(value: str) -> tuple[int, int, int, int]:
         return (255, 255, 255, 255)
 
 
-def render_guide_layer(plate: Image.Image, items: list[dict]) -> Image.Image:
-    """정해진 자리와 색에 맞는 한글 밑그림을 투명 층으로 그립니다. 배경과 대비가 낮으면 얇은 외곽선을 더합니다."""
+def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Image, list[np.ndarray]]:
+    """정해진 자리와 색에 맞는 한글 밑그림을 투명 층으로 그리고, 항목별 글자 픽셀 마스크를 함께 돌려줍니다."""
     width, height = plate.size
     plate_arr = np.asarray(plate.convert("RGB"), dtype=np.float32)
     canvas = Image.new("RGBA", plate.size, (0, 0, 0, 0))
+    item_masks: list[np.ndarray] = []
     for item in items:
         text = item["text"]
         x1, y1, x2, y2 = [float(v) for v in item["box"]]
@@ -192,40 +205,42 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> Image.Image:
         cx, cy = int(((x1 + x2) / 2.0) * width), int(((y1 + y2) / 2.0) * height)
         px = max(0, min(width - stamp.width, cx - stamp.width // 2))
         py = max(0, min(height - stamp.height, cy - stamp.height // 2))
-        canvas.alpha_composite(stamp, (px, py))
-    return canvas
+        single = Image.new("RGBA", plate.size, (0, 0, 0, 0))
+        single.alpha_composite(stamp, (px, py))
+        canvas.alpha_composite(single)
+        item_masks.append(np.asarray(single.getchannel("A"), dtype=np.uint8) > 20)
+    return canvas, item_masks
 
 
-def extract_text_layer(plate: Image.Image, styled: Image.Image,
-                       boxes: list[dict] | None = None) -> tuple[Image.Image, Image.Image, float]:
-    """원본 바탕(plate)과 레터링 결과(styled)의 차이로 투명 글자 층과 합성본을 만듭니다.
+def extract_text_layer(plate: Image.Image, styled: Image.Image, boxes: list[dict],
+                       guide_alpha: Image.Image,
+                       item_masks: list[np.ndarray]) -> tuple[Image.Image, Image.Image, float, float]:
+    """원본 실사 바탕(plate)과 레터링 결과(styled)의 차이로 투명 글자 층과 합성본을 만듭니다.
 
-    boxes가 있으면 각 글자 상자 좌우·상하로 여유 띠를 잡아 구도가 살짝 이동해도 획이 잘리지 않게 합니다.
-    돌려주는 세 번째 값(bg_noise)은 글자 밖 배경 차이로, 크면 모델이 배경·제품 위치를 밀어 버린 신호입니다.
+    - bg_noise(p92): 글자 밖 배경 차이. 크면 모델이 배경·제품 위치를 밀어 버린 신호입니다.
+    - min_cov: 각 밑그림 글자 영역에 살아남은 불투명도 최소 평균. 작으면 글자 일부가 깎인 신호입니다.
     """
     width, height = plate.size
     plate_arr = np.asarray(plate.convert("RGB"), dtype=np.float32)
     styled_arr = np.asarray(styled.convert("RGB").resize(plate.size, Image.Resampling.LANCZOS), dtype=np.float32)
     diff = np.linalg.norm(styled_arr - plate_arr, axis=-1)
 
-    if boxes:
-        band = Image.new("L", (width, height), 0)
-        draw = ImageDraw.Draw(band)
-        mx, my = round(220 * width / 1024), round(90 * height / 1024)
-        for item in boxes:
-            x1, y1, x2, y2 = [float(v) for v in item["box"]]
-            draw.rectangle([max(0, int(x1 * width) - mx), max(0, int(y1 * height) - my),
-                            min(width, int(x2 * width) + mx), min(height, int(y2 * height) + my)], fill=255)
-        blur = max(1, round(14 * width / 1024))
-        zone_soft = np.asarray(band.filter(ImageFilter.GaussianBlur(blur)), dtype=np.float32) / 255.0
-        outside = zone_soft < 0.05
-        bg_noise = float(np.percentile(diff[outside], 97)) if outside.any() else 40.0
-        low = float(np.clip(bg_noise * 1.15, 40.0, 120.0))
-    else:
-        zone_soft = np.ones((height, width), dtype=np.float32)
-        bg_noise = float(np.percentile(diff, 50))
-        low = float(np.clip(bg_noise * 2.0, 35.0, 95.0))
-    high = low + 65.0
+    band = Image.new("L", (width, height), 0)
+    draw = ImageDraw.Draw(band)
+    mx, my = round(220 * width / 1024), round(90 * height / 1024)
+    for item in boxes:
+        x1, y1, x2, y2 = [float(v) for v in item["box"]]
+        draw.rectangle([max(0, int(x1 * width) - mx), max(0, int(y1 * height) - my),
+                        min(width, int(x2 * width) + mx), min(height, int(y2 * height) + my)], fill=255)
+    blur = max(1, round(14 * width / 1024))
+    zone_soft = np.asarray(band.filter(ImageFilter.GaussianBlur(blur)), dtype=np.float32) / 255.0
+
+    outside = zone_soft < 0.05
+    bg_noise = float(np.percentile(diff[outside], 92)) if outside.any() else 35.0
+    p85 = float(np.percentile(diff[outside], 85)) if outside.any() else 30.0
+    # 실사 질감(대리석·나무)에서 문턱이 너무 높아 얇은 어두운 숫자가 깎이지 않게 상한을 낮춥니다
+    low = float(np.clip(p85 * 1.1, 24.0, 58.0))
+    high = low + 42.0
 
     core = ((diff > high) & (zone_soft > 0.1)).astype(np.uint8) * 255
     core_clean = Image.fromarray(core).filter(ImageFilter.MinFilter(3)).filter(ImageFilter.MaxFilter(5))
@@ -234,66 +249,85 @@ def extract_text_layer(plate: Image.Image, styled: Image.Image,
 
     edge_alpha = np.clip((diff - low) / (high - low), 0.0, 1.0) * near_stroke
     core_alpha = np.clip((diff - high) / 25.0, 0.0, 1.0) * (np.asarray(core_clean, dtype=np.float32) / 255.0)
-    alpha = np.clip(np.maximum(edge_alpha, core_alpha) * zone_soft, 0.0, 1.0)
+
+    # 밑그림 글자 바로 안쪽은 그림자 위 어두운 세리프·반투명 유리 글자도 살도록 문턱을 낮춰 보강합니다
+    guide_bin = guide_alpha.resize(plate.size).point(lambda v: 255 if v > 20 else 0)
+    guide_near = np.asarray(guide_bin.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(2)),
+                            dtype=np.float32) / 255.0
+    guide_floor = max(20.0, low * 0.65)
+    guide_boost = np.clip((diff - guide_floor) / 30.0, 0.0, 1.0) * guide_near
+
+    alpha = np.clip(np.maximum(np.maximum(edge_alpha, core_alpha), guide_boost) * zone_soft, 0.0, 1.0)
+
+    coverages = [float(alpha[mask].mean()) for mask in item_masks if mask.any()]
+    min_cov = min(coverages) if coverages else 1.0
 
     comp = plate_arr * (1.0 - alpha[..., None]) + styled_arr * alpha[..., None]
     final = Image.fromarray(np.clip(comp, 0, 255).astype(np.uint8), "RGB")
     layer_arr = np.concatenate([np.clip(styled_arr, 0, 255).astype(np.uint8),
                                 np.clip(alpha * 255, 0, 255).astype(np.uint8)[..., None]], axis=-1)
-    return final, Image.fromarray(layer_arr, "RGBA"), bg_noise
+    return final, Image.fromarray(layer_arr, "RGBA"), bg_noise, min_cov
+
+
+def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, int], settings: dict) -> Image.Image:
+    """글자 없는 깨끗한 실사 상업 사진(plate)을 먼저 생성합니다. 엉뚱한 글자가 섞이면 한 번 다시 뽑습니다."""
+    rule, generation = settings["poster"], settings["generation"]
+    prompt = plate_request(concept, rule)
+    base_seed, steps = generation["seed"], generation["steps"]
+    plate = model.edit(photo, prompt, base_seed, steps, size=size).resize(size)
+    if read_lettering(ai, plate, rule):
+        plate = model.edit(photo, prompt, base_seed + 1, steps, size=size).resize(size)
+    return plate
 
 
 def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], size: tuple[int, int], settings: dict,
                 folder: Path) -> bool:
     rule, generation = settings["poster"], settings["generation"]
-    prompt, base_seed, steps = draw_request(concept, texts, rule), generation["seed"], generation["steps"]
+    base_seed, steps = generation["seed"], generation["steps"]
     misreads: list[str] = []
 
-    draft = model.edit(photo, prompt, base_seed, steps, size=size).resize(size)
-    wrong = wrong_lettering(ai, draft, texts, rule)
-    plate = model.edit(draft, rule["erase_prompt"], base_seed, steps, size=size).resize(size)
+    plate = make_plate(model, ai, photo, concept, size, settings)
+    boxes = plan_guide_boxes(ai, plate, concept, texts, rule)
+    guide_layer, item_masks = render_guide_layer(plate, boxes)
+    guide = Image.alpha_composite(plate.convert("RGBA"), guide_layer).convert("RGB")
+    guide_alpha = guide_layer.getchannel("A")
 
-    used_seed, repaired, boxes = base_seed, False, []
-    if wrong is None:
-        _, text_layer, _ = extract_text_layer(plate, draft)
-        final = draft
-    else:
-        misreads.append(wrong)
-        repaired = True
-        boxes = plan_guide_boxes(ai, draft, plate, concept, texts, rule)
-        guide_layer = render_guide_layer(plate, boxes)
-        guide = Image.alpha_composite(plate.convert("RGBA"), guide_layer).convert("RGB")
-        fallback_style = concept.get("lettering", "")
-        restyle = rule["restyle_prompt"].format(
-            headline_style=concept.get("headline_style") or fallback_style,
-            product_style=concept.get("product_style") or "styled commercial product title matching the headline",
-            price_style=concept.get("price_style") or "styled commercial price callout matching the headline",
-            accents=concept.get("accents", "none"),
-            lines=" / ".join(f'"{item["text"]}"' for item in boxes),
-        )
-        final, text_layer = draft, guide_layer
-        for attempt in range(rule["tries"]):
-            used_seed = base_seed + attempt
-            raw = model.edit(guide, restyle, used_seed, steps, size=size).resize(size)
-            candidate, candidate_layer, bg_noise = extract_text_layer(plate, raw, boxes)
-            if bg_noise > rule["max_shift_noise"]:
-                wrong = f"(배경 이동 {bg_noise:.0f})"
-                misreads.append(wrong)
-                final, text_layer = candidate, candidate_layer
-                continue
-            final, text_layer = candidate, candidate_layer
-            wrong = wrong_lettering(ai, final, texts, rule)
-            if wrong is None:
-                break
+    fallback_style = concept.get("lettering", "")
+    restyle = rule["restyle_prompt"].format(
+        headline_style=concept.get("headline_style") or fallback_style,
+        product_style=concept.get("product_style") or "styled commercial product title matching the headline",
+        price_style=concept.get("price_style") or "styled horizontal commercial price callout matching the headline",
+        accents=concept.get("accents", "none"),
+        lines=" / ".join(f'"{item["text"]}"' for item in boxes),
+    )
+
+    final, text_layer, used_seed, wrong = guide, guide_layer, base_seed, "미실행"
+    for attempt in range(rule["tries"]):
+        used_seed = base_seed + attempt
+        raw = model.edit(guide, restyle, used_seed, steps, size=size).resize(size)
+        candidate, candidate_layer, bg_noise, min_cov = extract_text_layer(plate, raw, boxes, guide_alpha, item_masks)
+        final, text_layer = candidate, candidate_layer
+        if bg_noise > rule["max_shift_noise"]:
+            wrong = f"(배경 이동 {bg_noise:.0f})"
             misreads.append(wrong)
+            continue
+        if min_cov < rule["min_box_coverage"]:
+            wrong = f"(글자 깎임 {min_cov:.2f})"
+            misreads.append(wrong)
+            continue
+        wrong = wrong_lettering(ai, final, texts, rule)
+        if wrong is None:
+            break
+        misreads.append(wrong)
 
     folder.mkdir(parents=True, exist_ok=True)
     final.save(folder / "ad.png")
     plate.save(folder / "plate.png")
     text_layer.save(folder / "text_layer.png")
+    guide.save(folder / "guide.png")
     (folder / "poster.json").write_text(json.dumps(
-        {"concept": concept, "texts": texts, "prompt": prompt, "seed": used_seed, "steps": steps,
-         "text_ok": wrong is None, "repaired": repaired, "misreads": misreads, "boxes": boxes},
+        {"concept": concept, "texts": texts, "plate_prompt": plate_request(concept, rule), "restyle_prompt": restyle,
+         "seed": used_seed, "steps": steps, "text_ok": wrong is None, "misreads": misreads, "boxes": boxes},
         ensure_ascii=False, indent=2), encoding="utf-8")
     return wrong is None
 

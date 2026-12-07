@@ -208,18 +208,21 @@ prompt = "Show the same scene from a low, eye-level camera angle at table height
 label = "로우 앵글 (올려다보기)"
 prompt = "Show the same scene from a very low camera angle at table height, looking slightly up at the product, with the table surface barely visible."
 
-# 포스터 경로(poster_ad.py). 언어모델이 디자인 콘셉트를 짜고, Qwen이 제품 사진을 보고 글자까지 한 번에 그립니다.
+# 포스터 경로(poster_ad.py). 언어모델이 상품군에 맞는 실제 상업 포스터 콘셉트를 짜고,
+# Qwen이 글자 없는 깨끗한 실사 장면(plate)을 먼저 만든 뒤, 바탕 위에 정확한 한글 밑그림을 올려
+# 제목·제품명·가격 전체를 디자인 레터링으로 스타일링하고 투명 글자 층(text_layer)으로 합성합니다.
 [poster]
-concepts = 3          # 상품마다 디자인이 다른 시안 수
-tries = 3             # 밑그림 레터링 재시도 횟수
-max_shift_noise = 130 # 글자 밖 배경 차이가 이 값을 넘으면 구도가 밀린 것으로 보고 다음 시드를 시도
+concepts = 3            # 상품마다 디자인이 다른 시안 수
+tries = 3               # 밑그림 레터링 재시도 횟수
+max_shift_noise = 110   # 글자 밖 배경 차이(p92)가 이 값을 넘으면 구도가 밀린 것으로 보고 다음 시드를 시도
+min_box_coverage = 0.35 # 밑그림 글자 픽셀 중 최종 글자 층에 살아남아야 할 최소 비율 (글자 잘림·깎임 방지)
 # 글자 검수 전용 모델. 기획에 쓰는 gpt-6-luna는 틀린 글자("달기", "겹의")를 뜻에 맞게 고쳐 읽어 통과시켰습니다(12/7, 4장 중 4장).
 check_model = "gpt-6.1-terra"
 concept_prompt = """You are an award-winning Korean commercial advertising art director who creates real campaign posters published by leading Korean brands (such as Kyochon/BHC/BBQ for chicken & dining, Twosome Place/Starbucks for desserts & cafes, Market Kurly/Shinsegae Food Market for fresh produce & seafood, Torriden/Laneige/Innisfree/Olive Young for cosmetics & skincare, and Tamburins/Dyson/MUJI for living & tech).
 
 Study the attached product photo, product name ({product}), and campaign message ({message}).
 First, identify the real-world commercial poster format that genuinely fits THIS product category. Then produce {count} genuinely different, publishable commercial ad poster concepts:
-- Food / Chicken / Fast-food / Dining: moody culinary tabletop, dark charred wood or rustic dining surface, dramatic rim light, rising steam, glistening sauce splash, scattered real ingredients (chili, garlic, herbs, sesame), blurred restaurant depth; 3D glazed/extruded/metallic/pop display lettering + styled product lockup + bold promotional price callout/stamp.
+- Food / Chicken / Fast-food / Dining: moody culinary tabletop, dark charred wood or rustic dining surface, dramatic rim light, rising steam, glistening sauce splash, scattered real ingredients (chili, garlic, herbs, sesame), blurred restaurant depth; 3D glazed/extruded/metallic/pop display lettering + styled product lockup + bold horizontal price callout.
 - Dessert / Cafe / Bakery / Drink: sunlit marble or linen cafe table, dappled window shadows, porcelain/cutlery, seasonal fruit or botanical accents, warm bokeh; luxury gold-foil/embossed editorial serif OR creamy 3D/patisserie display lettering + refined menu-style product & price treatment.
 - Fresh Produce / Raw Seafood / Meat / Market: authentic provenance staging (crushed ice, coarse sea salt, wet dark slate, cypress wood board, fresh lemon/herbs, glistening water droplets, tactile kitchen/market depth); refined high-contrast Korean editorial serif OR crisp modern display with artisan seal + structured styled product & oversized-numeral price lockup.
 - Cosmetics / Skincare / Fragrance: rippling crystal water, sunlit travertine/glass plinths, prism caustic light reflections, translucent serum droplets, botanical shadows, glowing bokeh; sleek glassy/translucent/silver-foil modern sans or airy high-contrast luxury serif + chic styled product title & refined price callout.
@@ -227,10 +230,12 @@ First, identify the real-world commercial poster format that genuinely fits THIS
 
 STRICT RULES:
 1. NEVER use a flat, uniform solid-colour or plain monochrome paper background. Every concept's backdrop MUST be a rich, realistic, depth-filled commercial photographic environment with tactile surface materials, directional commercial lighting, shadows, and authentic props/elements matching the product.
-2. NEVER use the same lettering style across concepts, and NEVER default to rough dry-brush ink on everything. Each of the {count} concepts MUST use a distinct typography craft (for example: one 3D sculpted/glossy/material-textured, one luxury editorial serif or metallic foil, one bold modern graphic/embossed/layered or product-specific craft; brush calligraphy is allowed in AT MOST ONE concept and only if genuinely fitting).
-3. Style ALL THREE text roles — headline, product name, AND price — as intentional commercial graphic design. NEVER leave the product name or price as plain, unstyled default computer text.
-4. Full-bleed photography: never use full-width top/bottom colour strips (띠지) or boxed rectangular frames around the photo. Organic typographic accents (subtle underlines, circular price stamps/seals, hairline dividers, 3D badges, metallic sheen, drop shadows integrated with scene light) are encouraged when they fit the brand format.
-5. The only lettering allowed is exactly these strings, characters unchanged: {texts}. You may break the headline across lines. Keep the real product recognisable and appetising/appealing.
+2. Design the photographic composition with generous, clean, uncluttered negative space (such as dark blurred bokeh, calm shadowed wood/stone, or smooth sunlit surface) specifically reserved so typography will read effortlessly with high contrast.
+3. NEVER use the same lettering style across concepts, and NEVER default to rough dry-brush ink on everything. Each of the {count} concepts MUST use a distinct typography craft (for example: one 3D sculpted/glossy/material-textured, one luxury editorial serif or metallic foil, one bold modern graphic/embossed/layered or product-specific craft; brush calligraphy is allowed in AT MOST ONE concept and only if genuinely fitting).
+4. Style ALL THREE text roles — headline, product name, AND price — as intentional commercial graphic design. NEVER leave the product name or price as plain, unstyled default computer text.
+5. Keep the price on ONE clean, spacious horizontal line (for example oversized metallic/3D/embossed numerals with a slightly smaller 원 right beside them, optionally set in a wide horizontal pill/seal or accented with a fine rule and scene shadow). NEVER cram the price into a tiny round coin that splits the digits or duplicates 원.
+6. Full-bleed photography: never use full-width top/bottom colour strips (띠지) or boxed rectangular frames around the photo.
+7. The only lettering allowed is exactly these strings, characters unchanged: {texts}. You may break the headline across lines. Keep the real product recognisable and appetising/appealing.
 
 Return JSON {{"concepts": [...]}} where each concept has:
 - name: short English name
@@ -240,47 +245,52 @@ Return JSON {{"concepts": [...]}} where each concept has:
 - layout: where the product, props, headline, product name, and price sit, their scale as a share of the frame, cropping, depth layers
 - headline_style: specific typography craft, material/finish (e.g. glossy 3D, gold foil serif, embossed cream display, translucent glass sans — NOT generic dry-brush), weight, lighting, colour, and how it interacts with the scene
 - product_style: intentional graphic treatment for the product name (craft, weight, colour, emboss/foil/underline/stamp/lockup — NEVER plain flat default text)
-- price_style: intentional commercial callout treatment for the price (oversized bold/3D numerals with smaller 원, circular stamp/seal, metallic/high-contrast typographic badge, or sleek editorial rule lockup — NEVER plain tiny text)
-- palette: 3-5 colours with their roles
-- backdrop: rich photographic commercial environment — surface material, lighting direction, depth-of-field bokeh, authentic props/ingredients/water/steam/shadows (NEVER a flat solid colour field)
-- accents: photographic or graphic touches (steam, droplets, light caustics, subtle typographic marks, seal/stamp accents), or "none"
-Name every colour in plain words (for example "deep espresso brown", "warm sunlit cream", "champagne gold"). Never write hex codes or numbers for colours: the image model draws them as lettering.
+- price_style: intentional horizontal commercial callout treatment for the price (oversized bold/3D/foil numerals + smaller 원 on one wide horizontal line, optional clean wide seal/rule/shadow — NEVER tiny cramped coins or plain tiny text)
+- palette: 3-5 colours in plain words with their roles
+- backdrop: rich photographic commercial environment — surface material, lighting direction, depth-of-field bokeh, authentic props/ingredients/water/steam/shadows, plus clean negative space for type (NEVER a flat solid colour field)
+- accents: photographic touches (steam, droplets, light caustics, subtle graphic hairlines), or "none"
+Name every colour in plain words (for example "deep espresso brown", "warm sunlit cream", "champagne gold"). Never write hex codes or numbers for colours.
 """
-draw_prompt = """Design a publishable, commercial-grade square Korean advertising poster for the product in the attached photo, keeping that exact product recognisable (same shape, parts, colours, label and packaging). Follow this commercial art direction faithfully:
-{concept}
-Build a rich, realistic photographic commercial scene with real surface texture, depth, lighting, and props — NEVER a flat solid-colour background.
-The only lettering is exactly: "{headline}" (headline, broken as {lines}), {others}. Spell the Korean exactly.
-Visually design and style ALL THREE text elements — the headline, the product name, AND the price — matching their specified styles (headline_style, product_style, price_style); never leave the product name or price as plain flat default text.
-Full-bleed poster: no full-width top/bottom colour strips or rectangular photo borders. No other text or logos."""
-erase_prompt = "Remove all lettering, price badges, and typographic marks from this poster and continue the photographic background, surfaces, lighting, and objects naturally where they were. Keep the product, props, backdrop, and lighting exactly as they are."
-box_prompt = """Look at Picture 1 (the draft Korean poster) and Picture 2 (the same photographic scene with lettering removed).
-Plan the placement of the required Korean lettering on Picture 2 so it preserves the commercial layout and hierarchy of Picture 1, while placing EVERY piece of text on a clean, high-contrast area of Picture 2 so every Korean syllable is unmistakably readable:
-- Headline (characters unchanged, may split across 2 or 3 natural lines matching Picture 1's visual rhythm): "{headline}"
+plate_prompt = """Create a publishable, commercial-grade square advertising photograph featuring the exact product from the attached photo (preserve its exact shape, parts, colours, label and packaging).
+Stage the product in this rich photographic environment:
+- Scene & backdrop: {backdrop}
+- Composition & open space for future typography: {layout}
+- Lighting & photographic accents: {accents}
+- Colour atmosphere: {palette}
+CRITICAL:
+1. Build a realistic, tactile commercial studio/editorial photograph with real surface materials, shallow depth-of-field bokeh, directional lighting, and authentic props — NEVER a flat solid-colour background.
+2. Leave generous, clean, uncluttered open areas (soft blurred bokeh, smooth surface, or calm shadow) where commercial poster lettering will be placed next.
+3. PURE PHOTOGRAPHY ONLY: do NOT draw ANY text, Korean or English letters, numbers, prices, badges, coins, seals, watermarks, or extra captions anywhere in the image."""
+box_prompt = """Look at this clean commercial product photograph (no text yet).
+Plan the placement of the required Korean advertising lettering directly onto the cleanest, highest-contrast open areas of this photograph, following the intended layout and typography direction:
+- Headline (characters unchanged, may split across 2 or 3 natural lines): "{headline}"
 - Product name (exact string, once): "{product}"
-- Price (exact string, once): "{price}"
-Typography plan: {style}
+- Price (exact string, once, MUST sit on ONE clean wide horizontal line): "{price}"
+Intended layout guidance: {layout}
+Typography direction: {style}
 
-IMPORTANT layout rules:
-1. NEVER place dark text on top of a dark product/shadow, and NEVER place light text on top of a bright highlight. If Picture 1 overlapped a low-contrast area, shift that box slightly onto the clean contrasting region nearby.
-2. Give the product name and price generous, publishable commercial scale (not tiny cramped corners) so they can be richly styled as graphic elements. Give each box a width-to-height aspect ratio matching its character count. Stay within 0.04..0.96 and avoid overlapping text boxes.
-3. Ignore any misspellings or duplicated words in Picture 1.
+IMPORTANT placement rules:
+1. Place EVERY text box over a calm, uniform, high-contrast region of the photograph (such as blurred upper bokeh, clean shadowed wood/slate, or open tabletop). NEVER place dark text over dark shadows/products, NEVER place light text over bright sunlit glare, and NEVER cover the hero product's key focal details.
+2. Give the product name and price generous, publishable commercial scale (price box width at least 0.26 of canvas width so every digit like "21,000원" fits cleanly on one line with zero cramping).
+3. Give each box a width-to-height aspect ratio matching its character count. Stay within 0.05..0.95 and NEVER overlap two text boxes.
 
 Return JSON {{"items": [...]}} with one entry per line:
 - role: "headline" | "product" | "price"
 - text: exact Korean string
 - box: [x1, y1, x2, y2] normalised 0..1 bounding box
-- angle: rotation in degrees (-12 to 12, negative = tilted up-right, 0 = horizontal)
-- color: hex colour like "#FFF4DC" matching Picture 1's lettering colour and high-contrast against Picture 2 at that box
-- font: one of "black_han_sans", "nanum_myeongjo", "noto_serif_kr", "noto_sans_kr", "pretendard" closest to the intended typography style
+- angle: rotation in degrees (-8 to 8, usually 0 for clean editorial/luxury, slight tilt only for dynamic food/pop)
+- color: hex colour like "#FFF4DC" with STRONG luminance contrast against the exact pixels behind that box
+- font: one of "black_han_sans", "nanum_myeongjo", "noto_serif_kr", "noto_sans_kr", "pretendard" matching the intended typography style
 """
-restyle_prompt = """Transform ALL Korean lettering already placed on this poster — the headline, the product name, AND the price — from flat guide text into publishable commercial advertising typography integrated with the scene's lighting:
+restyle_prompt = """Transform ALL Korean lettering already placed on this commercial photograph — the headline, the product name, AND the price — from flat guide text into publishable commercial advertising typography naturally lit to match the scene:
 - Headline style: {headline_style}
 - Product name style: {product_style}
 - Price callout style: {price_style}
-- Accents: {accents}
-IMPORTANT:
-1. Style EVERY single text role richly (do NOT leave the product name or price as plain flat computer font).
-2. Follow the exact typography craft specified above (for example glossy 3D, metallic/gold foil, luxury high-contrast editorial serif, embossed display, translucent glass, or styled price stamp/lockup). Do NOT default to rough dry-brush ink unless the style explicitly requests brush calligraphy.
-3. CRITICAL: keep every single Korean character in its exact position with exact spelling and strokes — do not alter, drop, duplicate, or add any syllable. Exact lettering: {lines}.
-4. Keep the product, photographic scene, props, surface, and lighting completely unchanged. Full-bleed poster with no full-width strips or rectangular photo borders."""
-check_prompt = """Transcribe every piece of lettering drawn in this poster, character by character, exactly as it is drawn. Do not correct spelling and do not guess what was intended: a malformed or wrong Korean syllable must be copied as the syllable it actually looks like. Ignore lettering printed on the product's own label or packaging. Return JSON {"lettering": ["...", "..."]} in reading order, one entry per line."""
+- Subtle typographic accents: {accents}
+CRITICAL RULES:
+1. Style EVERY single text role richly (headline, product name, AND price) — NEVER leave the product name or price as plain flat computer font.
+2. Follow the exact typography craft specified above (for example glossy 3D, metallic/gold foil, luxury high-contrast editorial serif, embossed display, translucent liquid glass, or bold styled horizontal price callout). Do NOT default to rough dry-brush ink unless the style explicitly asks for brush calligraphy.
+3. Preserve EVERY SINGLE Korean character and EVERY SINGLE digit in its exact position with exact spelling and strokes — do NOT alter, drop, duplicate, or add any character or digit (check zeros in the price carefully!). Exact lettering to appear once each: {lines}.
+4. Do NOT add any extra small caption text, English words, colour names, paragraphs, logos, or duplicate prices anywhere on the image.
+5. Keep the product, photographic scene, props, surface, and lighting completely unchanged. Full-bleed poster with no full-width strips or rectangular photo borders."""
+check_prompt = """Transcribe every piece of lettering drawn in this poster, character by character, exactly as it is drawn. Do not correct spelling and do not guess what was intended: a malformed or wrong Korean syllable or missing digit must be copied as it actually looks. Ignore lettering printed on the product's own label or packaging. Return JSON {"lettering": ["...", "..."]} in reading order, one entry per line."""

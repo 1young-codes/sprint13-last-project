@@ -1,5 +1,6 @@
 import json
 
+import numpy as np
 from PIL import Image, ImageDraw
 
 from models.generative_ai.ad_layers import poster_ad
@@ -11,7 +12,9 @@ TEXTS = poster_ad.poster_texts(FIELDS, BRIEF["headline"])
 CONCEPT = {
     "name": "Berry Stack",
     "archetype": "Twosome luxury cafe seasonal poster",
-    "layout": "cake low",
+    "layout": "cake low right, open space upper left",
+    "backdrop": "sunlit pale marble cafe table with soft bokeh",
+    "palette": ["warm sunlit cream", "strawberry red", "champagne gold"],
     "headline_style": "champagne gold foil editorial serif",
     "product_style": "embossed cream tracked serif with thin gold rule",
     "price_style": "oversized gold numerals with smaller won unit",
@@ -64,56 +67,50 @@ def test_wrong_or_extra_lettering_is_caught():
     assert read("커피 곁의 딸기 달콤함", "딸기 생크림 케이크", "6,500원", "SALE") is not None
 
 
-def test_clean_draft_saves_plate_and_text_layer(tmp_path):
-    settings = load_settings()
-    draft = Image.new("RGB", (64, 64), (160, 20, 20))
-    ImageDraw.Draw(draft).rectangle([10, 6, 54, 22], fill=(255, 250, 235))
-    plate = Image.new("RGB", (64, 64), (160, 20, 20))
-    ai = FakeAI({"lettering": TEXTS})
-    model = FakeModel([draft, plate])
-
-    assert poster_ad.make_poster(model, ai, Image.new("RGB", (8, 8)), CONCEPT, TEXTS, (64, 64), settings, tmp_path / "c1")
-    record = json.loads((tmp_path / "c1" / "poster.json").read_text(encoding="utf-8"))
-    assert record["text_ok"] and not record["repaired"]
-    assert "Berry Stack" not in record["prompt"] and "Twosome" not in record["prompt"]
-    assert "cake low" in record["prompt"] and "oversized gold numerals" in record["prompt"]
-    assert any("oversized gold numerals" in p and "embossed cream tracked serif" in p for p in model.prompts)
-    assert (tmp_path / "c1" / "ad.png").is_file()
-    assert (tmp_path / "c1" / "plate.png").is_file()
-    layer = Image.open(tmp_path / "c1" / "text_layer.png")
-    assert layer.mode == "RGBA" and layer.getchannel("A").getextrema()[1] > 200
-
-
-def test_misspelled_draft_repairs_via_guide_and_rejects_shifted_background(tmp_path, monkeypatch):
+def test_plate_first_pipeline_styles_all_roles_and_rejects_shifted_or_eroded(tmp_path, monkeypatch):
     settings = load_settings()
     plate = Image.new("RGB", (64, 64), (160, 20, 20))
-    draft = plate.copy()
     shifted = Image.new("RGB", (64, 64), (20, 20, 200))  # 배경이 통째로 밀린 실패 출력
+    eroded = plate.copy()  # 글자가 거의 안 그려져 깎인 실패 출력
     aligned = plate.copy()
-    ImageDraw.Draw(aligned).rectangle([8, 6, 56, 20], fill=(255, 250, 235))
+    ImageDraw.Draw(aligned).rectangle([6, 4, 58, 26], fill=(255, 250, 235))
+    ImageDraw.Draw(aligned).rectangle([6, 48, 58, 60], fill=(255, 240, 180))
 
-    monkeypatch.setattr(poster_ad, "render_guide_layer", lambda im, items: Image.new("RGBA", im.size, (0, 0, 0, 0)))
+    def fake_guide(im, items):
+        layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
+        ImageDraw.Draw(layer).rectangle([8, 6, 56, 20], fill=(255, 250, 235, 255))
+        ImageDraw.Draw(layer).rectangle([8, 50, 56, 58], fill=(255, 240, 180, 255))
+        masks = [
+            np.asarray(layer.getchannel("A"), dtype=np.uint8) > 20,
+        ]
+        return layer, masks
+
+    monkeypatch.setattr(poster_ad, "render_guide_layer", fake_guide)
     boxes = {"items": [
-        {"role": "headline", "text": "커피 겹의", "box": [0.1, 0.08, 0.9, 0.22], "angle": 0, "color": "#FFF5E0", "font": "black_han_sans"},
-        {"role": "headline", "text": "딸기 달콤함", "box": [0.1, 0.24, 0.9, 0.36], "angle": 0, "color": "#FFF5E0", "font": "black_han_sans"},
-        {"role": "product", "text": "오타 제품", "box": [0.1, 0.78, 0.55, 0.9], "angle": 0, "color": "#FFF5E0", "font": "noto_sans_kr"},
-        {"role": "price", "text": "0원", "box": [0.6, 0.8, 0.9, 0.9], "angle": 0, "color": "#FFF5E0", "font": "noto_sans_kr"},
+        {"role": "headline", "text": "커피 겹의", "box": [0.1, 0.08, 0.9, 0.22], "angle": 0, "color": "#FFF5E0", "font": "noto_serif_kr"},
+        {"role": "headline", "text": "딸기 달콤함", "box": [0.1, 0.24, 0.9, 0.36], "angle": 0, "color": "#FFF5E0", "font": "noto_serif_kr"},
+        {"role": "product", "text": "오타 제품", "box": [0.1, 0.78, 0.50, 0.90], "angle": 0, "color": "#FFF5E0", "font": "noto_serif_kr"},
+        {"role": "price", "text": "0원", "box": [0.76, 0.80, 0.90, 0.90], "angle": 0, "color": "#FFF5E0", "font": "noto_serif_kr"},
     ]}
     ai = FakeAI(
-        {"lettering": ["커피 겹의 딸기 달콤함"]},  # 초안 검수 실패
-        boxes,                                    # 밑그림 배치 응답 (오타 포함 → 자동 보정 확인)
-        {"lettering": TEXTS},                     # 시드 1 검수 통과 (시드 0은 배경 이동으로 건너뜀)
+        {"lettering": ["SALE"]},  # 첫 번째 바탕에 엉뚱한 글자 → 바탕 한 번 재시도
+        boxes,                    # 깨끗한 바탕 위 밑그림 배치 (오타·좁은 가격 상자 자동 보정 확인)
+        {"lettering": TEXTS},     # 시드 2 검수 통과 (시드 0 배경 이동, 시드 1 글자 깎임으로 건너뜀)
     )
-    model = FakeModel([draft, plate, shifted, aligned])
+    model = FakeModel([plate, plate, shifted, eroded, aligned])
 
     assert poster_ad.make_poster(model, ai, Image.new("RGB", (8, 8)), CONCEPT, TEXTS, (64, 64), settings, tmp_path / "c1")
     record = json.loads((tmp_path / "c1" / "poster.json").read_text(encoding="utf-8"))
-    assert record["text_ok"] and record["repaired"]
-    assert record["seed"] == settings["generation"]["seed"] + 1
+    assert record["text_ok"] and record["seed"] == settings["generation"]["seed"] + 2
     assert any("배경 이동" in reason for reason in record["misreads"])
+    assert any("글자 깎임" in reason for reason in record["misreads"])
     assert [item["text"] for item in record["boxes"]] == ["커피 곁의", "딸기 달콤함", FIELDS["product_name"], "6,500원"]
-    assert ai.models == [settings["poster"]["check_model"]] * 3
-    assert any("oversized gold numerals" in p and "embossed cream tracked serif" in p for p in model.prompts)
+    price_box = [item["box"] for item in record["boxes"] if item["role"] == "price"][0]
+    assert (price_box[2] - price_box[0]) >= 0.259
+    assert "Berry Stack" not in record["plate_prompt"] and "Twosome" not in record["plate_prompt"]
+    assert "oversized gold numerals" in record["restyle_prompt"] and "embossed cream tracked serif" in record["restyle_prompt"]
     assert (tmp_path / "c1" / "ad.png").is_file()
     assert (tmp_path / "c1" / "plate.png").is_file()
-    assert (tmp_path / "c1" / "text_layer.png").is_file()
+    assert (tmp_path / "c1" / "guide.png").is_file()
+    layer = Image.open(tmp_path / "c1" / "text_layer.png")
+    assert layer.mode == "RGBA" and layer.getchannel("A").getextrema()[1] > 200
