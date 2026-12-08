@@ -1909,6 +1909,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             "raw_ocr_checked": False,
             "raw_ocr_lettering": None,
             "raw_ocr_ok": False,
+            "candidate_file": None,
             "ocr_checked": False,
             "ocr_lettering": None,
             "ocr_ok": False,
@@ -1961,6 +1962,9 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             {**rule, "check_prompt": rule["check_prompt"] + " Ignore the decorative graphic divider rule/accent bar beside or under the product name."}
             if has_decorative_divider else rule
         )
+        cand_name = f"candidate_s{used_seed}.png"
+        final.save(folder / cand_name)
+        entry["candidate_file"] = cand_name
         wrong, ocr_seen = _check_lettering(ai, final, texts, final_rule)
         entry["ocr_checked"] = True
         entry["ocr_lettering"] = ocr_seen

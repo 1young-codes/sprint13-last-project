@@ -947,3 +947,49 @@ def test_split_polarity_saves_per_group_guides_prompts_and_raw_files(tmp_path, m
     assert "#FFFDF8" in groups[0]["headline_prompt"] and "ignore any other line's color" in groups[0]["headline_prompt"]
     assert "#191412" in groups[1]["headline_prompt"] and "ignore any other line's color" in groups[1]["headline_prompt"]
     assert meta["attempts"][0]["raw_files"] == ["raw_s0.png", "raw_s0_p1.png"]
+    assert meta["attempts"][0]["candidate_file"] == "candidate_s0.png"
+    assert (tmp_path / "candidate_s0.png").exists()
+
+
+def test_final_ocr_attempts_preserve_per_seed_candidate_images(tmp_path, monkeypatch):
+    settings = load_settings()
+    plate = Image.new("RGB", (128, 128), (30, 30, 30))
+    raw_s0 = Image.new("RGB", (128, 128), (0, 0, 0))
+    ImageDraw.Draw(raw_s0).rectangle([20, 20, 108, 56], fill=(255, 240, 200))
+    raw_s1 = Image.new("RGB", (128, 128), (0, 0, 0))
+    ImageDraw.Draw(raw_s1).rectangle([20, 20, 108, 56], fill=(255, 200, 120))
+
+    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14, target_aspect=None, blueprint_font="pretendard_medium"):
+        bp = Image.new("RGB", size, (0, 0, 0))
+        ImageDraw.Draw(bp).rectangle([28, 24, 100, 52], fill=(255, 240, 200))
+        return bp, {"blueprint_font": blueprint_font}
+
+    def fake_support(im, items):
+        layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
+        ImageDraw.Draw(layer).rectangle([16, 92, 112, 118], fill=(255, 240, 200, 255))
+        return layer, [np.asarray(layer.getchannel("A"), dtype=np.uint8) > 20]
+
+    monkeypatch.setattr(poster_ad, "render_headline_blueprint", fake_blueprint)
+    monkeypatch.setattr(poster_ad, "render_guide_layer", fake_support)
+
+    ai = FakeAI(
+        {"lettering": []},  # plate clean
+        {"items": [
+            {"role": "headline", "text": "커피 곁의", "box": [0.10, 0.08, 0.90, 0.24], "align": "center", "color": "#FFF0C8"},
+            {"role": "headline", "text": "딸기 달콤함", "box": [0.10, 0.25, 0.90, 0.41], "align": "center", "color": "#FFF0C8"},
+            {"role": "product", "text": "딸기 생크림 케이크", "box": [0.12, 0.72, 0.88, 0.80], "align": "center", "color": "#FFF0C8"},
+            {"role": "price", "text": "6,500원", "box": [0.20, 0.84, 0.80, 0.94], "align": "center", "color": "#FFF0C8"},
+        ]},
+        {"lettering": ["커피 곁의", "딸기 달콤함"]},  # seed0 raw OCR ok
+        {"lettering": ["커피 곁의", "딸기 달콤함", "딸기 생크림 케이그", "6,500원"]},  # seed0 final OCR fail
+        {"lettering": ["커피 곁의", "딸기 달콤함"]},  # seed1 raw OCR ok
+        {"lettering": ["커피 곁의", "딸기 달콤함", "딸기 생크림 케이크", "6,500원"]},  # seed1 final OCR ok
+    )
+    model = FakeModel(outputs=[plate, raw_s0, raw_s1])
+    ok = poster_ad.make_poster(model, ai, Image.new("RGB", (128, 128), "blue"), CONCEPT, TEXTS, (128, 128), settings, tmp_path)
+    assert ok is True
+    meta = json.loads((tmp_path / "poster.json").read_text(encoding="utf-8"))
+    assert len(meta["attempts"]) == 2
+    assert meta["attempts"][0]["ocr_ok"] is False and meta["attempts"][0]["candidate_file"] == "candidate_s0.png"
+    assert meta["attempts"][1]["ocr_ok"] is True and meta["attempts"][1]["candidate_file"] == "candidate_s1.png"
+    assert (tmp_path / "candidate_s0.png").exists() and (tmp_path / "candidate_s1.png").exists()
