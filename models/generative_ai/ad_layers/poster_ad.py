@@ -72,14 +72,14 @@ MACRO_LAYOUTS: tuple[tuple[str, str], ...] = (
 )
 
 TYPE_VOICES: tuple[tuple[str, str], ...] = (
-    ("plump_rounded_pop", "Plump, soft-rounded bouncy flat 2D Korean pop display lettering with thick friendly strokes and smooth semicircular rounded terminals (ZERO sharp serifs)"),
-    ("ultra_heavy_blocky_poster", "Ultra-heavy, tight blocky geometric flat 2D Korean poster display with razor-straight flat horizontal/vertical cuts and bold mass (ZERO serifs, ZERO brush tails)"),
-    ("high_contrast_editorial_serif", "High-contrast luxury magazine flat 2D Korean editorial serif with dramatic thick vertical stems, razor-fine hairlines, and graceful flared terminals"),
-    ("expressive_korean_brush", "Controlled, authentic flat 2D Korean calligraphy brush lettering with dynamic stroke pressure and crisp tapered ink tails"),
-    ("crisp_architectural_geometric", "Crisp modern architectural flat 2D Korean geometric display with clean balanced strokes, wide open counters, and subtle angled cuts"),
-    ("playful_hand_lettered", "Lively casual flat 2D Korean hand-drawn marker/sign display lettering with warm organic rhythm and blunt rounded stroke ends"),
-    ("outlined_2d_pop_sticker", "Bold flat 2D Korean pop display lettering filled with vivid bright flat ink and framed by a crisp uniform flat dark 2D contour outline (strictly flat 2D graphic, ZERO 3D/shadow)"),
-    ("refined_literary_myeongjo", "Refined traditional Korean literary Myeongjo with balanced ink-trap joints, poised classic proportions, and delicate fine terminals"),
+    ("plump_rounded_pop", "2x inflated plump soft-rounded flat 2D Korean bubble-pop display lettering with plush semicircular bulbous terminals, gently bouncy baseline rhythm, and friendly rounded counters (ZERO sharp serifs)"),
+    ("ultra_heavy_blocky_poster", "2.5x thickened monolithic ultra-heavy condensed flat 2D Korean poster display with razor-straight 90-degree flat-cut stroke ends, tight heroic letter rhythm, and massive blocky rectangular presence (ZERO serifs, ZERO tapered tails)"),
+    ("high_contrast_editorial_serif", "Dramatically tall (1.25x elongated) luxury magazine flat 2D Korean editorial serif with thick bold vertical stems, razor-fine horizontal hairlines, and sweeping flared serif terminals"),
+    ("expressive_korean_brush", "Expressive controlled flat 2D Korean calligraphy brush lettering with dynamic thick-to-thin brush pressure, lively organic curves, and crisp feathered tapered ink tails"),
+    ("crisp_architectural_geometric", "Tall condensed (1.2x vertical) architectural flat 2D Korean geometric display with sharp 45-degree diagonal angled stroke cuts, clean open counters, and distinct vertical-vs-horizontal weight contrast"),
+    ("playful_hand_lettered", "Lively asymmetric flat 2D Korean brush-marker hand-lettering with expressive organic bounce, playful varied letter sizing, slight handmade slant, and warm blunt rounded marker tips (clearly handmade, NOT mechanical sans)"),
+    ("outlined_2d_pop_sticker", "Chunky bouncy 2x-bold flat 2D Korean pop sticker display lettering with plush rounded curves filled with vivid flat ink and framed by a crisp uniform flat dark 2D contour outline (strictly flat 2D graphic, ZERO 3D/shadow)"),
+    ("refined_literary_myeongjo", "Gracefully elongated (1.2x vertical) poetic Korean literary Myeongjo with prominent triangular beak terminals, delicate fine crossbars, and refined traditional ink-trap joints"),
 )
 
 COLOR_STRATEGIES: tuple[tuple[str, str], ...] = (
@@ -847,15 +847,18 @@ def _rescue_headline_plate_contrast(plate: Image.Image, headline_boxes: list[dic
     return out
 
 
-# 2D 타이포 보이스별 청사진 기본 서체 (모든 보이스를 pretendard_medium 하나로 고정해 자형 변형이 약해지던 병목 완화)
+# 2D 타이포 보이스별 청사진 기본 서체:
+# - 세리프/붓캘리 계열은 명조 뼈대(gowun_batang/noto_serif_kr)로 시작해 강한 세리프·붓끝 변형을 유도하고,
+# - 팝/블록/손글씨/기하학/아웃라인 계열은 열린 속공간의 중립 뼈대(pretendard_medium)로 시작해
+#   모델이 기존 굵은 폰트를 그대로 복제하지 않고 확실한 자형·굵기·곡선 변형을 수행할 여지를 확보합니다.
 VOICE_BLUEPRINT_FONTS: dict[str, str] = {
-    "plump_rounded_pop": "do_hyeon",
-    "ultra_heavy_blocky_poster": "pretendard_bold",
+    "plump_rounded_pop": "pretendard_medium",
+    "ultra_heavy_blocky_poster": "pretendard_medium",
     "high_contrast_editorial_serif": "noto_serif_kr",
     "expressive_korean_brush": "gowun_batang",
     "crisp_architectural_geometric": "pretendard_medium",
-    "playful_hand_lettered": "do_hyeon",
-    "outlined_2d_pop_sticker": "pretendard_bold",
+    "playful_hand_lettered": "pretendard_medium",
+    "outlined_2d_pop_sticker": "pretendard_medium",
     "refined_literary_myeongjo": "gowun_batang",
 }
 
@@ -1391,6 +1394,20 @@ def is_exact_noop(guide: Image.Image, raw: Image.Image) -> tuple[bool, float]:
     return exact, max_diff
 
 
+def _silhouette_iou(guide: Image.Image, raw_alpha: Image.Image, bg_is_black: bool) -> float | None:
+    """청사진(guide) 전경 실루엣과 추출된 결과(raw_alpha) 전경 실루엣의 IoU를 진단용으로 기록합니다.
+
+    성공/실패 게이트가 아닌 관측 지표입니다. 1.0에 매우 가까우면 자형 윤곽 변화가 약한 신호입니다.
+    """
+    g_alpha, _ = extract_headline_bw(guide, bg_is_black=bg_is_black)
+    ga = np.asarray(g_alpha.getchannel("A"), dtype=np.uint8) > 64
+    ra = np.asarray(raw_alpha.resize(guide.size, Image.Resampling.LANCZOS).getchannel("A"), dtype=np.uint8) > 64
+    union = int((ga | ra).sum())
+    if union <= 0:
+        return None
+    return round(float((ga & ra).sum()) / union, 4)
+
+
 def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, int],
                settings: dict) -> tuple[Image.Image, bool, list[str] | None, int]:
     """글자 없는 깨끗한 실사 상업 사진(plate)을 생성합니다. 마지막 회차까지 매번 판독해 깨끗함을 확인합니다."""
@@ -1687,11 +1704,12 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             raw.save(folder / raw_name)
             noop_guide, guide_diff_max = is_exact_noop(blueprint, raw)
             raw_alpha, ext_meta = extract_headline_bw(raw, bg_is_black=bg_is_black)
+            guide_shape_iou = _silhouette_iou(blueprint, raw_alpha, bg_is_black=bg_is_black)
             placed_headline, placement_info = place_headline_block(raw_alpha, headline_boxes, size)
             raw_for_ocr = [([texts[0]], raw)]
         else:
             placed_headline = Image.new("RGBA", size, (0, 0, 0, 0))
-            noop_guide, guide_diff_max = False, 0.0
+            noop_guide, guide_diff_max, guide_shape_iou = False, 0.0, None
             max_bp99, min_fg, all_xyxy = 0.0, 1.0, []
             raw_for_ocr = []
             for gi, (grp_black, grp_boxes, gbp, _, g_prompt) in enumerate(group_specs):
@@ -1759,6 +1777,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             "placed_w_ratio": placed_w_ratio,
             "placed_h_ratio": placed_h_ratio,
             "guide_diff_max": round(guide_diff_max, 2),
+            "guide_shape_iou": guide_shape_iou,
             "noop_guide": noop_guide,
             "placement_1to1": placement_info,
             "support_overlap_unresolved": overlap_unresolved,

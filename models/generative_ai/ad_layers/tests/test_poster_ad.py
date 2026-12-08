@@ -688,12 +688,12 @@ def test_choose_blueprint_bg_and_plate_contrast_rescue():
         assert float(np.median(alpha_j[core_j])) == 255.0
         assert float((alpha_j[core_j] < 250).mean()) == 0.0
 
-    # 5) 보이스별 청사진 서체 분화 검증 (복잡 받침 뭉개짐 방지를 위해 ultra_heavy/outlined는 open-counter pretendard_bold 사용)
+    # 5) 보이스별 청사진 서체 전략 검증: 세리프/붓캘리는 명조 뼈대, 팝/블록/손글씨/아웃라인은 변형 여지가 큰 pretendard_medium 사용
     assert poster_ad._blueprint_font_for_voice("refined_literary_myeongjo") == "gowun_batang"
     assert poster_ad._blueprint_font_for_voice("high_contrast_editorial_serif") == "noto_serif_kr"
-    assert poster_ad._blueprint_font_for_voice("ultra_heavy_blocky_poster") == "pretendard_bold"
-    assert poster_ad._blueprint_font_for_voice("outlined_2d_pop_sticker") == "pretendard_bold"
-    assert poster_ad._blueprint_font_for_voice("plump_rounded_pop") == "do_hyeon"
+    assert poster_ad._blueprint_font_for_voice("ultra_heavy_blocky_poster") == "pretendard_medium"
+    assert poster_ad._blueprint_font_for_voice("outlined_2d_pop_sticker") == "pretendard_medium"
+    assert poster_ad._blueprint_font_for_voice("plump_rounded_pop") == "pretendard_medium"
 
     # 6) 회귀 (poster36 eggs/c1, kimchistew/c2 반례): 아웃라인 2줄 제목은 넓은 target_aspect에서도 줄간격 >= 0.24 보장
     _, geom_out2 = poster_ad.render_headline_blueprint(
