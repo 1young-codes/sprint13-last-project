@@ -1688,9 +1688,16 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             bg_name="black" if grp_black else "white",
         )
         if split_polarity:
+            grp_colors = list(dict.fromkeys(
+                str(it.get("color", "")).strip() for it in grp_boxes if str(it.get("color", "")).strip()
+            ))
+            color_clause = (
+                f" strictly in {', '.join(grp_colors)} (ignore any other line's color mentioned above)"
+                if grp_colors else ""
+            )
             g_prompt += (
-                " CRITICAL: Render ONLY the exact line(s) drawn in this input image once "
-                "in their single color — do NOT duplicate or add any other lines."
+                f" CRITICAL: Render ONLY the exact line(s) drawn in this input image once{color_clause} "
+                "— do NOT duplicate or add any other lines."
             )
         group_specs.append((grp_black, grp_boxes, gbp, ggeom, g_prompt))
 
@@ -1711,6 +1718,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         used_seed = base_seed + attempt
         raw_name = f"raw_s{used_seed}.png"
         if not split_polarity:
+            attempt_raw_files = [raw_name]
             raw = model.edit(blueprint, headline_prompt, used_seed, steps, size=size).resize(size)
             raw.save(folder / raw_name)
             noop_guide, guide_diff_max = is_exact_noop(blueprint, raw)
@@ -1719,13 +1727,16 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             placed_headline, placement_info = place_headline_block(raw_alpha, headline_boxes, size)
             raw_for_ocr = [([texts[0]], raw)]
         else:
+            attempt_raw_files = []
             placed_headline = Image.new("RGBA", size, (0, 0, 0, 0))
             noop_guide, guide_diff_max, guide_shape_iou = False, 0.0, None
             max_bp99, min_fg, all_xyxy = 0.0, 1.0, []
             raw_for_ocr = []
             for gi, (grp_black, grp_boxes, gbp, _, g_prompt) in enumerate(group_specs):
+                g_raw_name = raw_name if gi == 0 else f"raw_s{used_seed}_p{gi}.png"
+                attempt_raw_files.append(g_raw_name)
                 g_raw = model.edit(gbp, g_prompt, used_seed, steps, size=size).resize(size)
-                g_raw.save(folder / (raw_name if gi == 0 else f"raw_s{used_seed}_p{gi}.png"))
+                g_raw.save(folder / g_raw_name)
                 g_noop, g_diff = is_exact_noop(gbp, g_raw)
                 noop_guide = noop_guide or g_noop
                 guide_diff_max = max(guide_diff_max, g_diff)
@@ -1782,6 +1793,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         entry: dict = {
             "seed": used_seed,
             "raw_file": raw_name,
+            "raw_files": attempt_raw_files,
             "bg_mode": ext_meta["bg_mode"],
             "border_p99": ext_meta["border_p99"],
             "fg_ratio": ext_meta["fg_ratio"],
@@ -1870,12 +1882,28 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     plate.save(folder / "plate.png")
     text_layer.save(folder / "text_layer.png")
     blueprint.save(folder / "guide.png")
+    split_polarity_groups: list[dict] = []
+    if split_polarity:
+        for gi, (grp_black, grp_boxes, gbp, ggeom, g_prompt) in enumerate(group_specs):
+            g_file = "guide.png" if gi == 0 else f"guide_p{gi}.png"
+            if gi > 0:
+                gbp.save(folder / g_file)
+            split_polarity_groups.append({
+                "group_index": gi,
+                "bg_mode": "pure_black" if grp_black else "pure_white",
+                "guide_file": g_file,
+                "lines": [it["text"] for it in grp_boxes],
+                "colors": [it.get("color") for it in grp_boxes],
+                "blueprint_geom": ggeom,
+                "headline_prompt": g_prompt,
+            })
     (folder / "poster.json").write_text(json.dumps(
         {"concept": concept, "texts": texts, "input_photo_rgb_sha256": input_photo_sha256,
          "plate_prompt": plate_request(concept, rule),
          "headline_prompt": headline_prompt, "headline_render_mode": "qwen_highcontrast_block",
          "support_render_mode": "pil_raster_2d", "bg_mode": "pure_black" if bg_is_black else "pure_white",
-         "blueprint_geom": blueprint_geom, "placement_1to1": last_placement,
+         "blueprint_geom": blueprint_geom, "split_polarity_groups": split_polarity_groups,
+         "placement_1to1": last_placement,
          "support_overlap_unresolved": last_overlap_unresolved,
          "subject_nudge_report": last_subject_nudge,
          "seed": used_seed, "steps": steps, "ok": ok, "status": "ok" if ok else "failed",

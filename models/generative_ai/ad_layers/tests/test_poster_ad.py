@@ -797,3 +797,57 @@ def test_position_headline_with_subject_depth_and_nudge():
     assert out_info3["depth_behind_applied"] is False
     assert out_info3.get("headline_clearance_scale") in (0.92, 0.85, 0.78)
     assert out_info3["headline_subject_ov_after"] <= 0.015
+
+
+def test_split_polarity_saves_per_group_guides_prompts_and_raw_files(tmp_path, monkeypatch):
+    settings = load_settings()
+    # 상단 절반 어두운 배경 + 하단 절반 밝은 배경 → 줄별 극성 분리(split_polarity=True) 유도
+    plate = Image.new("RGB", (256, 256), (245, 245, 245))
+    ImageDraw.Draw(plate).rectangle([0, 0, 256, 128], fill=(20, 20, 20))
+    # 그룹 0(검정 바탕 위 순백 글자) & 그룹 1(흰 바탕 위 순흑 글자) 출력 모사
+    raw_g0 = Image.new("RGB", (256, 256), (0, 0, 0))
+    ImageDraw.Draw(raw_g0).rectangle([32, 32, 224, 96], fill=(255, 253, 248))
+    raw_g1 = Image.new("RGB", (256, 256), (255, 255, 255))
+    ImageDraw.Draw(raw_g1).rectangle([32, 136, 224, 196], fill=(25, 20, 18))
+
+    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14, target_aspect=None, blueprint_font="pretendard_medium"):
+        bp = Image.new("RGB", size, (0, 0, 0) if bg_is_black else (255, 255, 255))
+        ImageDraw.Draw(bp).rectangle([48, 48, 208, 88], fill=(255, 253, 248) if bg_is_black else (25, 20, 18))
+        return bp, {"blueprint_font": blueprint_font, "lines": [b["text"] for b in hboxes], "bg_is_black": bg_is_black}
+
+    def fake_support(im, items):
+        layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
+        ImageDraw.Draw(layer).rectangle([24, 210, 232, 244], fill=(30, 25, 20, 255))
+        return layer, [np.asarray(layer.getchannel("A"), dtype=np.uint8) > 20]
+
+    monkeypatch.setattr(poster_ad, "render_headline_blueprint", fake_blueprint)
+    monkeypatch.setattr(poster_ad, "render_guide_layer", fake_support)
+
+    ai = FakeAI(
+        {"lettering": []},  # plate OCR clean
+        {"items": [
+            {"role": "headline", "text": "커피 곁의", "box": [0.10, 0.06, 0.90, 0.24], "align": "center", "color": "#FFFDF8"},
+            {"role": "headline", "text": "딸기 달콤함", "box": [0.10, 0.52, 0.90, 0.68], "align": "center", "color": "#191412"},
+            {"role": "product", "text": "딸기 생크림 케이크", "box": [0.10, 0.78, 0.90, 0.85], "align": "center", "color": "#191412"},
+            {"role": "price", "text": "6,500원", "box": [0.20, 0.89, 0.80, 0.96], "align": "center", "color": "#191412"},
+        ]},
+        {"lettering": ["커피 곁의"]},      # raw group 0 OCR
+        {"lettering": ["딸기 달콤함"]},    # raw group 1 OCR
+        {"lettering": ["커피 곁의", "딸기 달콤함", "딸기 생크림 케이크", "6,500원"]},  # final poster OCR
+    )
+    model = FakeModel(outputs=[plate, raw_g0, raw_g1])
+    ok = poster_ad.make_poster(model, ai, Image.new("RGB", (256, 256), "blue"), CONCEPT, TEXTS, (256, 256), settings, tmp_path)
+    assert ok is True
+    assert (tmp_path / "guide.png").exists()
+    assert (tmp_path / "guide_p1.png").exists()
+    assert (tmp_path / "raw_s0.png").exists()
+    assert (tmp_path / "raw_s0_p1.png").exists()
+
+    meta = json.loads((tmp_path / "poster.json").read_text(encoding="utf-8"))
+    groups = meta["split_polarity_groups"]
+    assert len(groups) == 2
+    assert groups[0]["guide_file"] == "guide.png" and groups[0]["bg_mode"] == "pure_black"
+    assert groups[1]["guide_file"] == "guide_p1.png" and groups[1]["bg_mode"] == "pure_white"
+    assert "#FFFDF8" in groups[0]["headline_prompt"] and "ignore any other line's color" in groups[0]["headline_prompt"]
+    assert "#191412" in groups[1]["headline_prompt"] and "ignore any other line's color" in groups[1]["headline_prompt"]
+    assert meta["attempts"][0]["raw_files"] == ["raw_s0.png", "raw_s0_p1.png"]
