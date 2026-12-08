@@ -544,3 +544,12 @@ def test_bottom_stack_order_joint_subject_nudge_and_local_contrast():
     p_arr = np.asarray(layer_p)
     dark_glyph_right = (p_arr[:, 290:, 3] > 200) & (p_arr[:, 290:, 0] < 80)
     assert int(dark_glyph_right.sum()) > 50
+
+    # 회귀 (poster32 smoothie/c2 실측 반례): 1024px에서 4자리 반올림(0.89371875 -> 0.8937) 오차로 거짓 겹침 판정이 나면 안 됨
+    smoothie_boxes = [
+        {"role": "product", "text": "생딸기 요거트 스무디", "box": [0.28, 0.845, 0.72, 0.882], "align": "center"},
+        {"role": "price", "text": "6,500원", "box": [0.31, 0.892, 0.69, 0.949], "align": "center"},
+    ]
+    s_adj, s_unres = poster_ad._resolve_support_overlaps(smoothie_boxes, [250, 60, 770, 250], (1024, 1024))
+    assert s_unres is False
+    assert poster_ad._has_support_overlap(s_adj, [250, 60, 770, 250], (1024, 1024)) is False

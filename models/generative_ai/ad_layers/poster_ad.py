@@ -385,7 +385,7 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
             t_mean_gap, t_worst_gap = _local_contrast_gaps(text_patch, fg_luma)
             if t_mean_gap < 70:
                 stroke_w = max(2, round(4 * width / 1024))
-            elif t_worst_gap < 45:
+            elif t_worst_gap < 35:
                 stroke_w = max(2, round(3 * width / 1024))
             else:
                 stroke_w = 0
@@ -728,7 +728,7 @@ def _resolve_support_overlaps(support_boxes: list[dict], placed_xyxy: list[int] 
                 hits = [occ for occ in occupied if _rects_overlap((sx1, down_y1, sx2, down_y1 + bh_px), occ, margin_y)]
                 if not hits:
                     break
-                down_y1 = max(occ[3] for occ in hits) + margin_y
+                down_y1 = max(occ[3] for occ in hits) + margin_y + 1.0
             if down_y1 + bh_px <= max_y_px and not has_collision(down_y1):
                 sy1 = down_y1
             else:
@@ -737,7 +737,7 @@ def _resolve_support_overlaps(support_boxes: list[dict], placed_xyxy: list[int] 
                     hits = [occ for occ in occupied if _rects_overlap((sx1, up_y1, sx2, up_y1 + bh_px), occ, margin_y)]
                     if not hits:
                         break
-                    up_y1 = min(occ[1] for occ in hits) - margin_y - bh_px
+                    up_y1 = min(occ[1] for occ in hits) - margin_y - bh_px - 1.0
                 if up_y1 >= min_y_px and not has_collision(up_y1):
                     sy1 = up_y1
                 else:
@@ -747,8 +747,9 @@ def _resolve_support_overlaps(support_boxes: list[dict], placed_xyxy: list[int] 
 
         ny1 = sy1 / height
         ny2 = (sy1 + bh_px) / height
-        copy_item["box"] = [round(x1, 4), round(ny1, 4), round(x2, 4), round(ny2, 4)]
-        occupied.append((sx1, sy1, sx2, sy1 + bh_px))
+        rbox = [round(x1, 4), round(ny1, 4), round(x2, 4), round(ny2, 4)]
+        copy_item["box"] = rbox
+        occupied.append((rbox[0] * width, rbox[1] * height, rbox[2] * width, rbox[3] * height))
         resolved[idx] = copy_item
 
     return [resolved[i] for i in range(len(support_boxes))], unresolved
@@ -766,7 +767,7 @@ def _mask_overlap_ratio(subj_pad: np.ndarray, box: list[float]) -> float:
 def _has_support_overlap(support_boxes: list[dict], placed_xyxy: list[int] | None, size: tuple[int, int]) -> bool:
     """최종 보조 문구끼리 또는 배치된 제목과 겹침이 남아 있는지 검사합니다."""
     w, h = size
-    margin_y = max(4.0, round(12 * h / 1024))
+    margin_y = max(0.0, max(4.0, round(12 * h / 1024)) - 0.5)
     rects = [(float(b["box"][0]) * w, float(b["box"][1]) * h, float(b["box"][2]) * w, float(b["box"][3]) * h)
              for b in support_boxes]
     if placed_xyxy:
@@ -784,7 +785,7 @@ def _avoid_subject_mask(support_boxes: list[dict], placed_xyxy: list[int] | None
                         subject_mask: np.ndarray | None, size: tuple[int, int]) -> tuple[list[dict], list[dict]]:
     """피사체 마스크(예: BiRefNet product_mask)와 실제로 겹치는 보조 문구(제품명·가격)만 가까운 빈자리로 보정합니다.
 
-    이미 피사체와 안 겹치는(ov <= 0.015) 보조 문구는 원래 기획 배치를 그대로 보존하며,
+    이미 피사체와 안 겹치는(ov <= 0.005) 보조 문구는 원래 기획 배치를 그대로 보존하며,
     후보 탐색 시 배치된 제목과 다른 모든 보조 문구의 현재 자리를 예약해 새 문구 충돌을 만들지 않습니다.
     """
     if not support_boxes or subject_mask is None:
@@ -799,6 +800,8 @@ def _avoid_subject_mask(support_boxes: list[dict], placed_xyxy: list[int] | None
     subj_pad = binary_dilation(subj, iterations=pad_px)
 
     margin_y = max(4.0, round(12 * h / 1024))
+    ov_thresh = 0.005
+    min_gain = 0.004
     orig_boxes = [[float(v) for v in item["box"]] for item in support_boxes]
     cur_boxes = [list(b) for b in orig_boxes]
     orig_overlaps = [_mask_overlap_ratio(subj_pad, b) for b in orig_boxes]
@@ -806,7 +809,7 @@ def _avoid_subject_mask(support_boxes: list[dict], placed_xyxy: list[int] | None
     for idx, (item, orig_ov) in enumerate(zip(support_boxes, orig_overlaps)):
         x1, y1, x2, y2 = cur_boxes[idx]
         cur_ov = _mask_overlap_ratio(subj_pad, cur_boxes[idx])
-        if cur_ov > 0.015:
+        if cur_ov > ov_thresh:
             # 배치된 제목과 다른 모든 보조 문구의 현재 위치를 점유 영역으로 예약해 문구 간 새 충돌 차단
             occupied: list[tuple[float, float, float, float]] = [tuple(float(v) for v in placed_xyxy)] if placed_xyxy else []
             for other_i, ob in enumerate(cur_boxes):
@@ -846,12 +849,12 @@ def _avoid_subject_mask(support_boxes: list[dict], placed_xyxy: list[int] | None
                         if score < best_score:
                             best_score = score
                             best_cand = [round(nx1, 4), round(ny1, 4), round(nx2, 4), round(ny2, 4)]
-            if _mask_overlap_ratio(subj_pad, best_cand) < cur_ov - 0.01:
+            if _mask_overlap_ratio(subj_pad, best_cand) < cur_ov - min_gain:
                 cur_boxes[idx] = best_cand
                 cur_ov = _mask_overlap_ratio(subj_pad, cur_boxes[idx])
 
             # 단독 이동만으로 못 피한 경우(예: 제품명+가격이 위아래로 붙어 서로 막는 경우) 인접 묶음을 함께 수직 보정
-            if cur_ov > 0.015:
+            if cur_ov > ov_thresh:
                 bx1, by1, bx2, by2 = cur_boxes[idx]
                 group = [idx]
                 for other_i, ob in enumerate(cur_boxes):
@@ -893,10 +896,10 @@ def _avoid_subject_mask(support_boxes: list[dict], placed_xyxy: list[int] | None
                         if _has_support_overlap(cand_all, placed_xyxy, size):
                             continue
                         new_ovs = {g: _mask_overlap_ratio(subj_pad, shifted[g]) for g in group}
-                        if any(cur_group_ovs[g] <= 0.015 and new_ovs[g] > 0.015 for g in group):
+                        if any(cur_group_ovs[g] <= ov_thresh and new_ovs[g] > ov_thresh for g in group):
                             continue
                         sum_ov = sum(new_ovs.values())
-                        if sum_ov < cur_sum_ov - 0.01 and (sum_ov, abs(dy)) < best_joint_score:
+                        if sum_ov < cur_sum_ov - min_gain and (sum_ov, abs(dy)) < best_joint_score:
                             best_joint_score = (sum_ov, abs(dy))
                             best_joint_boxes = shifted
                     if best_joint_boxes is not None:
