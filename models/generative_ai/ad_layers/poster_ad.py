@@ -1542,7 +1542,10 @@ def _compute_subject_mask(mask_model, plate: Image.Image) -> np.ndarray | None:
 
 
 def _glyph_occlusion_stats(hl_mask: np.ndarray, subj: np.ndarray) -> tuple[float, float]:
-    """음절(글자) 단위의 최대 전체 가림 비율과 하단 30%(한글 받침 영역) 최대 가림 비율을 함께 계산합니다."""
+    """투영 분할한 글자 잉크 세그먼트의 최대 전체 가림 비율과 하단 30% 영역(한글 받침 대리 지표) 최대 가림 비율을 계산합니다.
+
+    실제 한글 자모·받침을 인식하는 파서가 아니라, 줄·세그먼트별 잉크 수직 범위의 아래 30% 구간을 사용하는 기하학적 근사입니다.
+    """
     row_has = hl_mask.any(axis=1)
     if not row_has.any():
         return 0.0, 0.0
@@ -1621,14 +1624,44 @@ def _max_glyph_occlusion_ratio(hl_mask: np.ndarray, subj: np.ndarray) -> float:
     return _glyph_occlusion_stats(hl_mask, subj)[0]
 
 
+def _eval_headline_subject(mask: np.ndarray, subj_slice: np.ndarray, total_px: int) -> tuple[float, float, float]:
+    """제목 마스크와 피사체 마스크의 전체 겹침 비율, 세그먼트 최대 가림, 하단 30% 최대 가림을 함께 계산합니다."""
+    ov = float((mask & subj_slice).sum()) / max(1, total_px)
+    if ov == 0.0:
+        return 0.0, 0.0, 0.0
+    g_loss, b_loss = _glyph_occlusion_stats(mask, subj_slice)
+    return ov, g_loss, b_loss
+
+
+def _is_better_subject_shift(cand_ov: float, cand_b: float, cand_abs: int,
+                             cur_ov: float, cur_b: float, cur_abs: int) -> bool:
+    """전체 겹침(<=0.025)과 하단 30% 가림(<=0.18)을 모두 해소하는 후보를 우선해 이동 후보를 비교합니다."""
+    cand_clean = cand_ov <= 0.025 and cand_b <= 0.18
+    cur_clean = cur_ov <= 0.025 and cur_b <= 0.18
+    if cand_clean != cur_clean:
+        return cand_clean
+    if cand_ov < cur_ov - 0.004:
+        return True
+    if cand_ov > cur_ov + 0.004:
+        return False
+    if cand_b < cur_b - 0.03:
+        return True
+    if cand_b > cur_b + 0.03:
+        return False
+    if abs(cand_ov - cur_ov) <= 0.002 and abs(cand_b - cur_b) <= 0.03:
+        return cand_abs < cur_abs
+    return (cand_ov, cand_b, cand_abs) < (cur_ov, cur_b, cur_abs)
+
+
 def _position_headline_with_subject(placed_headline: Image.Image, placement_info: dict,
                                     subject_mask: np.ndarray | None, size: tuple[int, int],
                                     *, depth_behind_subject: bool = False) -> tuple[Image.Image, dict]:
     """배치된 제목과 피사체 마스크의 상호작용을 처리합니다.
 
-    - depth_behind_subject=True이고 전체 겹침(0.008..0.12)과 음절별 최대 가림(<= 0.25)을 모두 만족할 때만
-      매거진 커버 깊이 레이어링으로 피사체 최상단이 앞으로 나오게 알파를 마스킹합니다 (한 글자 통삭제 차단).
-    - 일반 비겹침 모드에서 제목이 주변 소품/그릇과 스치면(ov > 0.025) 수직 ±8% 범위 내 최소 겹침 자리로 보정합니다.
+    - depth_behind_subject=True이고 전체 겹침(0.008..0.12), 세그먼트 최대 가림(<= 0.20),
+      하단 30% 대리 가림(<= 0.18)을 모두 만족할 때만 매거진 커버 깊이 레이어링으로 알파를 마스킹합니다.
+    - 그 외 상태에서 제목이 피사체와 겹치거나(ov > 0.025) 하단 30% 가림이 크면(> 0.18),
+      수직(±8%)·수평(±14%, 단독 해소 시)·가장자리 고정 축소(0.92..0.78) 순으로 회피하고 이동 후 지표도 기록합니다.
     """
     info = dict(placement_info)
     if subject_mask is None or info.get("empty") or not info.get("placed_xyxy"):
@@ -1645,16 +1678,16 @@ def _position_headline_with_subject(placed_headline: Image.Image, placement_info
     if hl_px <= 0:
         return placed_headline, info
 
-    orig_ov = float((hl_mask & subj).sum()) / hl_px
-    max_glyph_loss, max_batchim_loss = _glyph_occlusion_stats(hl_mask, subj)
+    orig_ov, cur_g_loss, cur_b_loss = _eval_headline_subject(hl_mask, subj, hl_px)
+    info["placed_xyxy_before_subject"] = list(info["placed_xyxy"])
     info["headline_subject_ov"] = round(orig_ov, 4)
-    info["max_glyph_occl_ratio"] = round(max_glyph_loss, 4)
-    info["max_batchim_occl_ratio"] = round(max_batchim_loss, 4)
+    info["max_glyph_occl_ratio"] = round(cur_g_loss, 4)
+    info["max_batchim_occl_ratio"] = round(cur_b_loss, 4)
     info["depth_behind_applied"] = False
     info["headline_nudged_dy_px"] = 0
     info["headline_nudged_dx_px"] = 0
 
-    if depth_behind_subject and 0.008 < orig_ov <= 0.12 and max_glyph_loss <= 0.20 and max_batchim_loss <= 0.18:
+    if depth_behind_subject and 0.008 < orig_ov <= 0.12 and cur_g_loss <= 0.20 and cur_b_loss <= 0.18:
         fg_soft = np.asarray(
             Image.fromarray(subj.astype(np.uint8) * 255, "L").filter(ImageFilter.GaussianBlur(1.0)),
             dtype=np.float32,
@@ -1664,58 +1697,65 @@ def _position_headline_with_subject(placed_headline: Image.Image, placement_info
         info["depth_behind_applied"] = True
         return Image.fromarray(out_arr, "RGBA"), info
 
-    if orig_ov > 0.025 or max_batchim_loss > 0.18:
+    if orig_ov > 0.025 or cur_b_loss > 0.18:
         px1, py1, px2, py2 = info["placed_xyxy"]
         crop = placed_headline.crop((px1, py1, px2, py2))
         crop_mask = np.asarray(crop.getchannel("A"), dtype=np.uint8) > 32
         ch, cw = crop_mask.shape
         min_y, max_y = int(0.03 * h), int(0.97 * h) - ch
-        best_dy, best_ov = 0, orig_ov
+        best_dy, best_ov, best_g, best_b = 0, orig_ov, cur_g_loss, cur_b_loss
         max_shift = max(8, round(0.08 * h))
         step = max(4, round(0.01 * h))
         for dy in range(-max_shift, max_shift + 1, step):
             ny1 = py1 + dy
             if ny1 < min_y or ny1 > max_y:
                 continue
-            ov = float((crop_mask & subj[ny1:ny1 + ch, px1:px1 + cw]).sum()) / hl_px
-            if ov < best_ov - 0.004 or (abs(ov - best_ov) <= 0.002 and abs(dy) < abs(best_dy)):
-                best_ov, best_dy = ov, dy
-        min_gain = 0.004 if max_batchim_loss > 0.18 else 0.008
-        if best_dy != 0 and best_ov < orig_ov - min_gain:
+            ov, g_loss, b_loss = _eval_headline_subject(crop_mask, subj[ny1:ny1 + ch, px1:px1 + cw], hl_px)
+            if _is_better_subject_shift(ov, b_loss, abs(dy), best_ov, best_b, abs(best_dy)):
+                best_ov, best_g, best_b, best_dy = ov, g_loss, b_loss, dy
+        min_gain = 0.004 if cur_b_loss > 0.18 else 0.008
+        dy_improves = best_ov < orig_ov - min_gain or (
+            cur_b_loss > 0.18 and best_b < cur_b_loss - 0.08 and best_ov <= orig_ov + 0.002
+        )
+        if best_dy != 0 and dy_improves:
             shifted = Image.new("RGBA", size, (0, 0, 0, 0))
             shifted.alpha_composite(crop, (px1, py1 + best_dy))
             info["placed_xyxy"] = [px1, py1 + best_dy, px2, py2 + best_dy]
             info["headline_nudged_dy_px"] = best_dy
             info["headline_subject_ov_after"] = round(best_ov, 4)
-            if best_ov <= 0.025:
+            info["max_glyph_occl_ratio_after"] = round(best_g, 4)
+            info["max_batchim_occl_ratio_after"] = round(best_b, 4)
+            if best_ov <= 0.025 and best_b <= 0.18:
                 return shifted, info
             placed_headline = shifted
             px1, py1, px2, py2 = info["placed_xyxy"]
-            orig_ov = best_ov
-        # 대각선 배치 피사체(예: poster40 candle/c2 우측 상단 캔들)로 수직 이동 후에도 겹침이 남으면,
-        # 축소 전에 먼저 안전 여백(4%..96%) 안에서 수평 이동(±14%)으로 크기를 유지한 채 겹침을 피함
-        if orig_ov > 0.025:
+            orig_ov, cur_g_loss, cur_b_loss = best_ov, best_g, best_b
+        # 대각선 배치 피사체(예: poster40 candle/c2 우측 상단 캔들)로 수직 이동 후에도 겹침/하단 가림이 남으면,
+        # 축소 전에 먼저 안전 여백(4%..96%) 안에서 수평 이동(±14%)으로 크기를 유지한 채 단독 해소를 검토
+        if orig_ov > 0.025 or cur_b_loss > 0.18:
             min_x, max_x = int(0.04 * w), int(0.96 * w) - cw
-            best_dx, best_x_ov = 0, orig_ov
+            best_dx, best_x_ov, best_x_g, best_x_b = 0, orig_ov, cur_g_loss, cur_b_loss
             max_x_shift = max(8, round(0.14 * w))
             x_step = max(4, round(0.015 * w))
             for dx in range(-max_x_shift, max_x_shift + 1, x_step):
                 nx1 = px1 + dx
                 if nx1 < min_x or nx1 > max_x:
                     continue
-                ov = float((crop_mask & subj[py1:py1 + ch, nx1:nx1 + cw]).sum()) / hl_px
-                if ov < best_x_ov - 0.004 or (abs(ov - best_x_ov) <= 0.002 and abs(dx) < abs(best_dx)):
-                    best_x_ov, best_dx = ov, dx
-            if best_dx != 0 and best_x_ov <= 0.025:
+                ov, g_loss, b_loss = _eval_headline_subject(crop_mask, subj[py1:py1 + ch, nx1:nx1 + cw], hl_px)
+                if _is_better_subject_shift(ov, b_loss, abs(dx), best_x_ov, best_x_b, abs(best_dx)):
+                    best_x_ov, best_x_g, best_x_b, best_dx = ov, g_loss, b_loss, dx
+            if best_dx != 0 and best_x_ov <= 0.025 and best_x_b <= 0.18:
                 shifted_x = Image.new("RGBA", size, (0, 0, 0, 0))
                 shifted_x.alpha_composite(crop, (px1 + best_dx, py1))
                 info["placed_xyxy"] = [px1 + best_dx, py1, px2 + best_dx, py2]
                 info["headline_nudged_dx_px"] = best_dx
                 info["headline_subject_ov_after"] = round(best_x_ov, 4)
+                info["max_glyph_occl_ratio_after"] = round(best_x_g, 4)
+                info["max_batchim_occl_ratio_after"] = round(best_x_b, 4)
                 return shifted_x, info
-        # 수직·수평 이동만으로 그릇/제품 테두리 접촉(ov > 0.025, 예: salad/c2)이 남으면,
+        # 수직·수평 이동만으로 그릇/제품 테두리 접촉(ov > 0.025 또는 하단 30% > 0.18)이 남으면,
         # 바깥쪽 가장자리(상단 제목은 위쪽, 하단 제목은 아래쪽)에 고정한 부드러운 축소(0.92..0.78)로 깔끔하게 분리
-        if orig_ov > 0.025 and ch >= round(0.14 * h):
+        if (orig_ov > 0.025 or cur_b_loss > 0.18) and ch >= round(0.14 * h):
             align = (info.get("align") or "center").strip().lower()
             anchor_top = (py1 + py2) <= h
             best_fit = None
@@ -1734,19 +1774,24 @@ def _position_headline_with_subject(placed_headline: Image.Image, placement_info
                 scaled_crop = crop.resize((nw, nh), Image.Resampling.LANCZOS)
                 sc_mask = np.asarray(scaled_crop.getchannel("A"), dtype=np.uint8) > 32
                 sc_px = max(1, int(sc_mask.sum()))
-                sc_ov = float((sc_mask & subj[ny1:ny1 + nh, nx1:nx1 + nw]).sum()) / sc_px
-                if sc_ov <= 0.015:
-                    best_fit = (sf, sc_ov, scaled_crop, nx1, ny1, nw, nh)
+                sc_ov, sc_g, sc_b = _eval_headline_subject(sc_mask, subj[ny1:ny1 + nh, nx1:nx1 + nw], sc_px)
+                if sc_ov <= 0.015 and sc_b <= 0.12:
+                    best_fit = (sf, sc_ov, sc_g, sc_b, scaled_crop, nx1, ny1, nw, nh)
                     break
-                if sc_ov < orig_ov * 0.35 and (best_fit is None or sc_ov < best_fit[1]):
-                    best_fit = (sf, sc_ov, scaled_crop, nx1, ny1, nw, nh)
+                scale_improves = sc_ov < orig_ov * 0.35 or (
+                    cur_b_loss > 0.18 and sc_b <= 0.18 and sc_ov <= orig_ov + 0.002
+                )
+                if scale_improves and (best_fit is None or (sc_ov, sc_b) < (best_fit[1], best_fit[3])):
+                    best_fit = (sf, sc_ov, sc_g, sc_b, scaled_crop, nx1, ny1, nw, nh)
             if best_fit is not None:
-                sf, sc_ov, scaled_crop, nx1, ny1, nw, nh = best_fit
+                sf, sc_ov, sc_g, sc_b, scaled_crop, nx1, ny1, nw, nh = best_fit
                 fitted = Image.new("RGBA", size, (0, 0, 0, 0))
                 fitted.alpha_composite(scaled_crop, (nx1, ny1))
                 info["placed_xyxy"] = [nx1, ny1, nx1 + nw, ny1 + nh]
                 info["headline_clearance_scale"] = sf
                 info["headline_subject_ov_after"] = round(sc_ov, 4)
+                info["max_glyph_occl_ratio_after"] = round(sc_g, 4)
+                info["max_batchim_occl_ratio_after"] = round(sc_b, 4)
                 return fitted, info
     return placed_headline, info
 
@@ -2003,6 +2048,12 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     plate.save(folder / "plate.png")
     text_layer.save(folder / "text_layer.png")
     blueprint.save(folder / "guide.png")
+    subject_mask_file: str | None = None
+    if plate_subject_mask is not None:
+        subject_mask_file = "subject_mask.png"
+        Image.fromarray(np.asarray(plate_subject_mask, dtype=bool).astype(np.uint8) * 255, "L").save(
+            folder / subject_mask_file
+        )
     split_polarity_groups: list[dict] = []
     if split_polarity:
         for gi, (grp_black, grp_boxes, gbp, ggeom, g_prompt) in enumerate(group_specs):
@@ -2024,6 +2075,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
          "headline_prompt": headline_prompt, "headline_render_mode": "qwen_highcontrast_block",
          "support_render_mode": "pil_raster_2d", "bg_mode": "pure_black" if bg_is_black else "pure_white",
          "blueprint_geom": blueprint_geom, "split_polarity_groups": split_polarity_groups,
+         "subject_mask_file": subject_mask_file,
          "placement_1to1": last_placement,
          "support_overlap_unresolved": last_overlap_unresolved,
          "subject_nudge_report": last_subject_nudge,

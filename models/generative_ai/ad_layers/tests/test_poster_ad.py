@@ -769,19 +769,40 @@ def test_position_headline_with_subject_depth_and_nudge():
     assert int(out_a[88, 126]) == 0      # 피사체 끝단 뒤쪽 제목 픽셀은 투명 처리되어 전경 피사체가 앞으로 나옴
     assert int(out_a[50, 60]) == 255     # 나머지 제목은 온전
 
-    # 1b) 회귀 (poster43 serum/c3 '럼', poster44 bibimbap/c3 '물' 반례):
-    #     전체 겹침은 작아도(ov~0.015) 한 음절 하단 30% 받침이 >0.18 깎이면 깊이 마스킹을 차단하고 위로 밀어 받침을 보존해야 함
+    # 1b) 합성 기하 회귀(serum/c3·bibimbap/c3 하단 소실 패턴 모사 — 실제 포스터 사진 재현이 아닌 합성 도형 단위 검증):
+    #     전체 겹침은 작아도(ov~0.015) 세그먼트 하단 30% 가림이 >0.18이면 깊이 마스킹을 차단하고 위로 밀며 이동 후 지표를 기록
     hl_bat = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
     ImageDraw.Draw(hl_bat).rectangle([20, 40, 236, 100], fill=(120, 200, 90, 255))
     subj_bat = np.zeros((256, 256), dtype=bool)
-    subj_bat[90:230, 108:148] = True  # 스포이드 캡/돌솥 테두리가 중앙 음절 받침 하단 30%의 ~43%를 가림
+    subj_bat[90:230, 108:148] = True  # 중앙 세그먼트 하단 30% 대리 구간을 크게 가림
     _, info_bat = poster_ad._position_headline_with_subject(
         hl_bat, {"empty": False, "placed_xyxy": [20, 40, 236, 100]}, subj_bat, (256, 256), depth_behind_subject=True,
     )
     assert info_bat["depth_behind_applied"] is False
+    assert info_bat["placed_xyxy_before_subject"] == [20, 40, 236, 100]
     assert info_bat["max_batchim_occl_ratio"] > 0.18
     assert info_bat["headline_nudged_dy_px"] < 0
     assert info_bat["headline_subject_ov_after"] <= 0.005
+    assert info_bat["max_batchim_occl_ratio_after"] <= 0.05
+    assert info_bat["max_glyph_occl_ratio_after"] <= 0.05
+
+    # 1c) 상단 안전 여백(py1=10)에 걸려 위로 못 올릴 때 전체 겹침은 작아도(ov<=0.025) 하단 30% 가림(>0.18)이 남으면
+    #     상단 고정 축소(clearance_scale)로 하단 가림을 해소하고 이동 후 지표를 기록해야 함
+    hl_pin = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+    ImageDraw.Draw(hl_pin).rectangle([24, 10, 232, 44], fill=(120, 200, 90, 255))
+    ImageDraw.Draw(hl_pin).rectangle([24, 52, 232, 90], fill=(120, 200, 90, 255))
+    subj_pin = np.zeros((256, 256), dtype=bool)
+    subj_pin[86:230, 56:88] = True
+    subj_pin[86:230, 168:200] = True  # 좌우 대칭 2개 돌출부로 dx 단독 해소 차단; 전체 ov<=0.025지만 하단 30% 가림>0.18
+    _, info_pin = poster_ad._position_headline_with_subject(
+        hl_pin, {"empty": False, "align": "center", "placed_xyxy": [24, 10, 232, 90]}, subj_pin, (256, 256),
+        depth_behind_subject=True,
+    )
+    assert info_pin["depth_behind_applied"] is False
+    assert info_pin["headline_subject_ov"] <= 0.025
+    assert info_pin["max_batchim_occl_ratio"] > 0.18
+    assert info_pin.get("headline_clearance_scale") in (0.92, 0.85, 0.78)
+    assert info_pin["max_batchim_occl_ratio_after"] <= 0.18
 
     # 2) 회귀 (Codex 독립 반례): 전체 겹침은 0.0833이지만 첫 음절 '한' 전체가 통째로 가려지면 깊이 합성을 거부해야 함
     size_c = (1600, 256)
@@ -1008,3 +1029,48 @@ def test_final_ocr_attempts_preserve_per_seed_candidate_images(tmp_path, monkeyp
     assert meta["attempts"][0]["ocr_ok"] is False and meta["attempts"][0]["candidate_file"] == "candidate_s0.png"
     assert meta["attempts"][1]["ocr_ok"] is True and meta["attempts"][1]["candidate_file"] == "candidate_s1.png"
     assert (tmp_path / "candidate_s0.png").exists() and (tmp_path / "candidate_s1.png").exists()
+    assert meta["subject_mask_file"] is None
+
+
+def test_make_poster_saves_subject_mask_when_computed(tmp_path, monkeypatch):
+    settings = load_settings()
+    plate = Image.new("RGB", (128, 128), (30, 30, 30))
+    raw_s0 = Image.new("RGB", (128, 128), (0, 0, 0))
+    ImageDraw.Draw(raw_s0).rectangle([20, 20, 108, 56], fill=(255, 240, 200))
+    fake_mask = np.zeros((128, 128), dtype=bool)
+    fake_mask[50:88, 36:92] = True
+
+    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14, target_aspect=None, blueprint_font="pretendard_medium"):
+        bp = Image.new("RGB", size, (0, 0, 0))
+        ImageDraw.Draw(bp).rectangle([28, 24, 100, 52], fill=(255, 240, 200))
+        return bp, {"blueprint_font": blueprint_font}
+
+    def fake_support(im, items):
+        layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
+        ImageDraw.Draw(layer).rectangle([16, 108, 112, 122], fill=(255, 240, 200, 255))
+        return layer, [np.asarray(layer.getchannel("A"), dtype=np.uint8) > 20]
+
+    monkeypatch.setattr(poster_ad, "_compute_subject_mask", lambda m, p: fake_mask)
+    monkeypatch.setattr(poster_ad, "render_headline_blueprint", fake_blueprint)
+    monkeypatch.setattr(poster_ad, "render_guide_layer", fake_support)
+
+    ai = FakeAI(
+        {"lettering": []},
+        {"items": [
+            {"role": "headline", "text": "커피 곁의", "box": [0.10, 0.06, 0.90, 0.20], "align": "center", "color": "#FFF0C8"},
+            {"role": "headline", "text": "딸기 달콤함", "box": [0.10, 0.21, 0.90, 0.35], "align": "center", "color": "#FFF0C8"},
+            {"role": "product", "text": "딸기 생크림 케이크", "box": [0.12, 0.72, 0.88, 0.80], "align": "center", "color": "#FFF0C8"},
+            {"role": "price", "text": "6,500원", "box": [0.20, 0.85, 0.80, 0.94], "align": "center", "color": "#FFF0C8"},
+        ]},
+        {"lettering": ["커피 곁의", "딸기 달콤함"]},
+        {"lettering": ["커피 곁의", "딸기 달콤함", "딸기 생크림 케이크", "6,500원"]},
+    )
+    model = FakeModel(outputs=[plate, raw_s0])
+    ok = poster_ad.make_poster(model, ai, Image.new("RGB", (128, 128), "blue"), CONCEPT, TEXTS, (128, 128), settings, tmp_path)
+    assert ok is True
+    meta = json.loads((tmp_path / "poster.json").read_text(encoding="utf-8"))
+    assert meta["subject_mask_file"] == "subject_mask.png"
+    saved_mask = Image.open(tmp_path / "subject_mask.png")
+    assert saved_mask.size == (128, 128) and saved_mask.mode == "L"
+    assert np.array_equal(np.asarray(saved_mask) > 127, fake_mask)
+    assert "placed_xyxy_before_subject" in meta["placement_1to1"]
