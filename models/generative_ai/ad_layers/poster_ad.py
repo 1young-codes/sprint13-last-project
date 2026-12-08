@@ -878,13 +878,24 @@ def _choose_blueprint_bg(headline_boxes: list[dict]) -> tuple[list[dict], bool]:
         r, g, b, _ = _hex_to_rgba(hex_c)
         return max(255 - r, 255 - g, 255 - b)
 
-    # 아웃라인 팝 항목에서 어두운 테두리 + 거의 흰 채움 충돌을 사전에 해소해 pure_white 단일 추출 보장
+    # 아웃라인 팝 항목에서 어두운 테두리 + 지나치게 흰 채움(sig_white < 75) 충돌 시
+    # 한 가지 고정 색으로 덮지 않고 원래 색조를 보존한 채 채도만 소폭 깊여(sig_white >= 90) pure_white 단일 불투명 추출 보장
     for item in out:
         out_c = item.get("outline_color")
         if out_c:
-            col = item.get("color", "#FFE678")
-            if _sig_black(out_c) < 95 and _sig_white(col) < 95:
-                item["color"] = "#FFE678"
+            col = item.get("color", "#FFF0A8")
+            if _sig_black(out_c) < 95 and _sig_white(col) < 75:
+                r, g, b, _ = _hex_to_rgba(col)
+                d_r, d_g, d_b = 255 - r, 255 - g, 255 - b
+                cur_max = max(d_r, d_g, d_b)
+                if cur_max <= 4:
+                    nr, ng, nb = 255, 238, 155  # 순백(#FFFFFF)에 가까우면 부드러운 웜 크림(sig_white=100)
+                else:
+                    scale = 100.0 / cur_max
+                    nr = max(0, min(255, round(255 - d_r * scale)))
+                    ng = max(0, min(255, round(255 - d_g * scale)))
+                    nb = max(0, min(255, round(255 - d_b * scale)))
+                item["color"] = f"#{nr:02X}{ng:02X}{nb:02X}"
                 item["outlined_fill_adjusted"] = True
 
     all_colors: list[str] = []
@@ -1028,7 +1039,11 @@ def extract_headline_bw(raw: Image.Image, bg_is_black: bool) -> tuple[Image.Imag
 
     fg_bin = Image.fromarray(((peak_ch > floor).astype(np.uint8) * 255), "L")
     erode_k = 5 if min(width, height) >= 64 else 3
-    interior_mask = (np.asarray(fg_bin.filter(ImageFilter.MinFilter(erode_k))) > 0) & (peak_ch >= 0.72 * m_local)
+    # 전경 외곽 2px 안쪽 내부이면서 (a) 국소 최대의 72% 이상이거나 (b) 뚜렷한 색상 신호(>= max(floor*2.5, 48))를 가진 채움은
+    # 인접한 더 어두운 외곽선(m_local) 때문에 반투명(예: alpha=143)으로 깎이지 않도록 불투명(alpha=1.0)으로 보존
+    interior_mask = (np.asarray(fg_bin.filter(ImageFilter.MinFilter(erode_k))) > 0) & (
+        (peak_ch >= 0.72 * m_local) | (peak_ch >= max(floor * 2.5, 48.0))
+    )
     alpha[interior_mask] = 1.0
 
     a_u8 = np.rint(alpha * 255.0).astype(np.uint8)

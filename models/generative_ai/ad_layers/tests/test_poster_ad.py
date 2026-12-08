@@ -658,18 +658,35 @@ def test_choose_blueprint_bg_and_plate_contrast_rescue():
     assert rescued[0].get("contrast_rescued") is True
     assert poster_ad._hex_luma(rescued[0]["color"]) < 60.0
 
-    # 4) 회귀 (poster35 japchae/c2 실측 반례): 어두운 테두리 + 거의 흰 채움(#FFF8E6)이 pure_white에서 속이 비거나
-    #    불필요한 분리 극성(split_polarity)을 유발하지 않고 단일 pure_white 캔버스에서 불투명 추출되어야 함
+    # 4) 회귀 (poster35 japchae/c2 + Codex check_ff724f9_outline_fill 반례):
+    #    어두운 테두리 + 밝은 채움이 pure_white에서 인접 테두리(m_local) 때문에 반투명(alpha≈143)으로 깎이지 않고
+    #    단일 pure_white 캔버스에서 채움 내부 alpha=255(100% 불투명)로 추출되며, 원래 색조도 보존되어야 함
     jap_hl = [
         {"role": "headline", "text": "탱글한 당면,", "box": [0.1, 0.08, 0.9, 0.20], "color": "#FFE040", "outline_color": "#124020"},
         {"role": "headline", "text": "표고와 채소의 조화", "box": [0.1, 0.21, 0.9, 0.34], "color": "#FFF8E6", "outline_color": "#124020"},
     ]
     fixed_jap, jap_is_black = poster_ad._choose_blueprint_bg(jap_hl)
     assert jap_is_black is False
-    assert len({it["_bg_is_black"] for it in fixed_jap}) == 1  # 단일 캔버스로 통일되어 줄 간 스타일 불일치 방지
+    assert len({it["_bg_is_black"] for it in fixed_jap}) == 1
     assert fixed_jap[1].get("outlined_fill_adjusted") is True
-    r2, g2, b2, _ = poster_ad._hex_to_rgba(fixed_jap[1]["color"])
-    assert max(255 - r2, 255 - g2, 255 - b2) >= 110
+    # 파스텔 핑크(#FFE8EE)는 고정 노랑이 아니라 핑크 색조(R > B > G)를 보존하며 깊어져야 함
+    pink_hl = [{"role": "headline", "text": "딸기", "box": [0.1, 0.1, 0.9, 0.3], "color": "#FFE8EE", "outline_color": "#201818"}]
+    fixed_pink, _ = poster_ad._choose_blueprint_bg(pink_hl)
+    pr, pg, pb, _ = poster_ad._hex_to_rgba(fixed_pink[0]["color"])
+    assert pr > pb > pg and max(255 - pr, 255 - pg, 255 - pb) >= 88
+    # 실제 render_headline_blueprint -> extract_headline_bw 연쇄에서 채움 내부 3x3 침식 코어가 불투명(median=255)
+    from PIL import ImageFilter
+    fr, fg, fb, _ = poster_ad._hex_to_rgba(fixed_jap[1]["color"])
+    for bp_font in ("pretendard_medium", "do_hyeon"):
+        guide_j, _ = poster_ad.render_headline_blueprint(fixed_jap, (512, 512), jap_is_black, blueprint_font=bp_font)
+        rgb_j = np.asarray(guide_j)
+        layer_j, _ = poster_ad.extract_headline_bw(guide_j, jap_is_black)
+        alpha_j = np.asarray(layer_j.getchannel("A"))
+        fill_j = (rgb_j == np.array([fr, fg, fb])).all(axis=-1)
+        core_j = np.asarray(Image.fromarray(fill_j.astype(np.uint8) * 255).filter(ImageFilter.MinFilter(3))) > 0
+        assert int(core_j.sum()) > 1000
+        assert float(np.median(alpha_j[core_j])) == 255.0
+        assert float((alpha_j[core_j] < 250).mean()) == 0.0
 
     # 5) 보이스별 청사진 서체 분화 검증 (모두 pretendard_medium 하나로 고정되지 않아야 함)
     assert poster_ad._blueprint_font_for_voice("refined_literary_myeongjo") == "gowun_batang"
