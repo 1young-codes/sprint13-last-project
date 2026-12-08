@@ -1,5 +1,5 @@
+from functools import cache
 import json
-import zlib
 
 import numpy as np
 import pytest
@@ -8,12 +8,22 @@ from PIL import Image
 from models.generative_ai.ad_layers.post_edit import router
 
 
+@cache
+def vocab():
+    words = sorted({token for _, text in router.documents() for token in router.tokens(text)})
+    return {word: i for i, word in enumerate(words)}
+
+
 def token_embed(texts):
-    """형태소 해시로 만든 가짜 임베딩. 같은 낱말을 쓰는 글이 가깝습니다."""
-    vectors = np.zeros((len(texts), 256), np.float32)
+    """문서 형태소 사전으로 만든 가짜 임베딩. 같은 낱말이 겹치는 글이 가깝고 해시 충돌이 없습니다."""
+    index = vocab()
+    vectors = np.zeros((len(texts), len(index) + 1), np.float32)
     for row, text in enumerate(texts):
-        for token in router.tokens(text) or ["_"]:
-            vectors[row, zlib.crc32(token.encode()) % 256] += 1
+        matched = [index[token] for token in router.tokens(text) if token in index]
+        for col in matched:
+            vectors[row, col] += 1
+        if not matched:
+            vectors[row, -1] = 1
     return vectors
 
 
@@ -46,6 +56,7 @@ def test_search_finds_branch_by_shared_words():
     assert "text_size" in retriever.search("제목 글씨 더 크게 해줘")
     assert len(retriever.search("바삭하게")) == router.TOP_K
     assert retriever.search("측면 샷으로", "촬영 각도를 옆으로 바꾼다")[0] == "image_angle"  # 다시 쓴 문장이 낱말을 채웁니다
+    assert retriever.search("사이즈 업", "글자 크기를 크게 바꾼다")[0] == "text_size"
 
 
 def test_document_vectors_are_cached(tmp_path):
