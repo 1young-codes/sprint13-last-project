@@ -109,8 +109,11 @@ def rewrite_product_captions(
 
 def _validate_usage_selections(selections: list[str], caption: str) -> None:
     generated_use = "".join(caption.split())
-    if any("".join(item.split()) not in generated_use for item in selections):
-        raise ValueError("usage_caption에 확정한 활용 예시가 필요합니다.")
+    for selection in selections:
+        # Older recommendation labels can join alternatives with a middle dot.
+        parts = ["".join(part.split()) for part in selection.split("·") if part.strip()]
+        if not parts or any(part not in generated_use for part in parts):
+            raise ValueError("usage_caption에 확정한 활용 예시가 필요합니다.")
 
 
 def _product_data(

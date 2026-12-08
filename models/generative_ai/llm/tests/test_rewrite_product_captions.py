@@ -186,10 +186,11 @@ class RewriteProductCaptionsTest(unittest.TestCase):
                     "깜빠뉴",
                     [],
                     "버터를 발라 먹거나, 그대로 에어후라이기에 5분 돌려도 됨",
-                    "버터를 발라 드시거나, 에어프라이어에 5분간 데워 즐겨 보세요.",
+                    "버터를 발라 드시거나 그대로 에어프라이어에 5분간 데워 즐겨 보세요.",
                 ),
                 ("도미", ["도미찜"], "", "따뜻한 도미 찜으로 즐겨 보세요."),
                 ("도미", ["회", "구이"], "", "회나 구이로 즐겨 보세요."),
+                ("도미", ["회·초밥"], "", "회나 초밥으로 즐겨 보세요."),
                 (
                     "도자기 트레이",
                     [],
@@ -199,8 +200,8 @@ class RewriteProductCaptionsTest(unittest.TestCase):
                 (
                     "깜빠뉴",
                     ["버터 토스트"],
-                    "에어후라이기에 5분 돌려도 됨",
-                    "버터 토스트로 드시거나 에어프라이어에 5분간 데워 보세요.",
+                    "그대로, 에어후라이기에 5분 돌려도 됨",
+                    "버터 토스트로 드시거나 그대로 에어프라이어에 5분간 데워 보세요.",
                 ),
             ):
                 with self.subTest(function=generate.__name__, options=options, product=product, selections=selections):
@@ -216,6 +217,27 @@ class RewriteProductCaptionsTest(unittest.TestCase):
                     self.assertEqual(request["usage_example"], usage)
                     self.assertEqual(request["usage_selections"], selections)
                     self.assertEqual(request["usage_note"], note)
+
+    def test_first_generation_rejects_a_paraphrase_of_the_selected_label(self):
+        self.set_response(product_caption="깜빠뉴입니다.", usage_caption="늦은 아침 식사로 즐겨 보세요.")
+
+        with self.assertRaisesRegex(ValueError, "확정한 활용 예시"):
+            generate_product_captions("깜빠뉴", "한 개", 6500, "브런치", usage_selections=["브런치"])
+
+        self.create.assert_called_once()
+
+    def test_generation_and_rewrite_reject_each_missing_part_of_a_grouped_label(self):
+        for generate, options in (
+            (generate_product_captions, {}),
+            (rewrite_product_captions, {"target": "usage_example"}),
+            (rewrite_product_captions, {"target": "both"}),
+        ):
+            for caption in ("회로 즐겨 보세요.", "초밥으로 즐겨 보세요."):
+                with self.subTest(function=generate.__name__, options=options, caption=caption):
+                    self.set_response(product_caption="도미입니다.", usage_caption=caption)
+
+                    with self.assertRaisesRegex(ValueError, "확정한 활용 예시"):
+                        generate("도미", "kg", 25000, "회·초밥", usage_selections=["회·초밥"], **options)
 
     def test_missing_selection_fails_even_when_usage_note_is_preserved(self):
         self.set_response(product_caption="도미입니다.", usage_caption="회로 드시거나 소금을 조금 곁들여 보세요.")
