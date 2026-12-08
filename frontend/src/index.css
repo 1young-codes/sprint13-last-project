@@ -1126,3 +1126,103 @@ input[aria-invalid='true'] {
     margin-left: 0;
   }
 }
+
+/* ---------- 가게 설정 결과: 프로필 사진에 쓸 로고와 소개글 ---------- */
+.profile-card {
+  margin-bottom: 16px;
+}
+
+.profile-card h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.logo-choices {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.logo-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 8px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.logo-choice.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* 인스타그램처럼 동그랗게 잘라 보여 준다 */
+.logo-choice img {
+  width: 100%;
+  max-width: 120px;
+  aspect-ratio: 1;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+}
+
+.bio-list {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bio-item {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.bio-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.bio-text {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.bio-item .row {
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.bio-item .row .hint {
+  margin: 0;
+}
+
+.bio-wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.how-to {
+  margin: 12px 0 0;
+  padding-left: 20px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+@media (max-width: 600px) {
+  .logo-choices {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}

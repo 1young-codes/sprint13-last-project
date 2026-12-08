@@ -5,8 +5,10 @@
 const STORAGE_KEY = 'store-sns.store'
 export const MAX_STORE_NAME = 30 // 인스타그램 이름 칸 길이 제한
 export const MAX_STORE_BIO = 150 // 인스타그램 소개 칸 길이 제한
+export const MAX_STORE_DETAIL = 30 // 업종, 분위기 칸 길이 제한 (짧은 낱말로 받는다)
 
-const EMPTY_STORE = { name: '', bio: '' }
+// category: 업종, mood: 분위기 (소개글을 만들 때 쓴다), logoStyle: 고른 로고 모양 이름(빈 값이면 첫 번째 모양)
+const EMPTY_STORE = { name: '', bio: '', category: '', mood: '', logoStyle: '' }
 
 export function loadStore() {
   try {
@@ -23,6 +25,9 @@ export function saveStore(store) {
     ...store,
     name: store.name.trim().slice(0, MAX_STORE_NAME),
     bio: (store.bio ?? '').trim().slice(0, MAX_STORE_BIO),
+    category: (store.category ?? '').trim().slice(0, MAX_STORE_DETAIL),
+    mood: (store.mood ?? '').trim().slice(0, MAX_STORE_DETAIL),
+    logoStyle: store.logoStyle ?? '',
   }
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(cleaned))
