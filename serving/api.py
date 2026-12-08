@@ -153,25 +153,35 @@ def usage_photo_process(folder: Path, usages: list[str], seed: int = 0) -> list[
     raws = [folder / f"usage_raw_{i}.png" for i in range(len(usages))]
     for raw in raws:  # 지난번 사진이 남아 있으면 이번에 검사에서 떨어진 사진 대신 나간다
         raw.unlink(missing_ok=True)
-    with gpu_released(), open(folder / "usage.log", "w", encoding="utf-8") as out:
-        # run 대신 Popen: 취소 요청이 오면 다른 스레드가 이 프로세스를 끝낼 수 있게 잡아 둔다
-        process = subprocess.Popen([sys.executable, str(ROOT / "serving/usage_photo.py"), str(folder), str(seed), *usages],
-                                   cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
-        with lock:
-            usage_process = process
-            if any(job["cancel"] for job in jobs.values()):  # 서버 모델을 내리는 사이에 들어온 취소 (원영님 리뷰)
-                process.terminate()
-        try:
-            code = process.wait(timeout=USAGE_TIMEOUT * len(usages))
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-            raise
-        finally:
+    free_gpu_models()
+    try:
+        with open(folder / "usage.log", "w", encoding="utf-8") as out:
+            # run 대신 Popen: 취소 요청이 오면 다른 스레드가 이 프로세스를 끝낼 수 있게 잡아 둔다
+            process = subprocess.Popen([sys.executable, str(ROOT / "serving/usage_photo.py"), str(folder), str(seed), *usages],
+                                       cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
             with lock:
-                usage_process = None
-        if code != 0:
-            raise subprocess.CalledProcessError(code, process.args)
+                usage_process = process
+                if any(job["cancel"] for job in jobs.values()):  # 서버 모델을 내리는 사이에 들어온 취소 (원영님 리뷰)
+                    process.terminate()
+            try:
+                code = process.wait(timeout=USAGE_TIMEOUT * len(usages))
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise
+            finally:
+                with lock:
+                    usage_process = None
+            if code != 0:
+                raise subprocess.CalledProcessError(code, process.args)
+    finally:
+        started = time.perf_counter()
+        try:
+            load_gpu_models()
+        except Exception:
+            # 다시 못 올려도 서버는 남긴다. 이후 각도는 "만들지 못했습니다"로 나간다
+            log.exception("각도 모델을 다시 불러오지 못했습니다")
+        log.info("모델 다시 올리기 %.1f초", time.perf_counter() - started)
     return [Image.open(raw) if raw.exists() else None for raw in raws]  # 없으면 검사에서 세 번 다 떨어진 사진
 
 
@@ -259,7 +269,7 @@ def run_edit_task(plan_id: str) -> None:
 
 
 def ad_url(ad_id: str, version: str) -> str:
-    return f"/jobs/{ad_id}/versions/{version}/ad.png"
+    return f"/ads/{ad_id}/versions/{version}/ad.png"
 
 
 def plan_view(plan: dict) -> dict:
@@ -768,7 +778,7 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="없는 수정 계획입니다.")
         return plan
 
-    @app.post("/jobs/{ad_id}/edit")
+    @app.post("/ads/{ad_id}/edit")
     def edit_plan(ad_id: str, request: str = Body("", embed=True)):
         """사장님 말을 수정 단계로 해석만 한다. 화면은 해석을 보여 주고, 확인을 받으면 apply를 부른다."""
         folder = ad_folder(ad_id)
@@ -786,7 +796,7 @@ def create_app() -> FastAPI:
                               "error": None}
             return plan_view(plans[plan_id])
 
-    @app.post("/jobs/{ad_id}/edit/{plan_id}/answer")
+    @app.post("/ads/{ad_id}/edit/{plan_id}/answer")
     def edit_answer(ad_id: str, plan_id: str, answers: list[str] = Body([], embed=True)):
         """되물은 질문마다 고른 분기(choices의 branch)를 순서대로 받아 그 부분을 다시 해석한다."""
         folder, plan = ad_folder(ad_id), find_plan(ad_id, plan_id)
@@ -804,7 +814,7 @@ def create_app() -> FastAPI:
             plan["clarify"] = []
             return plan_view(plan)
 
-    @app.post("/jobs/{ad_id}/edit/{plan_id}/apply", status_code=202)
+    @app.post("/ads/{ad_id}/edit/{plan_id}/apply", status_code=202)
     def edit_apply(ad_id: str, plan_id: str):
         folder, plan = ad_folder(ad_id), find_plan(ad_id, plan_id)
         with lock:
@@ -821,19 +831,19 @@ def create_app() -> FastAPI:
         work.put((plan_id, None, None))
         return {"plan_id": plan_id}
 
-    @app.get("/jobs/{ad_id}/edit/{plan_id}")
+    @app.get("/ads/{ad_id}/edit/{plan_id}")
     def edit_status(ad_id: str, plan_id: str):
         plan = find_plan(ad_id, plan_id)
         with lock:
             return plan_view(plan) | {"queue_position": waiting.index(plan_id) + running
                                       if plan["status"] == "queued" else None}
 
-    @app.get("/jobs/{ad_id}/versions")
+    @app.get("/ads/{ad_id}/versions")
     def ad_versions(ad_id: str):
         ad_folder(ad_id)
         return versions_view(ad_id)
 
-    @app.post("/jobs/{ad_id}/revert")
+    @app.post("/ads/{ad_id}/revert")
     def ad_revert(ad_id: str, version: str = Body("", embed=True)):
         folder = ad_folder(ad_id)
         with lock:  # 수정 중인 광고는 되돌리지 않는다. 실행 중 수정은 시작할 때의 버전을 기준으로 삼기 때문이다
@@ -845,7 +855,7 @@ def create_app() -> FastAPI:
                 bad("없는 버전입니다.")
         return versions_view(ad_id)
 
-    @app.get("/jobs/{ad_id}/versions/{version}/ad.png")
+    @app.get("/ads/{ad_id}/versions/{version}/ad.png")
     def ad_image(ad_id: str, version: str):
         folder = ad_folder(ad_id)
         known = {post_edit.ORIGINAL, *(item["id"] for item in post_edit.load_history(folder)["versions"])}

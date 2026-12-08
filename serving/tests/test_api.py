@@ -898,7 +898,7 @@ def ad(client, tmp_path, monkeypatch):
 
 def wait_edit(client, ad, plan_id):
     for _ in range(100):
-        body = client.get(f"/jobs/{ad}/edit/{plan_id}").json()
+        body = client.get(f"/ads/{ad}/edit/{plan_id}").json()
         if body["status"] in ("done", "failed"):
             return body
         time.sleep(0.05)
@@ -906,27 +906,27 @@ def wait_edit(client, ad, plan_id):
 
 
 def test_edit_plans_then_applies_then_reverts(client, ad):
-    plan = client.post(f"/jobs/{ad}/edit", json={"request": "제목 빨갛게"}).json()
+    plan = client.post(f"/ads/{ad}/edit", json={"request": "제목 빨갛게"}).json()
     assert plan["status"] == "planned" and plan["steps"][0]["summary"] == "제목을 빨간색으로" and plan["base"] == "original"
 
-    assert client.post(f"/jobs/{ad}/edit/{plan['plan_id']}/apply").status_code == 202
+    assert client.post(f"/ads/{ad}/edit/{plan['plan_id']}/apply").status_code == 202
     done = wait_edit(client, ad, plan["plan_id"])
-    assert done["version"] == "v1" and done["notes"] == ["알림"] and done["image_url"] == f"/jobs/{ad}/versions/v1/ad.png"
+    assert done["version"] == "v1" and done["notes"] == ["알림"] and done["image_url"] == f"/ads/{ad}/versions/v1/ad.png"
     assert client.get(done["image_url"]).status_code == 200
-    assert client.post(f"/jobs/{ad}/edit/{plan['plan_id']}/apply").status_code == 409  # 같은 계획은 한 번만
+    assert client.post(f"/ads/{ad}/edit/{plan['plan_id']}/apply").status_code == 409  # 같은 계획은 한 번만
 
-    versions = client.get(f"/jobs/{ad}/versions").json()
+    versions = client.get(f"/ads/{ad}/versions").json()
     assert versions["current"] == "v1" and [v["id"] for v in versions["versions"]] == ["original", "v1"]
-    assert client.post(f"/jobs/{ad}/revert", json={"version": "original"}).json()["current"] == "original"
-    assert client.post(f"/jobs/{ad}/revert", json={"version": "v9"}).status_code == 422
+    assert client.post(f"/ads/{ad}/revert", json={"version": "original"}).json()["current"] == "original"
+    assert client.post(f"/ads/{ad}/revert", json={"version": "v9"}).status_code == 422
 
 
 def test_plan_made_before_another_edit_is_refused(client, ad):
-    old = client.post(f"/jobs/{ad}/edit", json={"request": "제목 빨갛게"}).json()["plan_id"]
-    new = client.post(f"/jobs/{ad}/edit", json={"request": "제목 빨갛게"}).json()["plan_id"]
-    client.post(f"/jobs/{ad}/edit/{new}/apply")
+    old = client.post(f"/ads/{ad}/edit", json={"request": "제목 빨갛게"}).json()["plan_id"]
+    new = client.post(f"/ads/{ad}/edit", json={"request": "제목 빨갛게"}).json()["plan_id"]
+    client.post(f"/ads/{ad}/edit/{new}/apply")
     wait_edit(client, ad, new)
-    assert client.post(f"/jobs/{ad}/edit/{old}/apply").status_code == 409
+    assert client.post(f"/ads/{ad}/edit/{old}/apply").status_code == 409
 
 
 def test_clarify_must_be_answered_before_apply(client, ad, monkeypatch):
@@ -934,8 +934,8 @@ def test_clarify_must_be_answered_before_apply(client, ad, monkeypatch):
     monkeypatch.setattr(api, "plan_edit", lambda folder, request: {
         "steps": [], "clarify": [{"part": "제목 좀 세게", "question": "어떻게 바꿀까요?", "choices": choices}]})
     monkeypatch.setattr(api, "answer_clarify", lambda folder, part, branch: [dict(STEP, branch=branch, part=part)])
-    plan = client.post(f"/jobs/{ad}/edit", json={"request": "제목 좀 세게"}).json()
-    url = f"/jobs/{ad}/edit/{plan['plan_id']}"
+    plan = client.post(f"/ads/{ad}/edit", json={"request": "제목 좀 세게"}).json()
+    url = f"/ads/{ad}/edit/{plan['plan_id']}"
     assert plan["clarify"][0]["choices"] == choices and "part" not in plan["clarify"][0]
 
     assert client.post(f"{url}/apply").status_code == 409
@@ -955,18 +955,18 @@ def test_photo_edit_runs_apart_and_reports_reason(client, ad, monkeypatch):
     monkeypatch.setattr(api, "plan_edit", lambda folder, request: {
         "steps": [dict(STEP, branch="image_composition", layer="image")], "clarify": []})
     monkeypatch.setattr(api, "edit_process", broken)
-    plan_id = client.post(f"/jobs/{ad}/edit", json={"request": "확 키워"}).json()["plan_id"]
-    client.post(f"/jobs/{ad}/edit/{plan_id}/apply")
+    plan_id = client.post(f"/ads/{ad}/edit", json={"request": "확 키워"}).json()["plan_id"]
+    client.post(f"/ads/{ad}/edit/{plan_id}/apply")
     body = wait_edit(client, ad, plan_id)
     assert calls and body["status"] == "failed" and body["error"] == "제품이 사진 밖으로 잘려요"
-    assert client.get(f"/jobs/{ad}/versions").json()["current"] == "original"
+    assert client.get(f"/ads/{ad}/versions").json()["current"] == "original"
 
 
 def test_edit_bad_input(client, ad):
-    assert client.post("/jobs/nope/edit", json={"request": "제목 크게"}).status_code == 404
-    assert client.post(f"/jobs/{ad}/edit", json={"request": "  "}).json()["detail"] == "어떻게 고칠지 적어 주세요."
-    assert client.get(f"/jobs/{ad}/edit/unknown").status_code == 404
-    assert client.get(f"/jobs/{ad}/versions/v3/ad.png").status_code == 404
+    assert client.post("/ads/nope/edit", json={"request": "제목 크게"}).status_code == 404
+    assert client.post(f"/ads/{ad}/edit", json={"request": "  "}).json()["detail"] == "어떻게 고칠지 적어 주세요."
+    assert client.get(f"/ads/{ad}/edit/unknown").status_code == 404
+    assert client.get(f"/ads/{ad}/versions/v3/ad.png").status_code == 404
 
 
 def test_edit_process_reads_reason_and_skips_reload_without_models(tmp_path, monkeypatch):

@@ -19,13 +19,13 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 | `POST` | `/jobs/{job_id}/redo/photo` | 사진 한 장만 다시 만들기 |
 | `POST` | `/jobs/{job_id}/redo/caption` | 문구 다시 쓰기 (게시글 하나 또는 둘, 요청 반영) |
 | `POST` | `/jobs/{job_id}/cancel` | 만들던 작업 그만두기 (기다리는 중이거나 만드는 중일 때) |
-| `POST` | `/jobs/{ad_id}/edit` | 광고 후수정 요청 해석 (실행 전 확인용) |
-| `POST` | `/jobs/{ad_id}/edit/{plan_id}/answer` | 되물은 질문에 답하기 |
-| `POST` | `/jobs/{ad_id}/edit/{plan_id}/apply` | 확인한 수정 실행 |
-| `GET` | `/jobs/{ad_id}/edit/{plan_id}` | 수정 진행 상태와 결과 |
-| `GET` | `/jobs/{ad_id}/versions` | 광고 버전 목록 |
-| `POST` | `/jobs/{ad_id}/revert` | 앞 버전으로 되돌리기 |
-| `GET` | `/jobs/{ad_id}/versions/{version}/ad.png` | 버전별 광고 그림 |
+| `POST` | `/ads/{ad_id}/edit` | 광고 후수정 요청 해석 (실행 전 확인용) |
+| `POST` | `/ads/{ad_id}/edit/{plan_id}/answer` | 되물은 질문에 답하기 |
+| `POST` | `/ads/{ad_id}/edit/{plan_id}/apply` | 확인한 수정 실행 |
+| `GET` | `/ads/{ad_id}/edit/{plan_id}` | 수정 진행 상태와 결과 |
+| `GET` | `/ads/{ad_id}/versions` | 광고 버전 목록 |
+| `POST` | `/ads/{ad_id}/revert` | 앞 버전으로 되돌리기 |
+| `GET` | `/ads/{ad_id}/versions/{version}/ad.png` | 버전별 광고 그림 |
 | `GET` | `/presets` | 고를 수 있는 카메라 각도 목록 |
 | `GET` | `/usage-suggestions` | 품목명으로 활용 예시 후보 추천 |
 
@@ -323,12 +323,12 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 
 흐름은 두 단계입니다. 먼저 해석만 받아 사장님께 보여 주고, 확인을 받으면 실행합니다.
 
-1. `POST /jobs/{ad_id}/edit`: 요청을 해석합니다. 바로 답합니다(5~10초, 언어모델 호출).
+1. `POST /ads/{ad_id}/edit`: 요청을 해석합니다. 바로 답합니다(5~10초, 언어모델 호출).
 2. `clarify`가 비어 있지 않으면 보기를 보여 주고 `POST .../answer`로 고른 것을 보냅니다. 되묻기는 한 번뿐입니다.
 3. `steps`의 `summary`를 보여 주고 확인을 받으면 `POST .../apply`를 부릅니다(`202`).
 4. `GET .../edit/{plan_id}`를 `done` 또는 `failed`까지 2초마다 부릅니다.
 
-### POST /jobs/{ad_id}/edit
+### POST /ads/{ad_id}/edit
 
 보내는 값: `{ "request": "제목 더 크게, 배경은 바다로" }` (200자 이하)
 
@@ -362,12 +362,12 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 | --- | --- |
 | 촬영 각도, 배경, 구도·크롭, 제품 모양, 소품 추가·지우기, 그림자·반사, 조명, 음식 질감, 색감·밝기 | 문구 다시 쓰기, 글자 추가·삭제, 폰트, 글자 크기, 글자 위치, 줄바꿈·정렬, 글자 색, 부분 강조색 |
 
-### POST /jobs/{ad_id}/edit/{plan_id}/answer
+### POST /ads/{ad_id}/edit/{plan_id}/answer
 
 보내는 값: `{ "answers": ["text_font"] }`. `clarify` 순서대로 하나씩, 각 보기의 `branch`를 보냅니다.
 답한 부분을 다시 해석해 `steps`에 넣은 계획을 돌려줍니다. 보기에 없는 값이면 `422`입니다.
 
-### POST /jobs/{ad_id}/edit/{plan_id}/apply
+### POST /ads/{ad_id}/edit/{plan_id}/apply
 
 보내는 값 없음. `202`와 `{ "plan_id": "..." }`를 돌려주고 게시글 작업과 같은 줄에 섭니다.
 
@@ -378,7 +378,7 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 | `409` "그사이 광고가 바뀌었습니다. 다시 요청해 주세요." | 해석한 뒤 다른 수정이나 되돌리기가 있었을 때 |
 | `409` "이미 실행한 수정 계획입니다." | 같은 계획을 두 번 보낼 때 |
 
-### GET /jobs/{ad_id}/edit/{plan_id}
+### GET /ads/{ad_id}/edit/{plan_id}
 
 계획과 같은 모양에 진행 상태가 붙습니다.
 
@@ -393,28 +393,28 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 
 글자 수정과 색감은 몇 초 안에 끝납니다. 다른 사진 수정은 생성 모델을 올리고 내리느라 몇 분 걸립니다.
 
-### GET /jobs/{ad_id}/versions
+### GET /ads/{ad_id}/versions
 
 ```json
 {
   "current": "v2",
   "versions": [
     { "id": "original", "parent": null, "request": "", "notes": [], "created": null,
-      "image_url": "/jobs/ad1/versions/original/ad.png" },
+      "image_url": "/ads/ad1/versions/original/ad.png" },
     { "id": "v1", "parent": "original", "request": "제목 빨갛게", "notes": [],
-      "created": "2026-12-06T10:00:00", "image_url": "/jobs/ad1/versions/v1/ad.png" }
+      "created": "2026-12-06T10:00:00", "image_url": "/ads/ad1/versions/v1/ad.png" }
   ]
 }
 ```
 
 `current`가 지금 보여 줄 버전입니다. 다음 수정은 `current`에서 이어집니다.
 
-### POST /jobs/{ad_id}/revert
+### POST /ads/{ad_id}/revert
 
 보내는 값: `{ "version": "original" }`. `current`만 옮기고 어떤 버전도 지우지 않으므로 다시 앞 버전으로 갈 수 있습니다.
 돌려주는 값은 `GET .../versions`와 같습니다. 없는 버전이면 `422`, 수정 중이면 `409`입니다.
 
-### GET /jobs/{ad_id}/versions/{version}/ad.png
+### GET /ads/{ad_id}/versions/{version}/ad.png
 
 그 버전의 완성 광고 그림입니다.
 
