@@ -446,3 +446,19 @@ def test_blueprint_uses_medium_weight_and_outline_badge_is_flat_2d_frame():
         headline_style="Editorial serif", lines_formatted='Line 1: "초록빛과 흙빛의 조화"', bg_name="black",
     )
     assert "흙빛" not in rendered_prompt and "Editorial serif" in rendered_prompt
+    # 기본 check_prompt는 plate/raw에 공유되므로 장식선 무시 문구가 전역 포함되지 않아야 함
+    assert "divider" not in rule["check_prompt"].lower() and "accent bar" not in rule["check_prompt"].lower()
+
+
+def test_avoid_subject_mask_nudges_colliding_price_and_keeps_calm_boxes():
+    subj = np.zeros((256, 256), dtype=bool)
+    subj[76:208, 64:192] = True  # 중앙 제품 실루엣 (y≈0.30..0.81)
+    support = [
+        {"role": "product", "text": "상품명", "box": [0.20, 0.835, 0.80, 0.875], "align": "center"},
+        {"role": "price", "text": "7,800원", "box": [0.30, 0.75, 0.70, 0.81], "align": "center"},
+    ]
+    nudged, report = poster_ad._avoid_subject_mask(support, [50, 12, 206, 56], subj, (256, 256))
+    assert report[0]["moved"] is False and nudged[0]["box"] == support[0]["box"]
+    assert report[1]["moved"] is True and report[1]["orig_ov"] > 0.5 and report[1]["new_ov"] == 0.0
+    # 가격은 제품명(y=0.835..0.875) 아래의 빈 바닥(y>=0.885)으로 이동해 제품과 제품명 둘 다 피해야 함
+    assert nudged[1]["box"][1] >= 0.885

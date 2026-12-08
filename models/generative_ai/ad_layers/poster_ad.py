@@ -347,7 +347,8 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
                     draw_stamp.rectangle([tx, ry, tx + tw, ry + rule_t], fill=acc_rgba)
                 else:
                     rx = max(2, tx - max(12, round(16 * width / 1024)))
-                    draw_stamp.rectangle([rx, ty + 2, rx + rule_t, ty + th - 2], fill=acc_rgba)
+                    bar_pad = max(2, round(th * 0.16))
+                    draw_stamp.rectangle([rx, ty + bar_pad, rx + rule_t, max(ty + bar_pad + 4, ty + th - bar_pad)], fill=acc_rgba)
 
         _draw_styled_text(ImageDraw.Draw(text_only), tx, ty, text, info, rgba)
 
@@ -697,6 +698,98 @@ def _resolve_support_overlaps(support_boxes: list[dict], placed_xyxy: list[int] 
     return [resolved[i] for i in range(len(support_boxes))], unresolved
 
 
+def _mask_overlap_ratio(subj_pad: np.ndarray, box: list[float]) -> float:
+    h, w = subj_pad.shape
+    x1 = max(0, min(w - 1, int(box[0] * w)))
+    y1 = max(0, min(h - 1, int(box[1] * h)))
+    x2 = max(x1 + 1, min(w, int(np.ceil(box[2] * w))))
+    y2 = max(y1 + 1, min(h, int(np.ceil(box[3] * h))))
+    return float(subj_pad[y1:y2, x1:x2].mean())
+
+
+def _avoid_subject_mask(support_boxes: list[dict], placed_xyxy: list[int] | None,
+                        subject_mask: np.ndarray | None, size: tuple[int, int]) -> tuple[list[dict], list[dict]]:
+    """피사체 마스크(예: BiRefNet product_mask)와 실제로 겹치는 보조 문구(제품명·가격)만 가까운 빈자리로 미세 보정합니다.
+
+    이미 피사체와 안 겹치는(ov <= 0.015) 보조 문구는 원래 기획 배치를 그대로 보존합니다.
+    """
+    if not support_boxes or subject_mask is None:
+        return [dict(item) for item in support_boxes], []
+    from scipy.ndimage import binary_dilation
+
+    w, h = size
+    subj = np.asarray(subject_mask, dtype=bool)
+    if subj.shape != (h, w):
+        subj = np.asarray(Image.fromarray(subj.astype(np.uint8) * 255).resize((w, h), Image.Resampling.NEAREST)) > 127
+    pad_px = max(2, round(12 * min(w, h) / 1024))
+    subj_pad = binary_dilation(subj, iterations=pad_px)
+
+    margin_y = max(4.0, round(12 * h / 1024))
+    overlaps = [_mask_overlap_ratio(subj_pad, item["box"]) for item in support_boxes]
+    occupied: list[tuple[float, float, float, float]] = [tuple(float(v) for v in placed_xyxy)] if placed_xyxy else []
+    for item, ov in zip(support_boxes, overlaps):
+        if ov <= 0.015:
+            x1, y1, x2, y2 = [float(v) for v in item["box"]]
+            occupied.append((x1 * w, y1 * h, x2 * w, y2 * h))
+
+    out: list[dict] = []
+    report: list[dict] = []
+    for item, orig_ov in zip(support_boxes, overlaps):
+        copy_item = dict(item)
+        x1, y1, x2, y2 = [float(v) for v in item["box"]]
+        new_box = [x1, y1, x2, y2]
+        moved = False
+        if orig_ov > 0.015:
+            best_score = (orig_ov, 0.0)
+            best_cand = [x1, y1, x2, y2]
+            bw = x2 - x1
+            min_w = 0.26 if item.get("role") == "price" else max(0.18, bw * 0.80)
+            align = (item.get("align") or "center").strip().lower()
+            for w_scale in (1.0, 0.88):
+                cw = max(min_w, bw * w_scale)
+                if align == "left":
+                    bx1, bx2 = x1, x1 + cw
+                elif align == "right":
+                    bx1, bx2 = x2 - cw, x2
+                else:
+                    cx = 0.5 * (x1 + x2)
+                    bx1, bx2 = cx - cw / 2.0, cx + cw / 2.0
+                for dy_step in range(-22, 23):
+                    dy = dy_step * 0.01
+                    ny1, ny2 = y1 + dy, y2 + dy
+                    if ny1 < 0.03 or ny2 > 0.965:
+                        continue
+                    for dx_step in (0, -1, 1, -2, 2, -4, 4, -6, 6):
+                        dx = dx_step * 0.01
+                        nx1, nx2 = bx1 + dx, bx2 + dx
+                        if nx1 < 0.03 or nx2 > 0.97:
+                            continue
+                        rect_px = (nx1 * w, ny1 * h, nx2 * w, ny2 * h)
+                        if any(_rects_overlap(rect_px, occ, margin_y) for occ in occupied):
+                            continue
+                        ov = _mask_overlap_ratio(subj_pad, [nx1, ny1, nx2, ny2])
+                        dist = abs(dy) + 1.6 * abs(dx) + (0.04 if w_scale < 1.0 else 0.0)
+                        score = (ov, dist)
+                        if score < best_score:
+                            best_score = score
+                            best_cand = [round(nx1, 4), round(ny1, 4), round(nx2, 4), round(ny2, 4)]
+            if _mask_overlap_ratio(subj_pad, best_cand) < orig_ov - 0.01:
+                new_box = best_cand
+                moved = True
+            occupied.append((new_box[0] * w, new_box[1] * h, new_box[2] * w, new_box[3] * h))
+        copy_item["box"] = new_box
+        out.append(copy_item)
+        report.append({
+            "role": item.get("role"),
+            "orig_ov": round(orig_ov, 4),
+            "new_ov": round(_mask_overlap_ratio(subj_pad, new_box), 4),
+            "moved": moved,
+            "orig_box": item["box"],
+            "new_box": new_box,
+        })
+    return out, report
+
+
 def is_exact_noop(guide: Image.Image, raw: Image.Image) -> tuple[bool, float]:
     """리스타일 결과(raw)가 밑그림(guide)과 화소 단위로 완전히 같은지 검사합니다.
 
@@ -740,14 +833,32 @@ def is_poster_completed(folder: Path) -> bool:
     return record.get("text_ok") is True
 
 
+def _compute_subject_mask(mask_model, plate: Image.Image) -> np.ndarray | None:
+    """선택적 피사체 마스크 모델(BiRefNet)로 plate의 제품 영역을 구합니다. 계산 후 CPU로 내려 VRAM을 점유하지 않습니다."""
+    if mask_model is None:
+        return None
+    import torch
+    from ..photo_retouch.product_mask import product_mask
+
+    mask_model.to("cuda")
+    try:
+        m = product_mask(mask_model, to_float(plate))
+    finally:
+        mask_model.to("cpu")
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    return m > 0.5
+
+
 def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], size: tuple[int, int], settings: dict,
-                folder: Path) -> bool:
+                folder: Path, *, mask_model=None) -> bool:
     rule, generation = settings["poster"], settings["generation"]
     base_seed, steps = generation["seed"], generation["steps"]
     misreads: list[str] = []
     attempts: list[dict] = []
 
     plate, plate_clean, plate_lettering, plate_tries = make_plate(model, ai, photo, concept, size, settings)
+    plate_subject_mask = _compute_subject_mask(mask_model, plate)
     boxes = plan_guide_boxes(ai, plate, concept, texts, rule)
     fallback_roles = sorted({item["role"] for item in boxes if item.get("fallback")})
     headline_boxes = [item for item in boxes if item.get("role") == "headline"]
@@ -772,6 +883,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     final, text_layer, used_seed, wrong = plate.copy(), support_layer_base, base_seed, "미실행"
     last_placement: dict = {"empty": True}
     last_overlap_unresolved = False
+    last_subject_nudge: list[dict] = []
     max_border_noise = float(rule.get("max_border_noise", 28.0))
     min_fg_ratio = float(rule.get("min_headline_px_ratio", 0.004))
 
@@ -787,7 +899,10 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
 
         adj_support_boxes, overlap_unresolved = _resolve_support_overlaps(
             support_boxes, placement_info.get("placed_xyxy"), size)
+        adj_support_boxes, subject_nudge = _avoid_subject_mask(
+            adj_support_boxes, placement_info.get("placed_xyxy"), plate_subject_mask, size)
         last_overlap_unresolved = overlap_unresolved
+        last_subject_nudge = subject_nudge
         support_layer, _ = render_guide_layer(plate, adj_support_boxes)
         candidate_layer = Image.alpha_composite(placed_headline, support_layer)
         candidate = Image.alpha_composite(plate.convert("RGBA"), candidate_layer).convert("RGB")
@@ -852,7 +967,15 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             misreads.append(wrong)
             attempts.append(entry)
             continue
-        wrong, ocr_seen = _check_lettering(ai, final, texts, rule)
+        has_decorative_divider = any(
+            (item.get("divider") or "none").strip().lower() in ("underline", "left_bar")
+            for item in adj_support_boxes
+        )
+        final_rule = (
+            {**rule, "check_prompt": rule["check_prompt"] + " Ignore the decorative graphic divider rule/accent bar beside or under the product name."}
+            if has_decorative_divider else rule
+        )
+        wrong, ocr_seen = _check_lettering(ai, final, texts, final_rule)
         entry["ocr_checked"] = True
         entry["ocr_lettering"] = ocr_seen
         entry["ocr_ok"] = wrong is None
@@ -882,6 +1005,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
          "support_render_mode": "pil_raster_2d", "bg_mode": "pure_black" if bg_is_black else "pure_white",
          "blueprint_geom": blueprint_geom, "placement_1to1": last_placement,
          "support_overlap_unresolved": last_overlap_unresolved,
+         "subject_nudge_report": last_subject_nudge,
          "seed": used_seed, "steps": steps, "ok": ok, "status": "ok" if ok else "failed",
          "plate_clean": plate_clean, "plate_lettering": plate_lettering, "plate_tries": plate_tries,
          "text_ok": wrong is None, "style_verified": False, "fallback_roles": fallback_roles,
@@ -893,6 +1017,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
 def main() -> None:
     from ..fast_image_generation.qwen_image_model import QwenImageModel
     from ..photo_retouch.interpret import Interpreter
+    from ..photo_retouch.product_mask import load_mask_model
     from .creative_brief import plan_copy
     from .scene_ad import TracedAI
 
@@ -924,13 +1049,15 @@ def main() -> None:
 
     model = QwenImageModel()
     model.use_lora(None, 0)
+    mask_model = load_mask_model(low_vram=True).to("cpu")
     for folder, photo, fields, plan in works:
         ai.path = folder / "trace.jsonl"
         for number, concept in enumerate(plan["concepts"], 1):
             cdir = folder / f"c{number}"
             if is_poster_completed(cdir):
                 continue
-            ok = make_poster(model, ai, photo, concept, poster_texts(fields, plan["brief"]["headline"]), size, settings, cdir)
+            ok = make_poster(model, ai, photo, concept, poster_texts(fields, plan["brief"]["headline"]),
+                             size, settings, cdir, mask_model=mask_model)
             print(cdir / ("ad.png" if ok else "failed_ad.png"), "" if ok else "(실패)", flush=True)
 
 
