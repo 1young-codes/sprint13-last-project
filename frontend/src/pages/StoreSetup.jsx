@@ -1,17 +1,35 @@
+import { useState } from 'react'
 import Stepper from '../components/Stepper.jsx'
-import { MAX_STORE_BIO, MAX_STORE_NAME } from '../api/storeApi.js'
+import { MAX_STORE_BIO, MAX_STORE_DETAIL, MAX_STORE_NAME } from '../api/storeApi.js'
 import { useStoreForm } from '../hooks/useStoreForm.js'
+import ProfileResultStep from './storeSetup/ProfileResultStep.jsx'
 
 // 가게 설정 (처음 한 번): ① 입력 → ② 결과
-// 지금은 가게 이름과 한 줄 소개를 받는다. 업종, 분위기와 로고 만들기는 그 값을 쓸 기능이 정해진 뒤에 채운다.
+// ① 가게 이름, 한 줄 소개, 업종, 분위기를 받는다. ② 프로필 사진에 쓸 로고와 소개글을 보여 준다(storeSetup/ProfileResultStep.jsx).
 // 동작은 hooks/useStoreForm.js가 맡고, 이 파일은 컴퓨터 화면의 모양만 맡는다.
 //   store: 저장된 가게 정보, onSave(store): 저장하기
 export default function StoreSetup({ store, onSave }) {
-  const { name, setName, bio, setBio, canSave, savedNote, save } = useStoreForm({ store, onSave })
+  const { name, setName, bio, setBio, category, setCategory, mood, setMood, canSave, savedNote, canNext, save } = useStoreForm({ store, onSave })
+  const [step, setStep] = useState('input') // 'input' | 'result'
 
   function submit(event) {
     event.preventDefault()
     save()
+  }
+
+  // 결과에서 고른 소개글을 한 줄 소개로 저장한다. 입력 칸에도 같은 글을 넣어 두어야 돌아왔을 때 예전 글로 덮어쓰지 않는다
+  function useBio(text) {
+    onSave({ ...store, bio: text })
+    setBio(text)
+  }
+
+  if (step === 'result') {
+    return (
+      <section className="page">
+        <Stepper steps={['입력', '결과']} current={1} />
+        <ProfileResultStep store={store} onSave={onSave} onUseBio={useBio} onBack={() => setStep('input')} />
+      </section>
+    )
   }
 
   return (
@@ -45,13 +63,41 @@ export default function StoreSetup({ store, onSave }) {
         />
         <p className="hint">가게 프로필의 이름 아래에 나옵니다. {bio.length} / {MAX_STORE_BIO}자</p>
 
+        <label className="field-label" htmlFor="storeCategory">
+          업종 <span className="optional">(선택)</span>
+        </label>
+        <input
+          id="storeCategory"
+          type="text"
+          placeholder="예: 수산물 가게"
+          maxLength={MAX_STORE_DETAIL}
+          value={category}
+          onChange={(event) => setCategory(event.target.value)}
+        />
+
+        <label className="field-label" htmlFor="storeMood">
+          분위기 <span className="optional">(선택)</span>
+        </label>
+        <input
+          id="storeMood"
+          type="text"
+          placeholder="예: 친근하게, 믿음직하게"
+          maxLength={MAX_STORE_DETAIL}
+          value={mood}
+          onChange={(event) => setMood(event.target.value)}
+        />
+        <p className="hint">업종과 분위기는 다음 단계에서 소개글을 만들 때 씁니다.</p>
+
         <div className="footer">
-          <span className="hint" role="status">{savedNote ? '저장했습니다.' : ''}</span>
-          <button type="submit" className="primary" disabled={!canSave}>저장</button>
+          <span className="hint" role="status">
+            {savedNote ? '저장했습니다.' : canNext ? '' : '가게 이름을 저장하면 다음에서 로고와 소개글을 만듭니다.'}
+          </span>
+          <div className="row">
+            <button type="submit" className="primary" disabled={!canSave}>저장</button>
+            <button type="button" className="secondary" disabled={!canNext} onClick={() => setStep('result')}>다음</button>
+          </div>
         </div>
       </form>
-
-      <div className="card placeholder">업종, 분위기 입력 칸이 들어갈 자리</div>
     </section>
   )
 }
