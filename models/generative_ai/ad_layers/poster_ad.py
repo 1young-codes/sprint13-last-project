@@ -531,7 +531,8 @@ def extract_headline_bw(raw: Image.Image, bg_is_black: bool) -> tuple[Image.Imag
     border[:, -b:] = True
     border_p99 = float(np.percentile(peak_ch[border], 99))
     border_max = float(peak_ch[border].max())
-    floor = max(4.0, border_p99 * 1.5, border_max + 2.0)
+    # 테두리 단일 이상치(예: 모서리 1px 255)가 전역 floor를 폭등시켜 본문 전체를 지우지 않도록 상한(24.0)으로 제한
+    floor = max(4.0, border_p99 * 1.5, min(border_max + 2.0, 24.0))
 
     peak_u8 = np.clip(np.rint(peak_ch), 0, 255).astype(np.uint8)
     m_local = np.asarray(Image.fromarray(peak_u8, "L").filter(ImageFilter.MaxFilter(9)), dtype=np.float32)
@@ -572,7 +573,11 @@ def place_headline_block(raw_alpha: Image.Image, headline_boxes: list[dict],
     """추출된 제목 블록 전체를 가로·세로 비례 1:1로 통합 제목 상자 안에 배치합니다."""
     width, height = size
     a_u8 = np.asarray(raw_alpha.getchannel("A"), dtype=np.uint8)
-    fg_any = a_u8 >= 48
+    # 크롭 경계 계산 시 고립 1px 모서리 이상치만 무시하도록 3x3 열기(MinFilter(3))를 적용 (크롭 내부 화소는 보존)
+    mask_bin = Image.fromarray(((a_u8 >= 48).astype(np.uint8) * 255), "L")
+    fg_any = np.asarray(mask_bin.filter(ImageFilter.MinFilter(3))) > 0
+    if not fg_any.any():
+        fg_any = a_u8 >= 48
     if not fg_any.any():
         fg_any = a_u8 >= 16
     placed = Image.new("RGBA", size, (0, 0, 0, 0))
@@ -793,6 +798,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             "guide_diff_max": round(guide_diff_max, 2),
             "noop_guide": noop_guide,
             "placement_1to1": placement_info,
+            "support_overlap_unresolved": overlap_unresolved,
             "ocr_checked": False,
             "ocr_lettering": None,
             "ocr_ok": False,
@@ -813,6 +819,12 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             continue
         if placement_info.get("empty") or ext_meta["fg_ratio"] < min_fg_ratio:
             wrong = f"(제목 추출 부족 {ext_meta['fg_ratio']:.4f})"
+            entry["reason"] = wrong
+            misreads.append(wrong)
+            attempts.append(entry)
+            continue
+        if overlap_unresolved:
+            wrong = "(보조 문구 겹침 미해소)"
             entry["reason"] = wrong
             misreads.append(wrong)
             attempts.append(entry)

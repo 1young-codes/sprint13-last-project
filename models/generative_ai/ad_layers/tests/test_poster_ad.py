@@ -312,6 +312,15 @@ def test_extract_headline_bw_preserves_multicolor_and_interior_opacity():
     _, pinfo = poster_ad.place_headline_block(rgba_n, [{"box": [0.1, 0.1, 0.9, 0.3], "align": "center"}], (128, 128))
     assert pinfo["source_crop_xyxy"][0] >= 35 and pinfo["source_crop_xyxy"][1] >= 40
 
+    # 회귀 (Codex 독립 반례): 모서리 1px 극단 이상치(255, 검정 점)가 전역 floor를 폭등시켜 본문 전체를 지우지 않아야 함
+    white_outlier = Image.new("RGB", (128, 128), (255, 255, 255))
+    white_outlier.putpixel((0, 0), (0, 0, 0))  # border_max = 255, border_p99 = 0
+    ImageDraw.Draw(white_outlier).rectangle([40, 48, 88, 80], fill=(35, 30, 28))
+    rgba_o, meta_o = poster_ad.extract_headline_bw(white_outlier, bg_is_black=False)
+    assert meta_o["border_max"] == 255.0 and meta_o["floor"] <= 24.0 and meta_o["fg_ratio"] > 0.05
+    _, pinfo_o = poster_ad.place_headline_block(rgba_o, [{"box": [0.1, 0.1, 0.9, 0.3], "align": "center"}], (128, 128))
+    assert pinfo_o["source_crop_xyxy"][0] >= 35 and pinfo_o["source_crop_xyxy"][1] >= 40
+
 
 def test_resolve_support_overlaps_pushes_colliding_product_below_headline():
     support = [
