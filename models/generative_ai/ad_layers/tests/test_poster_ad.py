@@ -82,7 +82,7 @@ def test_plate_first_pipeline_highcontrast_headline_and_rejects_polluted_or_empt
     styled_headline = Image.new("RGB", (64, 64), (0, 0, 0))
     ImageDraw.Draw(styled_headline).rectangle([10, 18, 54, 46], fill=(255, 245, 225))
 
-    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14):
+    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14, target_aspect=None):
         bp = Image.new("RGB", size, (0, 0, 0) if bg_is_black else (255, 255, 255))
         ImageDraw.Draw(bp).rectangle([12, 20, 52, 44], fill=(255, 245, 225) if bg_is_black else (30, 25, 20))
         return bp, {"blueprint_font": "pretendard_bold", "bg_rgb": [0, 0, 0] if bg_is_black else [255, 255, 255]}
@@ -142,7 +142,7 @@ def test_noop_guide_return_is_rejected_and_not_marked_completed(tmp_path, monkey
     settings = load_settings()
     plate = Image.new("RGB", (64, 64), (40, 30, 30))
 
-    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14):
+    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14, target_aspect=None):
         bp = Image.new("RGB", size, (0, 0, 0))
         ImageDraw.Draw(bp).rectangle([10, 18, 54, 46], fill=(255, 250, 235))
         return bp, {"blueprint_font": "pretendard_bold"}
@@ -216,7 +216,7 @@ def test_make_plate_checks_third_attempt_and_rejects_parse_error(tmp_path, monke
     styled_headline = Image.new("RGB", (64, 64), (0, 0, 0))
     ImageDraw.Draw(styled_headline).rectangle([10, 18, 54, 46], fill=(255, 250, 235))
 
-    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14):
+    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14, target_aspect=None):
         bp = Image.new("RGB", size, (0, 0, 0))
         ImageDraw.Draw(bp).rectangle([12, 20, 52, 44], fill=(255, 250, 235))
         return bp, {"blueprint_font": "pretendard_bold"}
@@ -379,7 +379,7 @@ def test_raw_headline_ocr_rejects_typo_before_full_poster_ocr(tmp_path, monkeypa
     styled_ok = Image.new("RGB", (64, 64), (0, 0, 0))
     ImageDraw.Draw(styled_ok).rectangle([10, 16, 54, 48], fill=(255, 245, 225))
 
-    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14):
+    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14, target_aspect=None):
         bp = Image.new("RGB", size, (0, 0, 0))
         ImageDraw.Draw(bp).rectangle([12, 20, 52, 44], fill=(255, 245, 225))
         return bp, {"blueprint_font": "pretendard_light"}
@@ -570,3 +570,128 @@ def test_bottom_stack_order_joint_subject_nudge_and_local_contrast():
     rule = load_settings()["poster"]
     assert "exact item count" in rule["plate_prompt"]
     assert "NOT defaulting to pointed chisel serifs" in rule["headline_block_prompt"]
+
+
+def test_combinatorial_directions_non_repeating_and_balanced():
+    space = (
+        len(poster_ad.BACKDROP_WORLDS)
+        * len(poster_ad.MACRO_LAYOUTS)
+        * len(poster_ad.TYPE_VOICES)
+        * len(poster_ad.COLOR_STRATEGIES)
+        * len(poster_ad.SUPPORT_TREATMENTS)
+    )
+    assert space >= 1000  # 고정 템플릿 100개 대신 직교 축 조합(12,000갈래)
+
+    dirs = poster_ad.sample_creative_directions(3, "딸기 케이크|달콤한 휴식|0")
+    assert len(dirs) == 3
+    for axis in ("backdrop_world", "macro_layout", "type_voice", "support_treatment"):
+        assert len({d[axis] for d in dirs}) == 3
+    c_keys = {d["color_strategy"] for d in dirs}
+    assert any(k in poster_ad._RESTRAINED_COLORS for k in c_keys)
+    assert any(k in poster_ad._CASUAL_COLORS for k in c_keys)
+
+    # 서로 다른 diversity_seed는 다른 조합 탐색
+    dirs_s1 = poster_ad.sample_creative_directions(3, "딸기 케이크|달콤한 휴식|1")
+    dirs_s2 = poster_ad.sample_creative_directions(3, "딸기 케이크|달콤한 휴식|2")
+    assert dirs != dirs_s1 or dirs != dirs_s2
+
+
+def test_headline_presence_expansion_and_target_aspect_blueprint():
+    # poster33 lipstick/c1 실측 반례: 얕고 넓은 2줄 제목 상자(높이 0.157)가 0.23 이상으로 확장되어 축소 병목 완화
+    shallow_hl = [
+        {"role": "headline", "text": "한 번의 터치로", "box": [0.10, 0.06, 0.90, 0.135], "align": "center", "color": "#FFF9EE"},
+        {"role": "headline", "text": "완성하는 존재감", "box": [0.10, 0.14, 0.90, 0.217], "align": "center", "color": "#FFE055"},
+    ]
+    support = [
+        {"role": "product", "text": "벨벳 매트 립스틱", "box": [0.25, 0.82, 0.75, 0.86], "align": "center"},
+        {"role": "price", "text": "24,000원", "box": [0.30, 0.88, 0.70, 0.94], "align": "center"},
+    ]
+    expanded = poster_ad._ensure_headline_presence(shallow_hl, support)
+    uh = max(b["box"][3] for b in expanded) - min(b["box"][1] for b in expanded)
+    assert uh >= 0.229
+    assert max(b["box"][3] for b in expanded) < support[0]["box"][1]
+
+    # 넓은 2줄 상자(target_aspect=3.4)는 줄간격 축소(0.08)로 더 꽉 찬 청사진 비율을 만들어야 함
+    _, geom_wide = poster_ad.render_headline_blueprint(expanded, (512, 512), bg_is_black=True, target_aspect=3.4)
+    _, geom_default = poster_ad.render_headline_blueprint(expanded, (512, 512), bg_is_black=True)
+    assert geom_wide["gap_ratio"] <= 0.08 and geom_default["gap_ratio"] == 0.14
+
+
+def test_choose_blueprint_bg_and_plate_contrast_rescue():
+    # 1) 혼합 극성 다색 제목(#FFFFFF + #1A1A1A)에서 어느 한 줄도 B/W 추출 시 사라지지 않게 극성 보정
+    mixed = [
+        {"role": "headline", "text": "첫째줄", "box": [0.1, 0.08, 0.9, 0.18], "color": "#FFFFFF"},
+        {"role": "headline", "text": "둘째줄", "box": [0.1, 0.19, 0.9, 0.29], "color": "#1A1A1A"},
+    ]
+    fixed, bg_is_black = poster_ad._choose_blueprint_bg(mixed)
+    for item in fixed:
+        r, g, b, _ = poster_ad._hex_to_rgba(item["color"])
+        sig = max(r, g, b) if bg_is_black else max(255 - r, 255 - g, 255 - b)
+        assert sig >= 95
+
+    # 2) 밝은 노랑 필 + 어두운 2D 외곽선 팝 제목은 pure_white 캔버스에서 둘 다 강한 신호(>=110)로 추출
+    outlined = [
+        {"role": "headline", "text": "상큼 팝", "box": [0.1, 0.08, 0.9, 0.24], "color": "#FFE45C", "outline_color": "#1E1815"},
+    ]
+    fixed_out, out_is_black = poster_ad._choose_blueprint_bg(outlined)
+    assert out_is_black is False
+    bp, geom = poster_ad.render_headline_blueprint(fixed_out, (512, 512), bg_is_black=out_is_black)
+    assert geom["has_outline"] is True
+    rgba_ext, meta_ext = poster_ad.extract_headline_bw(bp, bg_is_black=out_is_black)
+    assert meta_ext["fg_ratio"] > 0.03
+    assert int(np.asarray(rgba_ext.getchannel("A")).max()) == 255
+
+    # 3) 배경(plate)과 밝기가 비슷한 무외곽선 제목은 고대비 잉크로 자동 구제
+    pale_plate = Image.new("RGB", (256, 256), (236, 232, 224))
+    blended_hl = [{"role": "headline", "text": "안보임", "box": [0.1, 0.1, 0.9, 0.25], "color": "#ECE6DC"}]
+    rescued = poster_ad._rescue_headline_plate_contrast(pale_plate, blended_hl)
+    assert rescued[0].get("contrast_rescued") is True
+    assert poster_ad._hex_luma(rescued[0]["color"]) < 60.0
+
+
+def test_circle_badge_and_support_contrast_rescue():
+    # 1) 플랫 2D 원형 스탬프 가격 배지 렌더링 및 내부 저대비 텍스트 자동 보정
+    plate = Image.new("RGB", (512, 512), (242, 238, 230))
+    layer_c, _ = poster_ad.render_guide_layer(plate, [{
+        "role": "price", "text": "9,900원", "box": [0.68, 0.72, 0.92, 0.94],
+        "align": "center", "color": "#D93829", "bg_color": "#D62D20", "badge": "circle", "font": "pretendard_bold",
+    }])
+    arr = np.asarray(layer_c)
+    red_circle = (arr[..., 3] > 200) & (arr[..., 0] > 180) & (arr[..., 1] < 80)
+    ivory_text = (arr[..., 3] > 200) & (arr[..., 0] > 230) & (arr[..., 1] > 230)
+    assert int(red_circle.sum()) > 2000 and int(ivory_text.sum()) > 150  # 빨간 원 위 빨간 글자 -> 아이보리 구제
+
+    # 2) 무배지 보조 텍스트가 배경과 동화(gap < 48)되면 고대비 잉크로 구제
+    dark_plate = Image.new("RGB", (512, 256), (38, 34, 30))
+    layer_r, _ = poster_ad.render_guide_layer(dark_plate, [{
+        "role": "product", "text": "핸드드립 라떼", "box": [0.20, 0.35, 0.80, 0.65],
+        "align": "center", "color": "#2E2925", "badge": "none", "font": "pretendard_bold",
+    }])
+    r_arr = np.asarray(layer_r)
+    bright_ink = r_arr[r_arr[..., 3] > 200]
+    assert len(bright_ink) > 100 and float(bright_ink[:, :3].mean()) > 220.0
+
+
+def test_position_headline_with_subject_depth_and_nudge():
+    # 1) 매거진 커버 깊이 레이어링: 가벼운 상단 겹침(0.008 < ov <= 0.14)만 전경 피사체 뒤로 마스킹
+    hl = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+    ImageDraw.Draw(hl).rectangle([20, 30, 236, 90], fill=(255, 240, 120, 255))
+    subj = np.zeros((256, 256), dtype=bool)
+    subj[78:230, 108:148] = True  # 제목 하단 중앙과 약 3.7% 가볍게 겹치는 제품 상단 팁
+    pinfo = {"empty": False, "placed_xyxy": [20, 30, 236, 90]}
+    out_hl, out_info = poster_ad._position_headline_with_subject(hl, pinfo, subj, (256, 256), depth_behind_subject=True)
+    assert out_info["depth_behind_applied"] is True
+    out_a = np.asarray(out_hl.getchannel("A"))
+    assert int(out_a[84, 128]) == 0      # 피사체 팁 뒤쪽 제목 픽셀은 투명 처리되어 전경 피사체가 앞으로 나옴
+    assert int(out_a[50, 60]) == 255     # 나머지 제목은 온전
+
+    # 2) 일반 비겹침 모드: 제목이 상단 그릇/소품과 스칠 때(ov > 0.025) 위로 살짝 밀어 회피
+    hl2 = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+    ImageDraw.Draw(hl2).rectangle([20, 44, 236, 94], fill=(255, 255, 255, 255))
+    subj2 = np.zeros((256, 256), dtype=bool)
+    subj2[84:220, 40:216] = True
+    pinfo2 = {"empty": False, "placed_xyxy": [20, 44, 236, 94]}
+    _, out_info2 = poster_ad._position_headline_with_subject(hl2, pinfo2, subj2, (256, 256), depth_behind_subject=False)
+    assert out_info2["depth_behind_applied"] is False
+    assert out_info2["headline_nudged_dy_px"] < 0
+    assert out_info2["headline_subject_ov_after"] < out_info2["headline_subject_ov"]

@@ -14,6 +14,7 @@ Qwen-Image 2.1로 레터링 생성·추출해 1:1 배치하며, (3) 제품명·�
 import argparse
 import hashlib
 import json
+import random
 from itertools import permutations
 from pathlib import Path
 
@@ -47,17 +48,186 @@ def poster_texts(fields: dict, headline: str) -> list[str]:
     return [headline, fields["product_name"], f"{fields['price_krw']:,}원"]
 
 
-def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict) -> list[dict]:
+# 2018-2022 한국 상업용 포스터 92장 분석 기반 5개 직교 디자인 축 (10 x 6 x 8 x 5 x 5 = 12,000 조합)
+BACKDROP_WORLDS: tuple[tuple[str, str], ...] = (
+    ("color_flood_vivid", "Vibrant saturated single-hue colour-flood studio sweep derived organically from the product's flavour/palette"),
+    ("two_tone_colorblock", "Crisp horizontal two-tone studio colour-block (contrasting upper backdrop wall colour meeting a different tabletop surface colour)"),
+    ("split_screen_editorial", "Clean asymmetric dual-zone backdrop splitting a calm matte colour/paper zone for typography from a dimensional product studio zone"),
+    ("airy_gallery_white", "Pure luminous off-white or porcelain gallery minimalism with soft sculpted natural studio shadows"),
+    ("moody_chiaroscuro", "Deep dramatic low-key dark studio lighting with rich chiaroscuro spotlighting and calm dark negative space"),
+    ("pastel_tonal_studio", "Soft airy pastel monochrome studio sweep harmonising gently with the product's lightest hue"),
+    ("sunlit_natural_editorial", "Warm sunlit natural editorial surface with gentle organic window-light shadows and calm blurred depth"),
+    ("atmospheric_gradient", "Smooth vertical commercial studio colour gradient transitioning cleanly from sky/top tint to warm/rich base"),
+    ("retro_newtro_paper", "Warm vintage matte cream/ochre poster-paper & classic Korean diner/craft editorial warmth"),
+    ("architectural_stone", "Cool minimalist architectural matte concrete, travertine, or brushed stone studio plane"),
+)
+
+MACRO_LAYOUTS: tuple[tuple[str, str], ...] = (
+    ("monumental_top_masthead", "Commanding full-width upper display headline (72-90% width) over generous open top space, hero product anchored lower (42-95%)"),
+    ("asymmetric_split_editorial", "Decisive 50/50 asymmetric left-or-right product framing with large stacked display headline + support lockup owning the opposite open half"),
+    ("framed_top_bottom_band", "Poised upper display lockup + prominent centered/mid hero product + crisp bottom-band or lower-corner price anchor"),
+    ("diagonal_pop_energy", "Energetic dynamic composition with a gently tilted (-4 to +4 deg) playful display headline and lively counterbalanced hero placement"),
+    ("minimal_gallery_card", "Generous gallery breathing margins around a sculpted centered hero with refined upper-or-lower display typography and calm negative space"),
+    ("magazine_cover_depth", "Monumental full-width upper headline (76-92% width) spanning cleanly behind the topmost tip/edge of a tall hero product (magazine-cover depth layering, keeping every Korean syllable clearly readable)"),
+)
+
+TYPE_VOICES: tuple[tuple[str, str], ...] = (
+    ("plump_rounded_pop", "Plump, soft-rounded bouncy flat 2D Korean pop display lettering with thick friendly strokes and smooth semicircular rounded terminals (ZERO sharp serifs)"),
+    ("ultra_heavy_blocky_poster", "Ultra-heavy, tight blocky geometric flat 2D Korean poster display with razor-straight flat horizontal/vertical cuts and bold mass (ZERO serifs, ZERO brush tails)"),
+    ("high_contrast_editorial_serif", "High-contrast luxury magazine flat 2D Korean editorial serif with dramatic thick vertical stems, razor-fine hairlines, and graceful flared terminals"),
+    ("expressive_korean_brush", "Controlled, authentic flat 2D Korean calligraphy brush lettering with dynamic stroke pressure and crisp tapered ink tails"),
+    ("crisp_architectural_geometric", "Crisp modern architectural flat 2D Korean geometric display with clean balanced strokes, wide open counters, and subtle angled cuts"),
+    ("playful_hand_lettered", "Lively casual flat 2D Korean hand-drawn marker/sign display lettering with warm organic rhythm and blunt rounded stroke ends"),
+    ("outlined_2d_pop_sticker", "Bold flat 2D Korean pop display lettering filled with vivid bright flat ink and framed by a crisp uniform flat dark 2D contour outline (strictly flat 2D graphic, ZERO 3D/shadow)"),
+    ("refined_literary_myeongjo", "Refined traditional Korean literary Myeongjo with balanced ink-trap joints, poised classic proportions, and delicate fine terminals"),
+)
+
+COLOR_STRATEGIES: tuple[tuple[str, str], ...] = (
+    ("monochrome_restrained", "Restrained luxury/minimal monochrome: ONE timeless unified high-contrast flat ink colour across headline, product, and price"),
+    ("two_tone_editorial", "Refined two-tone editorial overlay: Headline Line 1 and Line 2 use two harmonious contrasting high-visibility flat colours of the same luminance polarity"),
+    ("vibrant_multicolor_casual", "Lively casual multi-colour overlay: distinct vibrant contrasting flat colours across Headline Line 1 vs Line 2 paired with a bold contrasting flat 2D badge colour on product or price"),
+    ("outlined_pop_contrast", "High-impact casual outlined pop: bright vivid headline fill colour framed by a crisp uniform flat dark 2D contour outline + contrasting vibrant support badge"),
+    ("accent_callout_contrast", "Crisp unified high-contrast headline ink paired with a bold contrasting-colour flat 2D graphic callout badge on product or price"),
+)
+
+SUPPORT_TREATMENTS: tuple[tuple[str, str], ...] = (
+    ("editorial_unboxed", "Pure unboxed editorial scale and weight contrast with generous breathing room (badge='none')"),
+    ("hairline_rule_accent", "Unboxed refined typography accented by a crisp flat 2D underline or left_bar hairline rule beside product name"),
+    ("flat_pill_tag", "Crisp flat matte 2D rounded pill tag (badge='pill') on product name or price with strong contrasting fill"),
+    ("ribbon_strip_tag", "Sharp minimal-radius flat matte 2D ribbon strip (badge='ribbon') anchoring product name or price"),
+    ("circle_stamp_price", "Bold flat matte 2D circular sticker/stamp callout (badge='circle', strictly flat 2D — ZERO 3D gold coin) highlighting the price"),
+)
+
+_RESTRAINED_COLORS = {"monochrome_restrained", "two_tone_editorial"}
+_CASUAL_COLORS = {"vibrant_multicolor_casual", "outlined_pop_contrast", "accent_callout_contrast"}
+_EDITORIAL_VOICES = {"high_contrast_editorial_serif", "crisp_architectural_geometric", "refined_literary_myeongjo", "expressive_korean_brush"}
+_CASUAL_VOICES = {"plump_rounded_pop", "ultra_heavy_blocky_poster", "playful_hand_lettered", "outlined_2d_pop_sticker"}
+
+
+def sample_creative_directions(count: int, seed_key: str) -> list[dict]:
+    """5개 직교 디자인 축에서 개념 간 겹침 없이 조합 방향을 샘플링합니다 (고정 템플릿 없이 12,000갈래 탐색)."""
+    digest = hashlib.sha256(seed_key.encode("utf-8")).digest()
+    rng = random.Random(int.from_bytes(digest[:8], "big"))
+
+    def pick_unique(pool: tuple[tuple[str, str], ...], k: int) -> list[tuple[str, str]]:
+        items = list(pool)
+        rng.shuffle(items)
+        if k <= len(items):
+            return items[:k]
+        out = list(items)
+        while len(out) < k:
+            extra = list(pool)
+            rng.shuffle(extra)
+            out.extend(extra)
+        return out[:k]
+
+    backdrops = pick_unique(BACKDROP_WORLDS, count)
+    layouts = pick_unique(MACRO_LAYOUTS, count)
+    supports = pick_unique(SUPPORT_TREATMENTS, count)
+
+    # 최소 1개는 절제된 단색/투톤, 2개 이상이면 최소 1개는 캐주얼 멀티컬러/아웃라인/포인트 대비를 포함
+    colors = pick_unique(COLOR_STRATEGIES, count)
+    if count >= 2:
+        c_keys = [k for k, _ in colors]
+        if not any(k in _RESTRAINED_COLORS for k in c_keys):
+            colors[0] = rng.choice([c for c in COLOR_STRATEGIES if c[0] in _RESTRAINED_COLORS])
+        c_keys = [k for k, _ in colors]
+        if not any(k in _CASUAL_COLORS for k in c_keys):
+            colors[-1] = rng.choice([c for c in COLOR_STRATEGIES if c[0] in _CASUAL_COLORS])
+
+    # 음성(type_voice)도 색상 전략과 자연스럽게 정합되도록 겹침 없이 배정 (outlined_pop은 outlined_2d_pop_sticker와 일치)
+    voice_map = dict(TYPE_VOICES)
+    used_voices: set[str] = set()
+    chosen_voices: list[tuple[str, str]] = []
+    for c_key, _ in colors:
+        if c_key == "outlined_pop_contrast" and "outlined_2d_pop_sticker" not in used_voices:
+            vk = "outlined_2d_pop_sticker"
+        elif c_key in _RESTRAINED_COLORS:
+            avail = [k for k, _ in TYPE_VOICES if k in _EDITORIAL_VOICES and k not in used_voices]
+            if not avail:
+                avail = [k for k, _ in TYPE_VOICES if k not in used_voices] or [k for k, _ in TYPE_VOICES]
+            vk = rng.choice(avail)
+        else:
+            avail = [k for k, _ in TYPE_VOICES if k in _CASUAL_VOICES and k != "outlined_2d_pop_sticker" and k not in used_voices]
+            if not avail:
+                avail = [k for k, _ in TYPE_VOICES if k not in used_voices] or [k for k, _ in TYPE_VOICES]
+            vk = rng.choice(avail)
+        used_voices.add(vk)
+        chosen_voices.append((vk, voice_map[vk]))
+
+    # outlined_2d_pop_sticker가 뽑혔는데 색전략이 outlined가 아니면 둘의 일관성 보정
+    color_map = dict(COLOR_STRATEGIES)
+    directions: list[dict] = []
+    for idx in range(count):
+        b_key, b_desc = backdrops[idx]
+        l_key, l_desc = layouts[idx]
+        v_key, v_desc = chosen_voices[idx]
+        c_key, c_desc = colors[idx]
+        s_key, s_desc = supports[idx]
+        if v_key == "outlined_2d_pop_sticker" and c_key != "outlined_pop_contrast":
+            c_key, c_desc = "outlined_pop_contrast", color_map["outlined_pop_contrast"]
+        directions.append({
+            "slot": idx + 1,
+            "backdrop_world": b_key,
+            "backdrop_desc": b_desc,
+            "macro_layout": l_key,
+            "layout_desc": l_desc,
+            "type_voice": v_key,
+            "voice_desc": v_desc,
+            "color_strategy": c_key,
+            "color_desc": c_desc,
+            "support_treatment": s_key,
+            "support_desc": s_desc,
+            "depth_behind_subject": l_key == "magazine_cover_depth",
+            "outlined_pop": v_key == "outlined_2d_pop_sticker" or c_key == "outlined_pop_contrast",
+        })
+    return directions
+
+
+def _format_direction_briefs(directions: list[dict]) -> str:
+    lines: list[str] = []
+    for d in directions:
+        lines.append(
+            f"Concept {d['slot']}:\n"
+            f"  - Backdrop World ({d['backdrop_world']}): {d['backdrop_desc']}\n"
+            f"  - Macro Layout ({d['macro_layout']}): {d['layout_desc']}\n"
+            f"  - 2D Type Voice ({d['type_voice']}): {d['voice_desc']}\n"
+            f"  - Text Colour Strategy ({d['color_strategy']}): {d['color_desc']}\n"
+            f"  - Support Graphic ({d['support_treatment']}): {d['support_desc']}"
+        )
+    return "\n".join(lines)
+
+
+def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict, *,
+                  diversity_seed: int = 0) -> list[dict]:
     from ..photo_retouch.interpret import parse_json
     from .creative_brief import MODEL
 
     texts = poster_texts(fields, brief["headline"])
-    request = rule["concept_prompt"].format(product=fields["product_name"], message=brief["message"], count=rule["concepts"],
-                                            texts=", ".join(f'"{text}"' for text in texts))
+    seed_key = f"{fields['product_name']}|{brief.get('message', '')}|{brief.get('headline', '')}|{diversity_seed}"
+    directions = sample_creative_directions(rule["concepts"], seed_key)
+    request = rule["concept_prompt"].format(
+        product=fields["product_name"],
+        message=brief["message"],
+        count=rule["concepts"],
+        texts=", ".join(f'"{text}"' for text in texts),
+        direction_briefs=_format_direction_briefs(directions),
+    )
     concepts = parse_json(ai.ask("poster_concepts", [to_float(photo)], request, model=MODEL)).get("concepts") or []
-    for concept in concepts:  # 줄을 나누다 제목 글자를 바꾼 콘셉트는 한 줄 제목으로 되돌립니다
+    for idx, concept in enumerate(concepts):  # 줄을 나누다 제목 글자를 바꾼 콘셉트는 한 줄 제목으로 되돌립니다
         if squeeze("".join(concept.get("headline_lines") or [])) != squeeze(brief["headline"]):
             concept["headline_lines"] = [brief["headline"]]
+        if idx < len(directions) and "creative_axes" not in concept:
+            d = directions[idx]
+            concept["creative_axes"] = {
+                "backdrop_world": d["backdrop_world"],
+                "macro_layout": d["macro_layout"],
+                "type_voice": d["type_voice"],
+                "color_strategy": d["color_strategy"],
+                "support_treatment": d["support_treatment"],
+                "depth_behind_subject": d["depth_behind_subject"],
+                "outlined_pop": d["outlined_pop"],
+            }
     if not concepts:
         raise ValueError("디자인 콘셉트를 받지 못했습니다")
     return concepts[:rule["concepts"]]
@@ -127,6 +297,13 @@ def _fallback_boxes(concept: dict, texts: list[str]) -> list[dict]:
 
 def _typography_summary(concept: dict) -> str:
     parts = [f"{k}: {concept[k]}" for k in ("headline_style", "product_style", "price_style", "lettering") if concept.get(k)]
+    axes = concept.get("creative_axes")
+    if isinstance(axes, dict):
+        summary_axes = ", ".join(
+            f"{k}={axes[k]}" for k in ("macro_layout", "type_voice", "color_strategy", "support_treatment") if axes.get(k)
+        )
+        if summary_axes:
+            parts.append(f"creative_axes: {summary_axes}")
     return "\n".join(parts)
 
 
@@ -207,9 +384,11 @@ def plan_guide_boxes(ai, plate: Image.Image, concept: dict, texts: list[str], ru
         for extra in price_items[1:]:
             items.remove(extra)
         x1, y1, x2, y2 = [float(v) for v in price_item["box"]]
-        if (x2 - x1) < 0.26:  # 가격 숫자가 좁아 0이 빠지거나 두 줄로 쪼개지지 않게 최소 너비 보장
-            cx = min(max((x1 + x2) / 2.0, 0.17), 0.83)
-            price_item["box"] = [round(cx - 0.13, 3), y1, round(cx + 0.13, 3), y2]
+        min_price_w = 0.20 if (price_item.get("badge") or "").strip().lower() == "circle" else 0.26
+        if (x2 - x1) < min_price_w:  # 가격 숫자가 좁아 0이 빠지거나 두 줄로 쪼개지지 않게 최소 너비 보장
+            half = min_price_w / 2.0
+            cx = min(max((x1 + x2) / 2.0, half + 0.04), 0.96 - half)
+            price_item["box"] = [round(cx - half, 3), y1, round(cx + half, 3), y2]
     return items
 
 
@@ -273,7 +452,7 @@ def _draws_product_divider(item: dict) -> bool:
     role = item.get("role", "headline")
     badge = (item.get("badge") or "none").strip().lower()
     divider = (item.get("divider") or "none").strip().lower()
-    return role == "product" and badge not in ("pill", "ribbon", "outline") and divider in ("underline", "left_bar")
+    return role == "product" and badge not in ("pill", "ribbon", "outline", "circle") and divider in ("underline", "left_bar")
 
 
 def _local_contrast_gaps(patch: np.ndarray, fg_luma: float) -> tuple[float, float]:
@@ -289,7 +468,7 @@ def _local_contrast_gaps(patch: np.ndarray, fg_luma: float) -> tuple[float, floa
 
 
 def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Image, list[np.ndarray]]:
-    """정해진 자리·정렬·2D 그래픽 배지(pill/ribbon/outline)에 맞는 한글 밑그림을 투명 층으로 그립니다."""
+    """정해진 자리·정렬·2D 그래픽 배지(pill/ribbon/outline/circle)에 맞는 한글 밑그림을 투명 층으로 그립니다."""
     width, height = plate.size
     plate_arr = np.asarray(plate.convert("RGB"), dtype=np.float32)
     plate_luma = 0.299 * plate_arr[..., 0] + 0.587 * plate_arr[..., 1] + 0.114 * plate_arr[..., 2]
@@ -302,8 +481,12 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
         x1, y1, x2, y2 = [float(v) for v in item["box"]]
         bw = max(24, int((x2 - x1) * width))
         bh = max(16, int((y2 - y1) * height))
-        pad_x_ratio = 0.82 if badge in ("pill", "ribbon", "outline") else 0.96
-        pad_y_ratio = 0.68 if badge in ("pill", "ribbon", "outline") else 0.92
+        if badge == "circle":
+            pad_x_ratio, pad_y_ratio = 0.76, 0.42
+        elif badge in ("pill", "ribbon", "outline"):
+            pad_x_ratio, pad_y_ratio = 0.82, 0.68
+        else:
+            pad_x_ratio, pad_y_ratio = 0.96, 0.92
         font_key = item.get("font", "do_hyeon")
         lo, hi, best = 12, min(bh * 2, 260), 24
         while lo <= hi:
@@ -318,14 +501,21 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
         rgba = _hex_to_rgba(item.get("color", "#FFFFFF"))
         fg_luma = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
 
-        pad_x = max(16, round(best * 0.48)) if badge in ("pill", "ribbon", "outline") else max(12, round(28 * width / 1024))
-        pad_y = max(10, round(best * 0.28)) if badge in ("pill", "ribbon", "outline") else max(12, round(28 * width / 1024))
         extra = 4
-        stamp_w, stamp_h = tw + (pad_x + extra) * 2, th + (pad_y + extra) * 2
+        if badge == "circle":
+            diam = max(tw + max(28, round(best * 0.72)), th + max(28, round(best * 0.72)))
+            diam = min(diam, max(tw + 20, min(bw + 24, int(min(width, height) * 0.28))))
+            stamp_w = stamp_h = diam + extra * 2
+            tx = (stamp_w - tw) // 2
+            ty = (stamp_h - th) // 2
+        else:
+            pad_x = max(16, round(best * 0.48)) if badge in ("pill", "ribbon", "outline") else max(12, round(28 * width / 1024))
+            pad_y = max(10, round(best * 0.28)) if badge in ("pill", "ribbon", "outline") else max(12, round(28 * width / 1024))
+            stamp_w, stamp_h = tw + (pad_x + extra) * 2, th + (pad_y + extra) * 2
+            tx, ty = pad_x + extra, pad_y + extra
         stamp = Image.new("RGBA", (stamp_w, stamp_h), (0, 0, 0, 0))
         text_only = Image.new("RGBA", (stamp_w, stamp_h), (0, 0, 0, 0))
         draw_stamp = ImageDraw.Draw(stamp)
-        tx, ty = pad_x + extra, pad_y + extra
 
         align = (item.get("align") or "center").strip().lower()
         cy = int(((y1 + y2) / 2.0) * height)
@@ -345,9 +535,13 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
         text_patch = plate_luma[gy1:gy2, gx1:gx2]
 
         bg_rgba = None
-        if badge in ("pill", "ribbon"):
+        if badge in ("pill", "ribbon", "circle"):
             bg_hex = item.get("bg_color") or ("#22201E" if fg_luma >= 128 else "#FAF4E8")
             bg_rgba = _hex_to_rgba(bg_hex)
+            pill_luma = 0.299 * bg_rgba[0] + 0.587 * bg_rgba[1] + 0.114 * bg_rgba[2]
+            if abs(fg_luma - pill_luma) < 75:
+                rgba = (255, 249, 238, 255) if pill_luma < 128 else (28, 24, 22, 255)
+                fg_luma = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
 
         unit_fill = None
         if role == "price" and item.get("accent_color"):
@@ -368,7 +562,11 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
                 if u_mean_gap >= 70 and u_worst_gap >= 45:
                     unit_fill = cand_rgba
 
-        if badge in ("pill", "ribbon"):
+        if badge == "circle":
+            rect = [extra, extra, stamp_w - extra - 1, stamp_h - extra - 1]
+            draw_stamp.ellipse(rect, fill=bg_rgba)
+            _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, unit_fill=unit_fill)
+        elif badge in ("pill", "ribbon"):
             rect = [extra, extra, stamp_w - extra - 1, stamp_h - extra - 1]
             radius = (stamp_h - extra * 2) // 2 if badge == "pill" else max(3, round(5 * width / 1024))
             draw_stamp.rounded_rectangle(rect, radius=radius, fill=bg_rgba)
@@ -383,6 +581,11 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
             _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, unit_fill=unit_fill)
         else:
             t_mean_gap, t_worst_gap = _local_contrast_gaps(text_patch, fg_luma)
+            if t_mean_gap < 48:
+                bg_mean = float(text_patch.mean())
+                rgba = (255, 249, 238, 255) if bg_mean < 128 else (28, 24, 22, 255)
+                fg_luma = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
+                t_mean_gap, t_worst_gap = _local_contrast_gaps(text_patch, fg_luma)
             if t_mean_gap < 70:
                 stroke_w = max(2, round(4 * width / 1024))
             elif t_worst_gap < 35:
@@ -508,13 +711,147 @@ def _hex_luma(value: str) -> float:
     return 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
 
 
+def _ensure_headline_presence(headline_boxes: list[dict], support_boxes: list[dict]) -> list[dict]:
+    """얕고 넓은 2줄 제목 상자(예: 높이 0.14)가 세로 병목으로 축소되지 않게 빈 수직 여백으로 확장합니다."""
+    if not headline_boxes:
+        return []
+    out = [dict(item, box=[float(v) for v in item["box"]]) for item in headline_boxes]
+    ux1 = min(item["box"][0] for item in out)
+    uy1 = min(item["box"][1] for item in out)
+    ux2 = max(item["box"][2] for item in out)
+    uy2 = max(item["box"][3] for item in out)
+    cur_h = uy2 - uy1
+    min_h = 0.23 if len(out) >= 2 else 0.13
+    if cur_h >= min_h:
+        return out
+
+    # 같은 가로 대역에 놓인 위/아래 보조 문구와 겹치지 않는 최대 수직 확장 한계 계산
+    top_limit, bot_limit = 0.04, 0.96
+    gap = 0.018
+    for sb in support_boxes:
+        sx1, sy1, sx2, sy2 = [float(v) for v in sb["box"]]
+        if min(ux2, sx2) > max(ux1, sx1):
+            if sy2 <= uy1 + 0.02:
+                top_limit = max(top_limit, sy2 + gap)
+            elif sy1 >= uy2 - 0.02:
+                bot_limit = min(bot_limit, sy1 - gap)
+    avail_h = bot_limit - top_limit
+    if avail_h <= cur_h + 0.005:
+        return out
+
+    target_h = min(min_h, avail_h)
+    need = target_h - cur_h
+    cy = 0.5 * (uy1 + uy2)
+    # 상단 제목은 아래로, 하단 제목은 위로 여유 있게 확장
+    if cy < 0.45:
+        ny1 = max(top_limit, uy1 - need * 0.25)
+        ny2 = min(bot_limit, ny1 + target_h)
+        ny1 = max(top_limit, ny2 - target_h)
+    elif cy > 0.55:
+        ny2 = min(bot_limit, uy2 + need * 0.25)
+        ny1 = max(top_limit, ny2 - target_h)
+        ny2 = min(bot_limit, ny1 + target_h)
+    else:
+        ny1 = max(top_limit, cy - target_h / 2.0)
+        ny2 = min(bot_limit, ny1 + target_h)
+        ny1 = max(top_limit, ny2 - target_h)
+
+    step = (ny2 - ny1) / len(out)
+    for idx, item in enumerate(out):
+        bx1, _, bx2, _ = item["box"]
+        item["box"] = [round(bx1, 4), round(ny1 + idx * step, 4), round(bx2, 4), round(ny1 + (idx + 1) * step, 4)]
+    return out
+
+
+def _rescue_headline_plate_contrast(plate: Image.Image, headline_boxes: list[dict],
+                                    subject_mask: np.ndarray | None = None) -> list[dict]:
+    """무외곽선 제목 글자 색이 실제 배경(plate) 밝기와 너무 비슷해 묻히는 경우 고대비 잉크로 보정합니다."""
+    if not headline_boxes:
+        return []
+    width, height = plate.size
+    arr = np.asarray(plate.convert("RGB"), dtype=np.float32)
+    luma = 0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]
+    subj = None
+    if subject_mask is not None:
+        subj = np.asarray(subject_mask, dtype=bool)
+        if subj.shape != (height, width):
+            subj = np.asarray(Image.fromarray(subj.astype(np.uint8) * 255).resize((width, height), Image.Resampling.NEAREST)) > 127
+
+    out: list[dict] = []
+    for item in headline_boxes:
+        copy_item = dict(item)
+        if copy_item.get("outline_color"):
+            out.append(copy_item)
+            continue
+        x1, y1, x2, y2 = [float(v) for v in copy_item["box"]]
+        px1, py1 = max(0, int(x1 * width)), max(0, int(y1 * height))
+        px2, py2 = min(width, max(px1 + 1, int(x2 * width))), min(height, max(py1 + 1, int(y2 * height)))
+        patch = luma[py1:py2, px1:px2]
+        if subj is not None:
+            calm = ~subj[py1:py2, px1:px2]
+            if calm.sum() >= 32:
+                patch = patch[calm]
+        bg_mean = float(patch.mean())
+        fg_luma = _hex_luma(copy_item.get("color", "#FFFFFF"))
+        if abs(fg_luma - bg_mean) < 42.0:
+            copy_item["color"] = "#FFF9EE" if bg_mean < 128.0 else "#1E1A18"
+            copy_item["contrast_rescued"] = True
+        out.append(copy_item)
+    return out
+
+
+def _choose_blueprint_bg(headline_boxes: list[dict]) -> tuple[list[dict], bool]:
+    """다색/아웃라인 제목의 모든 줄이 순수 검정/흰색 바탕 추출(extract_headline_bw)에서 사라지지 않게 극성을 보장합니다."""
+    if not headline_boxes:
+        return [], True
+    out = [dict(item) for item in headline_boxes]
+
+    def _sig_black(hex_c: str) -> int:
+        r, g, b, _ = _hex_to_rgba(hex_c)
+        return max(r, g, b)
+
+    def _sig_white(hex_c: str) -> int:
+        r, g, b, _ = _hex_to_rgba(hex_c)
+        return max(255 - r, 255 - g, 255 - b)
+
+    all_colors: list[str] = []
+    for item in out:
+        all_colors.append(item.get("color", "#FFFFFF"))
+        if item.get("outline_color"):
+            all_colors.append(item["outline_color"])
+
+    min_black = min(_sig_black(c) for c in all_colors)
+    min_white = min(_sig_white(c) for c in all_colors)
+    bg_is_black = min_black >= min_white
+
+    # 선택된 캔버스에서 신호가 약한(< 95) 줄 색/외곽선이 있으면 안전 극성으로 보정
+    for item in out:
+        col = item.get("color", "#FFFFFF" if bg_is_black else "#1E1A18")
+        sig = _sig_black(col) if bg_is_black else _sig_white(col)
+        if sig < 95:
+            if item.get("outline_color") and not bg_is_black:
+                item["color"] = "#FFE55C"  # 흰 캔버스에서 어두운 외곽선과 함께 선명히 추출되는 밝은 옐로우 필
+            else:
+                item["color"] = "#FFF6D6" if bg_is_black else "#241D1A"
+        out_c = item.get("outline_color")
+        if out_c:
+            osig = _sig_black(out_c) if bg_is_black else _sig_white(out_c)
+            if osig < 95:
+                if bg_is_black:
+                    item["outline_color"] = None
+                else:
+                    item["outline_color"] = "#1E1815"
+    return out, bg_is_black
+
+
 def render_headline_blueprint(headline_boxes: list[dict], size: tuple[int, int], bg_is_black: bool,
-                              gap_ratio: float = 0.14) -> tuple[Image.Image, dict]:
+                              gap_ratio: float = 0.14,
+                              target_aspect: float | None = None) -> tuple[Image.Image, dict]:
     """히어로 제목 1~2줄을 순수 검정(#000000) 또는 순수 흰색(#FFFFFF) 중앙에 중립 뼈대 밑그림으로 크게 그립니다.
 
-    각 줄의 기획 color와 align을 개별 보존하며, 다획 자모(예: ㅌ) 가독성과 스타일 변형 여지를 함께 확보하기 위해
-    중간 굵기 중립 고딕(pretendard_medium)과 넉넉한 중앙 영역(0.86x0.56)을 씁니다.
-    (참고: 현재 파이프라인과 시험 조건에서 복합 겹받침 ㄺ 등이 여전히 왜곡될 수 있어 별도 OCR 검사와 병행합니다.)
+    target_aspect(배치 대상 통합 제목 상자의 가로/세로 비)에 맞춰 줄간격과 최대 폭·높이를 조정해
+    넓고 얕은 2줄 상자에서도 불필요한 축소(scale 병목)를 줄이며, outline_color가 지정된 경우
+    선명한 플랫 2D 외곽선을 함께 그려 팝 스티커 보이스를 보존합니다.
     """
     width, height = size
     bg_rgb = (0, 0, 0) if bg_is_black else (255, 255, 255)
@@ -524,17 +861,26 @@ def render_headline_blueprint(headline_boxes: list[dict], size: tuple[int, int],
     font_key = "pretendard_medium"
     lines = [item["text"] for item in headline_boxes]
     colors = [_hex_to_rgba(item.get("color", "#FFFFFF" if bg_is_black else "#1C1A18")) for item in headline_boxes]
+    outlines = [_hex_to_rgba(item["outline_color"]) if item.get("outline_color") else None for item in headline_boxes]
     aligns = [(item.get("align") or "center").strip().lower() for item in headline_boxes]
 
-    max_w = max(24, int(width * 0.86))
-    max_h = max(16, int(height * 0.56))
+    eff_gap = gap_ratio
+    max_w_ratio, max_h_ratio = 0.86, 0.56
+    if target_aspect is not None and target_aspect > 0:
+        if len(lines) >= 2 and target_aspect >= 2.8:
+            eff_gap = min(gap_ratio, 0.08)
+            max_w_ratio = 0.90
+        elif target_aspect <= 1.8:
+            max_h_ratio = 0.68
+    max_w = max(24, int(width * max_w_ratio))
+    max_h = max(16, int(height * max_h_ratio))
 
-    lo, hi, best = 12, min(260, max(24, height // 2)), 24
+    lo, hi, best = 12, min(280, max(24, height // 2)), 24
     while lo <= hi:
         mid = (lo + hi) // 2
         dims = [_measure_styled_text(text, font_key, mid, "headline")[:2] for text in lines]
         tot_w = max(tw for tw, _ in dims)
-        line_gap = round(mid * gap_ratio) if len(lines) > 1 else 0
+        line_gap = round(mid * eff_gap) if len(lines) > 1 else 0
         tot_h = sum(th for _, th in dims) + line_gap * (len(lines) - 1)
         if tot_w <= max_w and tot_h <= max_h:
             best = mid
@@ -544,26 +890,29 @@ def render_headline_blueprint(headline_boxes: list[dict], size: tuple[int, int],
 
     measured = [_measure_styled_text(text, font_key, best, "headline") for text in lines]
     tot_w = max(tw for tw, _, _ in measured)
-    line_gap = round(best * gap_ratio) if len(lines) > 1 else 0
+    line_gap = round(best * eff_gap) if len(lines) > 1 else 0
     tot_h = sum(th for _, th, _ in measured) + line_gap * (len(lines) - 1)
 
     x_left = (width - tot_w) // 2
     y_cur = (height - tot_h) // 2
-    for text, (tw, th, info), fill, align in zip(lines, measured, colors, aligns):
+    for text, (tw, th, info), fill, outline_fill, align in zip(lines, measured, colors, outlines, aligns):
         if align == "left":
             x = x_left
         elif align == "right":
             x = x_left + (tot_w - tw)
         else:
             x = (width - tw) // 2
-        _draw_styled_text(draw, x, y_cur, text, info, fill)
+        sw = max(4, round(best * 0.075)) if outline_fill is not None else 0
+        _draw_styled_text(draw, x, y_cur, text, info, fill, stroke_w=sw, stroke_fill=outline_fill)
         y_cur += th + line_gap
 
     return canvas.convert("RGB"), {
         "blueprint_font": font_key,
         "bg_rgb": list(bg_rgb),
         "aligns": aligns,
-        "gap_ratio": gap_ratio,
+        "gap_ratio": eff_gap,
+        "target_aspect": round(target_aspect, 3) if target_aspect else None,
+        "has_outline": any(o is not None for o in outlines),
         "fitted_font_size_px": best,
         "block_wh": [int(tot_w), int(tot_h)],
     }
@@ -989,6 +1338,71 @@ def _compute_subject_mask(mask_model, plate: Image.Image) -> np.ndarray | None:
     return m > 0.5
 
 
+def _position_headline_with_subject(placed_headline: Image.Image, placement_info: dict,
+                                    subject_mask: np.ndarray | None, size: tuple[int, int],
+                                    *, depth_behind_subject: bool = False) -> tuple[Image.Image, dict]:
+    """배치된 제목과 피사체 마스크의 상호작용을 처리합니다.
+
+    - depth_behind_subject=True이고 가벼운 겹침(0.008 < ov <= 0.14)이면 매거진 커버 깊이 레이어링으로
+      피사체 최상단이 제목 앞으로 나오게 알파만 정교하게 마스킹합니다 (plate + text_layer == ad 불변 유지).
+    - 일반 비겹침 모드에서 제목이 주변 소품/그릇과 스치면(ov > 0.025) 수직 ±8% 범위 내 최소 겹침 자리로 보정합니다.
+    """
+    info = dict(placement_info)
+    if subject_mask is None or info.get("empty") or not info.get("placed_xyxy"):
+        return placed_headline, info
+
+    w, h = size
+    subj = np.asarray(subject_mask, dtype=bool)
+    if subj.shape != (h, w):
+        subj = np.asarray(Image.fromarray(subj.astype(np.uint8) * 255).resize((w, h), Image.Resampling.NEAREST)) > 127
+
+    hl_arr = np.asarray(placed_headline, dtype=np.uint8)
+    hl_mask = hl_arr[..., 3] > 32
+    hl_px = int(hl_mask.sum())
+    if hl_px <= 0:
+        return placed_headline, info
+
+    orig_ov = float((hl_mask & subj).sum()) / hl_px
+    info["headline_subject_ov"] = round(orig_ov, 4)
+    info["depth_behind_applied"] = False
+    info["headline_nudged_dy_px"] = 0
+
+    if depth_behind_subject and 0.008 < orig_ov <= 0.14:
+        fg_soft = np.asarray(
+            Image.fromarray(subj.astype(np.uint8) * 255, "L").filter(ImageFilter.GaussianBlur(1.0)),
+            dtype=np.float32,
+        ) / 255.0
+        out_arr = hl_arr.copy()
+        out_arr[..., 3] = np.rint(out_arr[..., 3].astype(np.float32) * (1.0 - fg_soft)).astype(np.uint8)
+        info["depth_behind_applied"] = True
+        return Image.fromarray(out_arr, "RGBA"), info
+
+    if not depth_behind_subject and orig_ov > 0.025:
+        px1, py1, px2, py2 = info["placed_xyxy"]
+        crop = placed_headline.crop((px1, py1, px2, py2))
+        crop_mask = np.asarray(crop.getchannel("A"), dtype=np.uint8) > 32
+        ch, cw = crop_mask.shape
+        min_y, max_y = int(0.03 * h), int(0.97 * h) - ch
+        best_dy, best_ov = 0, orig_ov
+        max_shift = max(8, round(0.08 * h))
+        step = max(4, round(0.01 * h))
+        for dy in range(-max_shift, max_shift + 1, step):
+            ny1 = py1 + dy
+            if ny1 < min_y or ny1 > max_y:
+                continue
+            ov = float((crop_mask & subj[ny1:ny1 + ch, px1:px1 + cw]).sum()) / hl_px
+            if ov < best_ov - 0.004 or (abs(ov - best_ov) <= 0.002 and abs(dy) < abs(best_dy)):
+                best_ov, best_dy = ov, dy
+        if best_dy != 0 and best_ov < orig_ov - 0.008:
+            shifted = Image.new("RGBA", size, (0, 0, 0, 0))
+            shifted.alpha_composite(crop, (px1, py1 + best_dy))
+            info["placed_xyxy"] = [px1, py1 + best_dy, px2, py2 + best_dy]
+            info["headline_nudged_dy_px"] = best_dy
+            info["headline_subject_ov_after"] = round(best_ov, 4)
+            return shifted, info
+    return placed_headline, info
+
+
 def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], size: tuple[int, int], settings: dict,
                 folder: Path, *, mask_model=None) -> bool:
     rule, generation = settings["poster"], settings["generation"]
@@ -1000,14 +1414,25 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     plate_subject_mask = _compute_subject_mask(mask_model, plate)
     boxes = plan_guide_boxes(ai, plate, concept, texts, rule)
     fallback_roles = sorted({item["role"] for item in boxes if item.get("fallback")})
-    headline_boxes = [item for item in boxes if item.get("role") == "headline"]
+    raw_headline_boxes = [item for item in boxes if item.get("role") == "headline"]
     support_boxes = [item for item in boxes if item.get("role") != "headline"]
 
-    mean_hl_luma = float(np.mean([_hex_luma(item.get("color", "#FFFFFF")) for item in headline_boxes])) if headline_boxes else 255.0
-    bg_is_black = mean_hl_luma >= 128.0
+    headline_boxes = _ensure_headline_presence(raw_headline_boxes, support_boxes)
+    headline_boxes = _rescue_headline_plate_contrast(plate, headline_boxes, plate_subject_mask)
+    headline_boxes, bg_is_black = _choose_blueprint_bg(headline_boxes)
     bg_name = "black" if bg_is_black else "white"
 
-    blueprint, blueprint_geom = render_headline_blueprint(headline_boxes, size, bg_is_black)
+    target_aspect = None
+    if headline_boxes:
+        ux1 = min(float(item["box"][0]) for item in headline_boxes) * size[0]
+        uy1 = min(float(item["box"][1]) for item in headline_boxes) * size[1]
+        ux2 = max(float(item["box"][2]) for item in headline_boxes) * size[0]
+        uy2 = max(float(item["box"][3]) for item in headline_boxes) * size[1]
+        target_aspect = max(0.5, (ux2 - ux1) / max(1.0, uy2 - uy1))
+
+    blueprint, blueprint_geom = render_headline_blueprint(
+        headline_boxes, size, bg_is_black, target_aspect=target_aspect,
+    )
     fallback_style = concept.get("lettering", "")
     lines_formatted = "\n".join(f'  Line {i + 1}: "{item["text"]}"' for i, item in enumerate(headline_boxes))
     headline_prompt = rule["headline_block_prompt"].format(
@@ -1015,6 +1440,8 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         lines_formatted=lines_formatted,
         bg_name=bg_name,
     )
+    axes = concept.get("creative_axes") if isinstance(concept.get("creative_axes"), dict) else {}
+    depth_behind_subject = bool(axes.get("depth_behind_subject"))
 
     folder.mkdir(parents=True, exist_ok=True)
     input_photo_sha256 = hashlib.sha256(photo.convert("RGB").tobytes()).hexdigest()
@@ -1034,6 +1461,10 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         noop_guide, guide_diff_max = is_exact_noop(blueprint, raw)
         raw_alpha, ext_meta = extract_headline_bw(raw, bg_is_black=bg_is_black)
         placed_headline, placement_info = place_headline_block(raw_alpha, headline_boxes, size)
+        placed_headline, placement_info = _position_headline_with_subject(
+            placed_headline, placement_info, plate_subject_mask, size,
+            depth_behind_subject=depth_behind_subject,
+        )
         last_placement = placement_info
 
         adj_support_boxes, overlap_unresolved = _resolve_support_overlaps(
@@ -1147,7 +1578,8 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
          "seed": used_seed, "steps": steps, "ok": ok, "status": "ok" if ok else "failed",
          "plate_clean": plate_clean, "plate_lettering": plate_lettering, "plate_tries": plate_tries,
          "text_ok": wrong is None, "style_verified": False, "fallback_roles": fallback_roles,
-         "misreads": misreads, "attempts": attempts, "boxes": boxes},
+         "misreads": misreads, "attempts": attempts, "boxes": boxes,
+         "headline_boxes_effective": headline_boxes},
         ensure_ascii=False, indent=2), encoding="utf-8")
     return ok
 
@@ -1163,6 +1595,7 @@ def main() -> None:
     parser.add_argument("items", type=Path, help="파일명, 장면 한 줄, 상품 정보를 담은 JSON (scene_ad와 같은 형식)")
     parser.add_argument("photos", type=Path, help="제품 사진 폴더")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--diversity-seed", type=int, default=0, help="조합 디자인 축 샘플링 시드 (바꾸면 새로운 갈래 탐색)")
     args = parser.parse_args()
     settings = load_settings()
     size = (settings["canvas"]["width"], settings["canvas"]["height"])
@@ -1178,7 +1611,9 @@ def main() -> None:
         if not (folder / "plan.json").is_file():
             try:
                 brief = plan_copy(ai, photo, item["fields"], item.get("idea", ""))
-                plan = {"brief": brief, "concepts": plan_concepts(ai, photo, item["fields"], brief, settings["poster"])}
+                plan = {"brief": brief, "concepts": plan_concepts(
+                    ai, photo, item["fields"], brief, settings["poster"], diversity_seed=args.diversity_seed,
+                )}
             except ValueError as error:  # 한 상품이 실패해도 나머지 상품은 만듭니다
                 print(f"실패 {folder.name}: {error}", flush=True)
                 continue

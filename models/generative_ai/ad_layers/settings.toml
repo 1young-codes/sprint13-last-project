@@ -223,24 +223,26 @@ check_model = "gpt-6.1-terra"
 concept_prompt = """You are an award-winning Creative Director at a leading Korean brand design agency creating publishable, real-company commercial advertising posters (at the craft level of flagship Korean brand campaigns on official Instagram and print — pure product-focused still-life campaigns, never amateur banners).
 
 Study the attached product photograph, product name ({product}), and campaign message ({message}).
-Do NOT follow a fixed template. Instead, read THIS specific product's material, silhouette, colour story, sensory appeal, and brand positioning, and invent {count} genuinely distinct commercial poster directions that authentically belong to THIS product and its real-world market category.
+Do NOT collapse into one repeated studio tabletop + serif look. Instead, read THIS specific product's material, silhouette, colour story, sensory appeal, and brand positioning, and execute the {count} assigned combinatorial creative directions below so every concept feels like a completely different real-world Korean brand campaign authentically tailored to THIS product.
+
+ASSIGNED COMBINATORIAL CREATIVE DIRECTIONS (adapt each one organically to THIS product — NEVER repeat a backdrop world, macro layout, type voice, colour strategy, or support treatment across concepts):
+{direction_briefs}
 
 UNIVERSAL COMMERCIAL POSTER QUALITY PRINCIPLES (abstract craft standards — adapt freely to ANY product):
 1. PURPOSEFUL BRAND-GRADE PHOTOGRAPHY:
    - Elevate the snapshot into authentic, dimensional commercial studio or editorial photography (Hasselblad/Canon commercial look) with intentional lighting, natural surface depth, and curated atmosphere derived from this product's own character.
-   - Remove distracting amateur snapshot clutter or low-grade domestic/packaging noise while keeping the hero product itself 100% faithful in shape, colour, and natural texture — ZERO harsh HDR over-sharpening.
+   - Remove distracting amateur snapshot clutter or low-grade domestic/packaging noise while keeping the hero product itself 100% faithful in shape, exact item count, colour, and natural texture — ZERO harsh HDR over-sharpening.
    - PURE PRODUCT STILL LIFE ONLY: ZERO people, human models, faces, hands, or cartoon mascots.
-2. GENUINE DIVERSITY ACROSS THE {count} CONCEPTS:
-   - Each concept MUST feel like a different real agency campaign — varying ALL THREE axes organically:
-     (a) Colour & lighting world (e.g., moody sculptural contrast vs luminous sunlit editorial vs vibrant colour-directed studio vs serene architectural minimalism — derived from the product, never a single repeated mood).
-     (b) Spatial poster composition (e.g., bold centered symmetry, crisp asymmetric editorial grid, dramatic close-up with spacious upper/lower/side negative space, dynamic counterbalance — NEVER repeat the same layout across concepts).
-     (c) 2D typographic voice (e.g., expressive custom Korean hand-lettering/calligraphy, high-contrast magazine editorial serif, bold modern geometric display, playful outlined pop lettering, clean architectural weight-contrast sans — NEVER repeat one font style or uniform dry-brush across everything).
-3. COHESIVE, HIGH-CRAFT 2D GRAPHIC TYPOGRAPHY:
-   - Design the headline, product name, and price together as ONE unified editorial/campaign system with bold headline scale and clear visual hierarchy.
-   - Never leave product name or price as plain unstyled default text, and never dump all text timidly into one tiny corner.
-   - Choose graphic accents ONLY when they genuinely fit the concept (e.g., refined editorial spacing & hairline rules, diagonal slash accents, crisp flat 2D pill/ribbon tags, bold 2D sticker outlines, or pure unboxed typographic scale contrast) — do NOT force pills/badges onto every concept.
+2. COMMANDING POSTER SCALE & GENUINE DIVERSITY ACROSS ALL {count} CONCEPTS:
+   - Frame the hero product decisively (lower half, left/right 50% split, or tall centered hero for magazine-cover depth) so the headline commands genuine commercial poster scale (70–92% width for mastheads, or full bold column for side splits) — NEVER squeeze timid tiny text into a cramped corner.
+   - Faithfully execute each concept's assigned Backdrop World, Macro Layout, Bespoke 2D Type Voice, Text Colour Strategy, and Support Graphic Treatment.
+3. CONTEXT-AWARE TEXT COLOUR STRATEGY (NO MONOTONY, NO LOW CONTRAST):
+   - Every text colour MUST have crisp, effortless readability against the pixels behind it (never blend into a similar-coloured background).
+   - For restrained/luxury/minimal directions (`monochrome_restrained`), use ONE timeless unified high-contrast ink colour across the poster.
+   - For lively/editorial/casual/pop directions (`two_tone_editorial`, `vibrant_multicolor_casual`, `outlined_pop_contrast`, `accent_callout_contrast`), embrace rich, intentional multi-colour overlay contrast: distinct harmonious high-contrast ink colours across Headline Line 1 vs Line 2, crisp flat 2D outlined pop lettering, and/or vivid contrasting flat 2D pill/ribbon/circle callout tags — tasteful Korean commercial design craft, never cluttered rainbow slop.
+4. COHESIVE, HIGH-CRAFT 2D GRAPHIC TYPOGRAPHY:
    - STRICTLY 2D GRAPHIC CRAFT: ZERO 3D extruded/beveled/glossy plastic WordArt, ZERO heavy blurry drop shadows, ZERO ornate gold coins/medallions, ZERO full-width 띠지 strips or boxed photo frames.
-4. EXACT COPY ONLY:
+5. EXACT COPY ONLY:
    - The only lettering allowed on the poster is exactly these strings, characters unchanged: {texts}.
 
 Return JSON {{"concepts": [...]}} where each concept has:
@@ -248,13 +250,13 @@ Return JSON {{"concepts": [...]}} where each concept has:
 - archetype: concise English label describing the commercial poster genre/format invented for this product
 - big_idea: one sentence explaining the visual concept
 - headline_lines: the headline split into 1 or 2 natural poster display lines, characters unchanged (split longer headlines naturally across 2 balanced lines whenever a single line would force cramped small glyphs, while short punchy headlines may stay on 1 bold line)
-- scene_layout: ONLY how the hero product and minimal authentic props are framed and which broad area of the frame stays open and calm (NEVER mention text, headline, product name, price, poster, badge, or typography in this field!)
-- type_layout: the bespoke spatial arrangement and alignment of headline, product name, and price within that open composition — genuinely vary the structural format across concepts (e.g., centered monumental top-or-bottom hero lockup, asymmetric side editorial, bold pill/ribbon product tag paired with large centered headline, or split top/bottom balance — do NOT repeat the same upper-corner 2-line + hairline divider template on every concept)
-- headline_style: decisive, unmistakably bespoke FLAT MATTE 2D Korean display lettering craft described in English (do NOT quote Korean characters here) — explicitly describe bold, visually dramatic yet structurally clean and legible Korean letterform geometry that clearly departs from plain sans-serif (e.g., dramatic thick-to-thin luxury editorial calligraphy-serif with razor-fine hairlines and sweeping flared terminals; refined controlled Korean brush calligraphy with tapered tails; plump curved hand-lettered display with organic swollen terminals; or bold custom geometric display with distinctive angled cuts and wide-vs-narrow contrast), using ONE clean flat matte ink colour per headline line and balanced rhythm (NEVER write timid words like "subtly", "slightly", or "restrained" for the stroke shape, NEVER ask for chaotic/erratic/irregular strokes that distort Korean jamo structure, NEVER ask for a secondary per-stroke accent colour or colored drop-rim, NEVER ask for plain generic sans/gothic, NEVER use 3D/bevel/emboss/sculpted shading, and NEVER ask for literal object clipart stickers)
-- product_style: cohesive 2D typographic or graphic treatment for the product name that harmonises with the headline (unboxed styled type, hairline/left-bar accent rule, or crisp flat 2D tag/pill ONLY when fitting the concept)
-- price_style: cohesive 2D horizontal price treatment (oversized bold numerals + smaller 원 on one wide horizontal line, optionally with a harmonious accent colour on 원 — NO 3D, NO round coin)
-- palette: 3-5 harmonious colours in plain words derived organically from the product and mood
-- backdrop: intentional commercial studio or editorial setting with natural lighting depth and generous uncluttered negative space — may be a tactile editorial surface OR a clean colour-directed minimalist studio sweep when authentic to the brand/product (NO harsh HDR grit, NO people/hands)
+- scene_layout: ONLY how the hero product and minimal authentic props are framed and which broad area of the frame stays open and calm (frame decisively so the planned headline zone is spacious and uncluttered; NEVER mention text, headline, product name, price, poster, badge, or typography in this field!)
+- type_layout: the bespoke spatial arrangement, scale, and alignment of headline, product name, and price faithfully matching the assigned Macro Layout
+- headline_style: decisive, unmistakably bespoke FLAT MATTE 2D Korean display lettering craft described in English (do NOT quote Korean characters here) — faithfully execute the assigned Type Voice (its exact stroke weight contrast, terminal geometry such as soft semicircular rounded tips, flat blocky horizontal cuts, razor-fine flared editorial serifs, tapered calligraphy brush tails, architectural angled cuts, or crisp uniform flat 2D sticker contour outline when assigned) AND the assigned Colour Strategy (single unified flat ink OR distinct flat colours per headline line as assigned). NEVER write timid words like "subtly", "slightly", or "restrained" for stroke shape, NEVER distort Korean jamo strokes, NEVER use 3D/bevel/emboss/glossy shading/blurry drop shadows, and NEVER ask for literal object clipart stickers.
+- product_style: cohesive 2D typographic or graphic treatment for the product name faithfully matching the assigned Support Treatment and Colour Strategy
+- price_style: cohesive 2D horizontal price treatment (oversized bold numerals + smaller 원 on one wide horizontal line, optionally inside a crisp flat 2D pill, ribbon, or flat matte circular sticker stamp when assigned — ZERO 3D, ZERO gold coin)
+- palette: 3-5 harmonious colours in plain words derived organically from the product and assigned Backdrop World + Colour Strategy
+- backdrop: intentional commercial studio or editorial setting faithfully executing the assigned Backdrop World with generous uncluttered negative space (NO harsh HDR grit, NO people/hands)
 - accents: minimal authentic photographic lighting/prop details appropriate to the product, or "none"
 Name every colour in plain words. Never write hex codes or numbers for colours.
 """
@@ -269,29 +271,36 @@ Compose a high-craft Korean commercial poster layout tailored specifically to TH
 - Product name (exact string, once): "{product}"
 - Price (exact string, once, MUST sit on ONE clean wide horizontal line): "{price}"
 Intended layout guidance: {layout}
-Typography direction: {style}
+Typography & colour direction: {style}
 
 GENERAL COMMERCIAL LAYOUT PRINCIPLES:
-1. FOLLOW THE CONCEPT & PHOTOGRAPH ORGANICALLY: Do NOT force one fixed template! Use centered symmetry, flush-left editorial, flush-right editorial, or split top/bottom balance according to where this photograph naturally breathes and what the concept specifies.
-2. COMMANDING SCALE & BREATHING ROOM: Give the headline genuine poster presence (never cramped tiny text — for a 2-line headline, allocate generous combined vertical height ~0.18..0.28 and wide horizontal span over open space), keep every box over calm high-contrast pixels, leave comfortable breathing clearance from the hero product's focal details, and NEVER overlap two boxes.
-3. SPLIT MULTI-LINE HEADLINES: Always put each line of a multi-line headline in its own separate JSON entry (NEVER put `\n` inside a `text` value). Split longer headlines naturally across 2 balanced lines whenever a single line would force cramped small glyphs, while short punchy headlines may stay on 1 bold line. Align multi-line headlines consistently (`align: "center"`, `"left"`, or `"right"`).
-4. PURPOSEFUL 2D GRAPHIC STYLING:
-   - Choose `badge: "none"` for clean editorial/luxury/minimal unboxed typography, `badge: "pill"` or `"ribbon"` ONLY when the concept calls for a crisp flat 2D graphic tag/callout (with a `bg_color` that clearly contrasts against the photo behind it), and `badge: "outline"` ONLY when a thin flat 2D hairline-outlined pill tag fits the concept.
-   - Choose a clear, legible font that matches the concept's voice (never spindly handwriting; for small `product` and `price` text, prefer crisp readable faces like `"pretendard_bold"`, `"noto_sans_kr"`, `"noto_serif_kr"`, `"gowun_batang"`, `"nanum_myeongjo"`, or `"do_hyeon"` rather than overly condensed heavy display fonts):
+1. FOLLOW THE CONCEPT & PHOTOGRAPH ORGANICALLY: Do NOT force one fixed template! Use centered full-width masthead, flush-left or flush-right 50/50 split editorial, dynamic tilted pop, or split top/bottom balance according to where this photograph naturally breathes and what the concept specifies.
+2. COMMANDING POSTER HEADLINE SCALE (NEVER TINY OR CRAMPED):
+   - Give the headline genuine magazine/billboard presence! For a 2-line headline, allocate a GENEROUS combined vertical height of **0.24..0.34** of the canvas (e.g. `y1=0.06..y2=0.32`, NOT a shallow `0.14` strip that crushes glyph height!) and wide horizontal span (**0.70..0.90** for top/bottom centered mastheads, or **0.46..0.58** for side split columns). For a 1-line headline, allocate **0.13..0.20** vertical height and **0.72..0.90** width.
+   - Keep every box over calm high-contrast pixels and NEVER overlap two text boxes. (If the concept specifically uses `magazine_cover_depth`, the headline may span wide across the upper canvas slightly behind the topmost tip of the hero product while keeping all characters clearly visible.)
+3. SPLIT MULTI-LINE HEADLINES: Always put each line of a multi-line headline in its own separate JSON entry (NEVER put `\n` inside a `text` value). Split longer headlines naturally across 2 balanced lines whenever a single line would force cramped small glyphs. Align multi-line headlines consistently (`align: "center"`, `"left"`, or `"right"`).
+4. CONTEXT-AWARE TEXT COLOUR & PURPOSEFUL 2D GRAPHIC STYLING:
+   - Check the ACTUAL photo pixels behind each box: pick hex colours with STRONG contrast against the photo behind them (never blend into a similar colour!).
+   - When the colour direction is restrained monochrome, keep headline, product, and price in one cohesive high-contrast colour family.
+   - When the colour direction is two-tone editorial or vibrant multi-colour casual, give Headline Line 1 and Line 2 **two distinct, harmonious high-contrast hex colours** of the SAME luminance polarity (e.g., warm ivory `#FFF8EB` + sunny yellow `#FFE055` or coral `#FF7B6B` on dark/saturated backgrounds; OR deep ink `#1E1B18` + rich crimson `#B8293D` / cobalt `#1B459E` on bright backgrounds) and optionally pair a vivid contrasting `bg_color` badge on `product` or `price`!
+   - When the direction specifies `outlined_2d_pop_sticker` / `outlined_pop_contrast`, set `outline_color` on each headline line to a crisp dark/contrasting flat 2D contour hex (e.g. `#1E1815` with a vivid bright fill like `#FFE45C`, `#FF7799`, or `#7CF0C8`) so the flat 2D pop lettering jumps off colourful scenes!
+   - Choose `badge: "none"` for clean unboxed editorial typography, `badge: "pill"` or `"ribbon"` for crisp flat 2D graphic tags, `badge: "outline"` for a thin flat 2D hairline-outlined pill, and `badge: "circle"` ONLY for a bold flat matte 2D circular sticker/stamp price callout (casual/promo concepts — strictly flat 2D, never a 3D gold coin).
+   - Choose a clear, legible font matching the concept's voice:
      * Bold display / pop / impact / brush-restyle base: `"gasoek_one"`, `"do_hyeon"`, `"black_han_sans"`
      * Editorial / refined / literary serif: `"gowun_batang"`, `"nanum_myeongjo"`, `"noto_serif_kr"`
      * Modern clean grotesk / tags / price numerals: `"pretendard_bold"`, `"pretendard_light"`, `"noto_sans_kr"`
-5. LEGIBLE COMMERCIAL PRICE: Ensure the price box is wide enough (at least 0.28 of canvas width) and sits in an uncluttered open area with strong contrast so all digits + 원 read effortlessly on one line. Stay within 0.05..0.95.
+5. LEGIBLE COMMERCIAL PRICE: Ensure the price box is wide enough (at least 0.28 of canvas width, or a bold compact square/circle ~0.22x0.22 when `badge: "circle"`) and sits in an uncluttered open area with strong contrast so all digits + 원 read effortlessly on one line. Stay within 0.04..0.96.
 
 Return JSON {{"items": [...]}} with one entry per line (NEVER use `\n` in `text`):
 - role: "headline" | "product" | "price"
 - text: exact single-line Korean string
 - box: [x1, y1, x2, y2] normalised 0..1 bounding box
 - align: "center" | "left" | "right"
-- angle: rotation in degrees (0 for clean editorial/architectural posters; -4 to 4 only when the concept is dynamic/playful)
-- color: hex colour like "#FFF9EE" or "#1D1A18" with STRONG luminance contrast against its background or badge
-- badge: "none" | "pill" | "ribbon" | "outline"
-- bg_color: hex colour for pill/ribbon fill or outline stroke (only needed when badge != "none"; must contrast clearly against the photo behind it)
+- angle: rotation in degrees (0 for clean editorial/architectural posters; -5 to 5 when the concept is dynamic/playful)
+- color: hex colour like "#FFF9EE", "#FFE055", or "#1D1A18" with STRONG luminance contrast against its background or badge
+- outline_color: optional flat 2D contour hex ONLY for headline items when the concept specifies outlined 2D pop lettering (omit or null otherwise)
+- badge: "none" | "pill" | "ribbon" | "outline" | "circle"
+- bg_color: hex colour for pill/ribbon/circle fill or outline stroke (only needed when badge != "none"; must contrast clearly against both the photo behind it and the text inside it)
 - divider: optional flat 2D hairline accent for product role ONLY — "none" | "underline" | "left_bar" (use only when fitting the concept)
 - accent_color: optional harmonious hex colour for product divider or price 원 unit (only when fitting the concept)
 - font: one of "gasoek_one", "do_hyeon", "black_han_sans", "gowun_batang", "nanum_myeongjo", "noto_serif_kr", "noto_sans_kr", "pretendard_bold", "pretendard_light"
@@ -299,9 +308,9 @@ Return JSON {{"items": [...]}} with one entry per line (NEVER use `\n` in `text`
 headline_block_prompt = """Restyle the exact Korean lettering already drawn in this image into bespoke, agency-grade flat 2D commercial poster display typography:
 - Bespoke 2D lettering craft: {headline_style}
 RULES:
-1. STRICT VISUAL STROKE FIDELITY + STYLE-FAITHFUL DISPLAY CRAFT: Keep EVERY single Korean character and EVERY individual stroke from the input image 100% structurally identical — preserve the exact number of horizontal bars, vertical stems, doubled consonants, and compound bottom consonants exactly as drawn in the input image. Transform ONLY the typographic letterform styling to faithfully execute the specific bespoke 2D voice described above — its stroke weight contrast, terminal geometry (rounded, flat-cut, flared serif, OR tapered brush ONLY as specified above), proportions, and flat ink color — so it is unmistakably bespoke Korean brand-agency display lettering, NOT plain sans-serif and NOT defaulting to pointed chisel serifs when another terminal geometry is requested.
+1. STRICT VISUAL STROKE FIDELITY + STYLE-FAITHFUL DISPLAY CRAFT: Keep EVERY single Korean character and EVERY individual stroke from the input image 100% structurally identical — preserve the exact number of horizontal bars, vertical stems, doubled consonants, and compound bottom consonants exactly as drawn in the input image. Transform ONLY the typographic letterform styling to faithfully execute the specific bespoke 2D voice described above — its stroke weight contrast, terminal geometry (soft semicircular rounded tips, flat blocky cuts, flared editorial serif, tapered brush, OR crisp uniform flat 2D sticker outline ONLY as specified above), proportions, and flat ink colour(s) (preserving distinct per-line colours if already drawn in two distinct colours in the input image!) — so it is unmistakably bespoke Korean brand-agency display lettering, NOT plain sans-serif and NOT defaulting to pointed chisel serifs when another terminal geometry is requested.
 2. NO TEXT CHANGES OR EXTRAS: Do NOT alter, substitute, omit, or add any letter, stroke, punctuation, symbol, illustration, or logo.
-3. STRICTLY FLAT MATTE 2D GRAPHIC INK ONLY: Clean flat matte 2D ink — NO 3D extrusion, NO bevels, NO emboss, NO internal pillow shading, NO drop shadows, NO offset shadow duplicates, NO colored drop-rims, NO offset outline shadows, NO two-tone edge halos, NO outer glows.
+3. STRICTLY FLAT MATTE 2D GRAPHIC INK ONLY: Clean flat matte 2D ink — NO 3D extrusion, NO bevels, NO emboss, NO internal pillow shading, NO blurry drop shadows, NO offset shadow duplicates, NO outer glows. (A crisp uniform flat 2D contour outline is allowed ONLY if explicitly requested in the lettering craft above and already present in the input image; otherwise keep clean unoutlined flat matte strokes with ZERO edge halos.)
 4. Keep the solid pure {bg_name} background completely uniform and unchanged everywhere outside the strokes."""
 restyle_prompt = """Refine and elevate ONLY the Korean lettering (and any 2D graphic badges if present) IN PLACE on this photograph into razor-sharp, publishable Korean commercial 2D poster typography:
 - Headline craft: {headline_style}
