@@ -462,3 +462,18 @@ def test_avoid_subject_mask_nudges_colliding_price_and_keeps_calm_boxes():
     assert report[1]["moved"] is True and report[1]["orig_ov"] > 0.5 and report[1]["new_ov"] == 0.0
     # 가격은 제품명(y=0.835..0.875) 아래의 빈 바닥(y>=0.885)으로 이동해 제품과 제품명 둘 다 피해야 함
     assert nudged[1]["box"][1] >= 0.885
+
+    # 회귀 1 (Codex 독립 반례): 먼저 이동하는 product가 아직 처리 전인 price 자리를 점유해 새 문구 충돌을 만들면 안 됨
+    subj_full = np.ones((256, 256), dtype=bool)
+    subj_full[128:154, 30:226] = False
+    pair = [
+        {"role": "product", "text": "상품명", "box": [0.20, 0.40, 0.80, 0.44], "align": "center"},
+        {"role": "price", "text": "7,800원", "box": [0.20, 0.51, 0.80, 0.59], "align": "center"},
+    ]
+    nudged_pair, _ = poster_ad._avoid_subject_mask(pair, [20, 10, 236, 40], subj_full, (256, 256))
+    assert poster_ad._has_support_overlap(nudged_pair, [20, 10, 236, 40], (256, 256)) is False
+
+    # 회귀 2 (Codex 독립 지적): 실제 렌더되지 않는 badge='pill'의 divider나 price의 divider로는 OCR 예외가 켜지면 안 됨
+    assert poster_ad._draws_product_divider({"role": "product", "badge": "none", "divider": "left_bar"}) is True
+    assert poster_ad._draws_product_divider({"role": "product", "badge": "pill", "divider": "left_bar"}) is False
+    assert poster_ad._draws_product_divider({"role": "price", "badge": "none", "divider": "underline"}) is False

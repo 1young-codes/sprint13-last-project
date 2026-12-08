@@ -268,6 +268,14 @@ def _draw_styled_text(draw: ImageDraw.ImageDraw, x: int, y: int, text: str, info
         draw.text((x - info["left"], y - info["top"]), text, font=info["main_font"], fill=fill, **kwargs)
 
 
+def _draws_product_divider(item: dict) -> bool:
+    """render_guide_layer가 실제로 제품명 장식 구분선(underline/left_bar)을 그리는지 여부를 반환합니다."""
+    role = item.get("role", "headline")
+    badge = (item.get("badge") or "none").strip().lower()
+    divider = (item.get("divider") or "none").strip().lower()
+    return role == "product" and badge not in ("pill", "ribbon", "outline") and divider in ("underline", "left_bar")
+
+
 def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Image, list[np.ndarray]]:
     """정해진 자리·정렬·2D 그래픽 배지(pill/ribbon/outline)에 맞는 한글 밑그림을 투명 층으로 그립니다."""
     width, height = plate.size
@@ -339,7 +347,7 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
             _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, stroke_w=stroke_w,
                               stroke_fill=stroke_fill if stroke_w else None, unit_fill=unit_fill)
             divider = (item.get("divider") or "none").strip().lower()
-            if role == "product" and divider in ("underline", "left_bar"):
+            if _draws_product_divider(item):
                 acc_rgba = _hex_to_rgba(item["accent_color"]) if item.get("accent_color") else rgba
                 rule_t = max(2, round(3 * width / 1024))
                 if divider == "underline":
@@ -707,11 +715,29 @@ def _mask_overlap_ratio(subj_pad: np.ndarray, box: list[float]) -> float:
     return float(subj_pad[y1:y2, x1:x2].mean())
 
 
+def _has_support_overlap(support_boxes: list[dict], placed_xyxy: list[int] | None, size: tuple[int, int]) -> bool:
+    """최종 보조 문구끼리 또는 배치된 제목과 겹침이 남아 있는지 검사합니다."""
+    w, h = size
+    margin_y = max(4.0, round(12 * h / 1024))
+    rects = [(float(b["box"][0]) * w, float(b["box"][1]) * h, float(b["box"][2]) * w, float(b["box"][3]) * h)
+             for b in support_boxes]
+    if placed_xyxy:
+        hrect = tuple(float(v) for v in placed_xyxy)
+        if any(_rects_overlap(r, hrect, margin_y) for r in rects):
+            return True
+    for i in range(len(rects)):
+        for j in range(i + 1, len(rects)):
+            if _rects_overlap(rects[i], rects[j], margin_y):
+                return True
+    return False
+
+
 def _avoid_subject_mask(support_boxes: list[dict], placed_xyxy: list[int] | None,
                         subject_mask: np.ndarray | None, size: tuple[int, int]) -> tuple[list[dict], list[dict]]:
-    """피사체 마스크(예: BiRefNet product_mask)와 실제로 겹치는 보조 문구(제품명·가격)만 가까운 빈자리로 미세 보정합니다.
+    """피사체 마스크(예: BiRefNet product_mask)와 실제로 겹치는 보조 문구(제품명·가격)만 가까운 빈자리로 보정합니다.
 
-    이미 피사체와 안 겹치는(ov <= 0.015) 보조 문구는 원래 기획 배치를 그대로 보존합니다.
+    이미 피사체와 안 겹치는(ov <= 0.015) 보조 문구는 원래 기획 배치를 그대로 보존하며,
+    후보 탐색 시 배치된 제목과 다른 모든 보조 문구의 현재 자리를 예약해 새 문구 충돌을 만들지 않습니다.
     """
     if not support_boxes or subject_mask is None:
         return [dict(item) for item in support_boxes], []
@@ -725,21 +751,23 @@ def _avoid_subject_mask(support_boxes: list[dict], placed_xyxy: list[int] | None
     subj_pad = binary_dilation(subj, iterations=pad_px)
 
     margin_y = max(4.0, round(12 * h / 1024))
-    overlaps = [_mask_overlap_ratio(subj_pad, item["box"]) for item in support_boxes]
-    occupied: list[tuple[float, float, float, float]] = [tuple(float(v) for v in placed_xyxy)] if placed_xyxy else []
-    for item, ov in zip(support_boxes, overlaps):
-        if ov <= 0.015:
-            x1, y1, x2, y2 = [float(v) for v in item["box"]]
-            occupied.append((x1 * w, y1 * h, x2 * w, y2 * h))
+    cur_boxes = [[float(v) for v in item["box"]] for item in support_boxes]
+    overlaps = [_mask_overlap_ratio(subj_pad, b) for b in cur_boxes]
 
     out: list[dict] = []
     report: list[dict] = []
-    for item, orig_ov in zip(support_boxes, overlaps):
+    for idx, (item, orig_ov) in enumerate(zip(support_boxes, overlaps)):
         copy_item = dict(item)
-        x1, y1, x2, y2 = [float(v) for v in item["box"]]
+        x1, y1, x2, y2 = cur_boxes[idx]
         new_box = [x1, y1, x2, y2]
         moved = False
         if orig_ov > 0.015:
+            # 배치된 제목과 다른 모든 보조 문구의 현재 위치를 점유 영역으로 예약해 문구 간 새 충돌 차단
+            occupied: list[tuple[float, float, float, float]] = [tuple(float(v) for v in placed_xyxy)] if placed_xyxy else []
+            for other_i, ob in enumerate(cur_boxes):
+                if other_i != idx:
+                    occupied.append((ob[0] * w, ob[1] * h, ob[2] * w, ob[3] * h))
+
             best_score = (orig_ov, 0.0)
             best_cand = [x1, y1, x2, y2]
             bw = x2 - x1
@@ -775,8 +803,8 @@ def _avoid_subject_mask(support_boxes: list[dict], placed_xyxy: list[int] | None
                             best_cand = [round(nx1, 4), round(ny1, 4), round(nx2, 4), round(ny2, 4)]
             if _mask_overlap_ratio(subj_pad, best_cand) < orig_ov - 0.01:
                 new_box = best_cand
+                cur_boxes[idx] = new_box
                 moved = True
-            occupied.append((new_box[0] * w, new_box[1] * h, new_box[2] * w, new_box[3] * h))
         copy_item["box"] = new_box
         out.append(copy_item)
         report.append({
@@ -901,6 +929,8 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             support_boxes, placement_info.get("placed_xyxy"), size)
         adj_support_boxes, subject_nudge = _avoid_subject_mask(
             adj_support_boxes, placement_info.get("placed_xyxy"), plate_subject_mask, size)
+        if not overlap_unresolved and _has_support_overlap(adj_support_boxes, placement_info.get("placed_xyxy"), size):
+            overlap_unresolved = True
         last_overlap_unresolved = overlap_unresolved
         last_subject_nudge = subject_nudge
         support_layer, _ = render_guide_layer(plate, adj_support_boxes)
@@ -967,10 +997,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             misreads.append(wrong)
             attempts.append(entry)
             continue
-        has_decorative_divider = any(
-            (item.get("divider") or "none").strip().lower() in ("underline", "left_bar")
-            for item in adj_support_boxes
-        )
+        has_decorative_divider = any(_draws_product_divider(item) for item in adj_support_boxes)
         final_rule = (
             {**rule, "check_prompt": rule["check_prompt"] + " Ignore the decorative graphic divider rule/accent bar beside or under the product name."}
             if has_decorative_divider else rule
