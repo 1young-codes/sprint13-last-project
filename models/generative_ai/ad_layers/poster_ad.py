@@ -124,7 +124,16 @@ def sample_creative_directions(count: int, seed_key: str) -> list[dict]:
 
     voice_map = dict(TYPE_VOICES)
     color_map = dict(COLOR_STRATEGIES)
-    # outlined_pop_contrast와 outlined_2d_pop_sticker만 서로 충돌하지 않게 정합 유지 (강제 슬롯 할당 없음)
+    # outlined_pop_contrast와 outlined_2d_pop_sticker가 서로 다른 슬롯에 따로 배정되어 중복되지 않게 정합 유지
+    c_out_idx = next((i for i, (k, _) in enumerate(colors) if k == "outlined_pop_contrast"), None)
+    v_out_idx = next((i for i, (k, _) in enumerate(voices) if k == "outlined_2d_pop_sticker"), None)
+    if c_out_idx is not None and v_out_idx is not None and c_out_idx != v_out_idx:
+        voices[c_out_idx], voices[v_out_idx] = voices[v_out_idx], voices[c_out_idx]
+    elif c_out_idx is not None and v_out_idx is None:
+        voices[c_out_idx] = ("outlined_2d_pop_sticker", voice_map["outlined_2d_pop_sticker"])
+    elif v_out_idx is not None and c_out_idx is None:
+        colors[v_out_idx] = ("outlined_pop_contrast", color_map["outlined_pop_contrast"])
+
     directions: list[dict] = []
     for idx in range(count):
         b_key, b_desc = backdrops[idx]
@@ -132,10 +141,6 @@ def sample_creative_directions(count: int, seed_key: str) -> list[dict]:
         v_key, v_desc = voices[idx]
         c_key, c_desc = colors[idx]
         s_key, s_desc = supports[idx]
-        if c_key == "outlined_pop_contrast" and v_key != "outlined_2d_pop_sticker":
-            v_key, v_desc = "outlined_2d_pop_sticker", voice_map["outlined_2d_pop_sticker"]
-        elif v_key == "outlined_2d_pop_sticker" and c_key != "outlined_pop_contrast":
-            c_key, c_desc = "outlined_pop_contrast", color_map["outlined_pop_contrast"]
         directions.append({
             "slot": idx + 1,
             "backdrop_world": b_key,
@@ -735,6 +740,7 @@ def _ensure_headline_presence(headline_boxes: list[dict], support_boxes: list[di
                  or (direction < 0 and sb["box"][3] <= uy1 + 0.02 and sb["box"][3] >= uy1 - 0.25))
         ]
         if blocking:
+            blocking_set = set(blocking)
             for frac in (1.0, 0.75, 0.5):
                 dy = direction * shortfall * frac
                 cand_sup = [dict(sb, box=list(sb["box"])) for sb in out_sup]
@@ -751,10 +757,13 @@ def _ensure_headline_presence(headline_boxes: list[dict], support_boxes: list[di
                     cand_sup[i]["box"] = [round(bx1, 4), round(ny1, 4), round(bx2, 4), round(ny2, 4)]
                 if not ok_shift:
                     continue
-                # 이동한 보조 문구가 다른 보조 문구와 겹치지 않는지 확인
-                for a in range(len(cand_sup)):
-                    for b in range(a + 1, len(cand_sup)):
-                        ba, bb = cand_sup[a]["box"], cand_sup[b]["box"]
+                # 함께 같은 dy로 이동한 묶음 내부의 기존 간격(예: 0.007)은 유지하고, 이동하지 않은 보조 문구와의 새 충돌만 차단
+                for a in blocking:
+                    ba = cand_sup[a]["box"]
+                    for b in range(len(cand_sup)):
+                        if b in blocking_set:
+                            continue
+                        bb = cand_sup[b]["box"]
                         if min(ba[2], bb[2]) > max(ba[0], bb[0]) and min(ba[3], bb[3]) + 0.01 > max(ba[1], bb[1]):
                             ok_shift = False
                             break

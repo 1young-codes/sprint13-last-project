@@ -573,18 +573,18 @@ def test_bottom_stack_order_joint_subject_nudge_and_local_contrast():
 
 
 def test_combinatorial_directions_non_repeating_and_balanced():
-    dirs = poster_ad.sample_creative_directions(3, "딸기 케이크|달콤한 휴식|0")
-    assert len(dirs) == 3
-    for axis in ("backdrop_world", "macro_layout", "support_treatment"):
-        assert len({d[axis] for d in dirs}) == 3
-    # outlined_pop 일관성: 한쪽만 outlined로 불일치하지 않아야 함
-    for d in dirs:
-        assert (d["type_voice"] == "outlined_2d_pop_sticker") == (d["color_strategy"] == "outlined_pop_contrast")
+    for seed_i in range(40):
+        dirs = poster_ad.sample_creative_directions(3, f"샘플 상품|메시지|{seed_i}")
+        assert len(dirs) == 3
+        for axis in ("backdrop_world", "macro_layout", "type_voice", "color_strategy", "support_treatment"):
+            assert len({d[axis] for d in dirs}) == 3  # outlined 정합 이후에도 모든 5개 축이 시안 간 완전 비중복
+        for d in dirs:
+            assert (d["type_voice"] == "outlined_2d_pop_sticker") == (d["color_strategy"] == "outlined_pop_contrast")
 
     # 서로 다른 diversity_seed는 다른 조합 탐색
     dirs_s1 = poster_ad.sample_creative_directions(3, "딸기 케이크|달콤한 휴식|1")
     dirs_s2 = poster_ad.sample_creative_directions(3, "딸기 케이크|달콤한 휴식|2")
-    assert dirs != dirs_s1 or dirs != dirs_s2
+    assert dirs_s1 != dirs_s2
 
 
 def test_headline_presence_expansion_and_target_aspect_blueprint():
@@ -602,18 +602,17 @@ def test_headline_presence_expansion_and_target_aspect_blueprint():
     assert uh >= 0.219
     assert max(b["box"][3] for b in expanded) < support[0]["box"][1]
 
-    # 2) 회귀 (Codex 독립 반례 — poster33 lipstick/c1 실제 저장 좌표): 바로 아래 상품명/가격이 붙어 있어도 함께 밀어 제목 확장
+    # 2) 회귀 (Codex 독립 반례 — poster33 lipstick/c1 실제 원본 boxes 그대로: product/price 간격 0.007)
     lip_hl = [
         {"role": "headline", "text": "선명한 레드의", "box": [0.10, 0.008, 0.90, 0.084], "align": "center", "color": "#FFF8EB"},
         {"role": "headline", "text": "존재감", "box": [0.10, 0.089, 0.90, 0.165], "align": "center", "color": "#FFF8EB"},
     ]
     lip_sup = [
-        {"role": "product", "text": "벨벳 매트 레드 립스틱", "box": [0.19, 0.1777, 0.81, 0.2107], "align": "center"},
-        {"role": "price", "text": "32,000원", "box": [0.32, 0.222, 0.68, 0.275], "align": "center"},
+        {"role": "product", "text": "벨벳 매트 레드 립스틱", "box": [0.19, 0.172, 0.81, 0.205], "align": "center"},
+        {"role": "price", "text": "32,000원", "box": [0.30, 0.212, 0.70, 0.255], "align": "center"},
     ]
-    lip_subj = np.zeros((256, 256), dtype=bool)
-    lip_subj[105:245, 95:161] = True  # 실제 립스틱은 y=0.41 아래 위치
-    exp_lip_hl, exp_lip_sup = poster_ad._ensure_headline_presence(lip_hl, lip_sup, lip_subj)
+    # 피사체 마스크가 없어도(mask=None) 기존 0.007 간격 때문에 묶음 이동이 자가 거부되지 않고 확장되어야 함
+    exp_lip_hl, exp_lip_sup = poster_ad._ensure_headline_presence(lip_hl, lip_sup)
     lip_h_after = max(b["box"][3] for b in exp_lip_hl) - min(b["box"][1] for b in exp_lip_hl)
     assert lip_h_after >= 0.215
     assert max(b["box"][3] for b in exp_lip_hl) < exp_lip_sup[0]["box"][1]
