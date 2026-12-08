@@ -714,7 +714,18 @@ def test_circle_badge_and_support_contrast_rescue():
     ivory_text = (arr[..., 3] > 200) & (arr[..., 0] > 230) & (arr[..., 1] > 230)
     assert int(red_circle.sum()) > 2000 and int(ivory_text.sum()) > 150  # 빨간 원 위 빨간 글자 -> 아이보리 구제
 
-    # 2) 무배지 보조 텍스트가 배경과 동화(gap < 48)되면 고대비 잉크로 구제
+    # 2) 회귀 (poster37 vegetables/c3 실측 반례): 밝은 배경 위 흰 원형 배지(#FFFFFF)가 배경에 묻히면 고대비 어두운 배지+아이보리 글자로 구제
+    white_plate = Image.new("RGB", (512, 512), (248, 247, 242))
+    layer_w, _ = poster_ad.render_guide_layer(white_plate, [{
+        "role": "price", "text": "5,900원", "box": [0.10, 0.65, 0.34, 0.89],
+        "align": "center", "color": "#1E1B18", "bg_color": "#FFFFFF", "badge": "circle", "font": "pretendard_bold",
+    }])
+    w_arr = np.asarray(layer_w)
+    dark_circle = (w_arr[..., 3] > 200) & (w_arr[..., 0] < 60) & (w_arr[..., 1] < 60)
+    ivory_num = (w_arr[..., 3] > 200) & (w_arr[..., 0] > 230) & (w_arr[..., 1] > 230)
+    assert int(dark_circle.sum()) > 2000 and int(ivory_num.sum()) > 150
+
+    # 3) 무배지 보조 텍스트가 배경과 동화(gap < 48)되면 고대비 잉크로 구제
     dark_plate = Image.new("RGB", (512, 256), (38, 34, 30))
     layer_r, _ = poster_ad.render_guide_layer(dark_plate, [{
         "role": "product", "text": "핸드드립 라떼", "box": [0.20, 0.35, 0.80, 0.65],

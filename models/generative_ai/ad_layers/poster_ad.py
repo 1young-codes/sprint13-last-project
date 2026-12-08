@@ -514,6 +514,13 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
             bg_hex = item.get("bg_color") or ("#22201E" if fg_luma >= 128 else "#FAF4E8")
             bg_rgba = _hex_to_rgba(bg_hex)
             pill_luma = 0.299 * bg_rgba[0] + 0.587 * bg_rgba[1] + 0.114 * bg_rgba[2]
+            plate_bg_mean = float(text_patch.mean())
+            # 배지 바탕색 자체가 뒤 배경 사진과 거의 같은 밝기/무채색이면(예: 흰 바탕 위 흰 원형 배지, poster37 vegetables/c3 반례)
+            # 배지 윤곽이 사라지지 않도록 고대비 플랫 배지색으로 보정
+            bg_chroma = max(bg_rgba[:3]) - min(bg_rgba[:3])
+            if abs(pill_luma - plate_bg_mean) < 28 and bg_chroma < 30:
+                bg_rgba = (34, 32, 30, 255) if plate_bg_mean >= 128 else (250, 244, 232, 255)
+                pill_luma = 0.299 * bg_rgba[0] + 0.587 * bg_rgba[1] + 0.114 * bg_rgba[2]
             if abs(fg_luma - pill_luma) < 75:
                 rgba = (255, 249, 238, 255) if pill_luma < 128 else (28, 24, 22, 255)
                 fg_luma = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
