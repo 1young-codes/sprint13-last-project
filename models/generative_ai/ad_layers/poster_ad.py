@@ -805,6 +805,9 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             "noop_guide": noop_guide,
             "placement_1to1": placement_info,
             "support_overlap_unresolved": overlap_unresolved,
+            "raw_ocr_checked": False,
+            "raw_ocr_lettering": None,
+            "raw_ocr_ok": False,
             "ocr_checked": False,
             "ocr_lettering": None,
             "ocr_ok": False,
@@ -831,6 +834,16 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             continue
         if overlap_unresolved:
             wrong = "(보조 문구 겹침 미해소)"
+            entry["reason"] = wrong
+            misreads.append(wrong)
+            attempts.append(entry)
+            continue
+        raw_wrong, raw_ocr_seen = _check_lettering(ai, raw, [texts[0]], rule)
+        entry["raw_ocr_checked"] = True
+        entry["raw_ocr_lettering"] = raw_ocr_seen
+        entry["raw_ocr_ok"] = raw_wrong is None
+        if raw_wrong is not None:
+            wrong = f"(원본 제목 오독: {raw_wrong})"
             entry["reason"] = wrong
             misreads.append(wrong)
             attempts.append(entry)

@@ -104,6 +104,7 @@ def test_plate_first_pipeline_highcontrast_headline_and_rejects_polluted_or_empt
         {"lettering": ["SALE"]},  # 첫 번째 바탕에 엉뚱한 글자 → 바탕 재시도
         {"lettering": []},        # 두 번째 바탕 깨끗함 확인
         boxes,                    # 깨끗한 바탕 위 밑그림 배치 (오타·좁은 가격 상자 자동 보정 확인)
+        {"lettering": ["커피 곁의", "딸기 달콤함"]},  # 시드 2 원본 고해상도 제목 OCR 통과
         {"lettering": TEXTS},     # 시드 2 검수 통과 (시드 0 바탕 오염, 시드 1 빈 제목으로 건너뜀)
     )
     model = FakeModel([plate, plate, polluted_bg, empty_black, styled_headline])
@@ -118,7 +119,9 @@ def test_plate_first_pipeline_highcontrast_headline_and_rejects_polluted_or_empt
     assert len(record["attempts"]) == 3
     assert [a["raw_file"] for a in record["attempts"]] == ["raw_s0.png", "raw_s1.png", "raw_s2.png"]
     assert all((tmp_path / "c1" / a["raw_file"]).is_file() for a in record["attempts"])
-    assert record["attempts"][0]["ocr_checked"] is False and record["attempts"][2]["ocr_checked"] is True
+    assert record["attempts"][0]["raw_ocr_checked"] is False and record["attempts"][0]["ocr_checked"] is False
+    assert record["attempts"][2]["raw_ocr_checked"] is True and record["attempts"][2]["raw_ocr_ok"] is True
+    assert record["attempts"][2]["ocr_checked"] is True
     assert any("바탕 오염" in reason for reason in record["misreads"])
     assert any("제목 추출 부족" in reason for reason in record["misreads"])
     assert [item["text"] for item in record["boxes"]] == ["커피 곁의", "딸기 달콤함", FIELDS["product_name"], "6,500원"]
@@ -230,7 +233,10 @@ def test_make_plate_checks_third_attempt_and_rejects_parse_error(tmp_path, monke
         {"role": "product", "text": FIELDS["product_name"], "box": [0.2, 0.3, 0.8, 0.4], "font": "pretendard_bold"},
         {"role": "price", "text": "6,500원", "box": [0.5, 0.8, 0.9, 0.9], "font": "pretendard_bold"},
     ]}
-    ai_full = FakeAI({"lettering": ["A"]}, {"lettering": ["B"]}, {"lettering": ["C"]}, boxes, {"lettering": TEXTS})
+    ai_full = FakeAI(
+        {"lettering": ["A"]}, {"lettering": ["B"]}, {"lettering": ["C"]}, boxes,
+        {"lettering": [BRIEF["headline"]]}, {"lettering": TEXTS},
+    )
     model_full = FakeModel([plate, plate, plate, styled_headline])
     ok = poster_ad.make_poster(model_full, ai_full, plate, CONCEPT, TEXTS, (64, 64), settings, tmp_path / "dirty_plate")
     assert ok is False
@@ -362,3 +368,46 @@ def test_resolve_support_overlaps_pushes_colliding_product_below_headline():
     impossible = [{"role": "price", "text": "6,500원", "box": [0.2, 0.10, 0.8, 0.25]}]
     _, unres_imp = poster_ad._resolve_support_overlaps(impossible, [10, 5, 90, 92], (100, 100))
     assert unres_imp is True
+
+
+def test_raw_headline_ocr_rejects_typo_before_full_poster_ocr(tmp_path, monkeypatch):
+    settings = load_settings()
+    settings["poster"]["tries"] = 2
+    plate = Image.new("RGB", (64, 64), (30, 30, 30))
+    styled_bad = Image.new("RGB", (64, 64), (0, 0, 0))
+    ImageDraw.Draw(styled_bad).rectangle([10, 18, 54, 46], fill=(255, 245, 225))
+    styled_ok = Image.new("RGB", (64, 64), (0, 0, 0))
+    ImageDraw.Draw(styled_ok).rectangle([10, 16, 54, 48], fill=(255, 245, 225))
+
+    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14):
+        bp = Image.new("RGB", size, (0, 0, 0))
+        ImageDraw.Draw(bp).rectangle([12, 20, 52, 44], fill=(255, 245, 225))
+        return bp, {"blueprint_font": "pretendard_light"}
+
+    def fake_support(im, items):
+        layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
+        ImageDraw.Draw(layer).rectangle([8, 50, 56, 58], fill=(255, 245, 225, 255))
+        return layer, [np.asarray(layer.getchannel("A"), dtype=np.uint8) > 20]
+
+    monkeypatch.setattr(poster_ad, "render_headline_blueprint", fake_blueprint)
+    monkeypatch.setattr(poster_ad, "render_guide_layer", fake_support)
+    boxes = {"items": [
+        {"role": "headline", "text": "커피 곁의", "box": [0.1, 0.08, 0.9, 0.22], "color": "#FFF5E0", "font": "noto_serif_kr"},
+        {"role": "headline", "text": "딸기 달콤함", "box": [0.1, 0.24, 0.9, 0.36], "color": "#FFF5E0", "font": "noto_serif_kr"},
+        {"role": "product", "text": FIELDS["product_name"], "box": [0.1, 0.72, 0.5, 0.80], "color": "#FFF5E0", "font": "noto_serif_kr"},
+        {"role": "price", "text": "6,500원", "box": [0.6, 0.82, 0.9, 0.90], "color": "#FFF5E0", "font": "noto_serif_kr"},
+    ]}
+    ai = FakeAI(
+        {"lettering": []},                       # plate clean
+        boxes,
+        {"lettering": ["커피 겹의", "딸기 달콤함"]},  # seed 0: 원본 고해상도 raw OCR에서 오타 적발 → 최종 OCR 생략 후 재시도
+        {"lettering": ["커피 곁의", "딸기 달콤함"]},  # seed 1: raw OCR 통과
+        {"lettering": TEXTS},                    # seed 1: 최종 포스터 OCR 통과
+    )
+    model = FakeModel([plate, styled_bad, styled_ok])
+    assert poster_ad.make_poster(model, ai, plate, CONCEPT, TEXTS, (64, 64), settings, tmp_path / "raw_ocr")
+    rec = json.loads((tmp_path / "raw_ocr" / "poster.json").read_text(encoding="utf-8"))
+    assert rec["ok"] is True and len(rec["attempts"]) == 2
+    assert rec["attempts"][0]["raw_ocr_checked"] is True and rec["attempts"][0]["raw_ocr_ok"] is False
+    assert rec["attempts"][0]["ocr_checked"] is False and "원본 제목 오독" in rec["attempts"][0]["reason"]
+    assert rec["attempts"][1]["raw_ocr_ok"] is True and rec["attempts"][1]["ocr_ok"] is True
