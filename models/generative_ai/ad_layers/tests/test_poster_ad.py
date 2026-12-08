@@ -82,7 +82,7 @@ def test_plate_first_pipeline_highcontrast_headline_and_rejects_polluted_or_empt
     styled_headline = Image.new("RGB", (64, 64), (0, 0, 0))
     ImageDraw.Draw(styled_headline).rectangle([10, 18, 54, 46], fill=(255, 245, 225))
 
-    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14, target_aspect=None):
+    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14, target_aspect=None, blueprint_font="pretendard_medium"):
         bp = Image.new("RGB", size, (0, 0, 0) if bg_is_black else (255, 255, 255))
         ImageDraw.Draw(bp).rectangle([12, 20, 52, 44], fill=(255, 245, 225) if bg_is_black else (30, 25, 20))
         return bp, {"blueprint_font": "pretendard_bold", "bg_rgb": [0, 0, 0] if bg_is_black else [255, 255, 255]}
@@ -142,7 +142,7 @@ def test_noop_guide_return_is_rejected_and_not_marked_completed(tmp_path, monkey
     settings = load_settings()
     plate = Image.new("RGB", (64, 64), (40, 30, 30))
 
-    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14, target_aspect=None):
+    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14, target_aspect=None, blueprint_font="pretendard_medium"):
         bp = Image.new("RGB", size, (0, 0, 0))
         ImageDraw.Draw(bp).rectangle([10, 18, 54, 46], fill=(255, 250, 235))
         return bp, {"blueprint_font": "pretendard_bold"}
@@ -216,7 +216,7 @@ def test_make_plate_checks_third_attempt_and_rejects_parse_error(tmp_path, monke
     styled_headline = Image.new("RGB", (64, 64), (0, 0, 0))
     ImageDraw.Draw(styled_headline).rectangle([10, 18, 54, 46], fill=(255, 250, 235))
 
-    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14, target_aspect=None):
+    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14, target_aspect=None, blueprint_font="pretendard_medium"):
         bp = Image.new("RGB", size, (0, 0, 0))
         ImageDraw.Draw(bp).rectangle([12, 20, 52, 44], fill=(255, 250, 235))
         return bp, {"blueprint_font": "pretendard_bold"}
@@ -379,7 +379,7 @@ def test_raw_headline_ocr_rejects_typo_before_full_poster_ocr(tmp_path, monkeypa
     styled_ok = Image.new("RGB", (64, 64), (0, 0, 0))
     ImageDraw.Draw(styled_ok).rectangle([10, 16, 54, 48], fill=(255, 245, 225))
 
-    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14, target_aspect=None):
+    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14, target_aspect=None, blueprint_font="pretendard_medium"):
         bp = Image.new("RGB", size, (0, 0, 0))
         ImageDraw.Draw(bp).rectangle([12, 20, 52, 44], fill=(255, 245, 225))
         return bp, {"blueprint_font": "pretendard_light"}
@@ -658,6 +658,25 @@ def test_choose_blueprint_bg_and_plate_contrast_rescue():
     assert rescued[0].get("contrast_rescued") is True
     assert poster_ad._hex_luma(rescued[0]["color"]) < 60.0
 
+    # 4) 회귀 (poster35 japchae/c2 실측 반례): 어두운 테두리 + 거의 흰 채움(#FFF8E6)이 pure_white에서 속이 비거나
+    #    불필요한 분리 극성(split_polarity)을 유발하지 않고 단일 pure_white 캔버스에서 불투명 추출되어야 함
+    jap_hl = [
+        {"role": "headline", "text": "탱글한 당면,", "box": [0.1, 0.08, 0.9, 0.20], "color": "#FFE040", "outline_color": "#124020"},
+        {"role": "headline", "text": "표고와 채소의 조화", "box": [0.1, 0.21, 0.9, 0.34], "color": "#FFF8E6", "outline_color": "#124020"},
+    ]
+    fixed_jap, jap_is_black = poster_ad._choose_blueprint_bg(jap_hl)
+    assert jap_is_black is False
+    assert len({it["_bg_is_black"] for it in fixed_jap}) == 1  # 단일 캔버스로 통일되어 줄 간 스타일 불일치 방지
+    assert fixed_jap[1].get("outlined_fill_adjusted") is True
+    r2, g2, b2, _ = poster_ad._hex_to_rgba(fixed_jap[1]["color"])
+    assert max(255 - r2, 255 - g2, 255 - b2) >= 110
+
+    # 5) 보이스별 청사진 서체 분화 검증 (모두 pretendard_medium 하나로 고정되지 않아야 함)
+    assert poster_ad._blueprint_font_for_voice("refined_literary_myeongjo") == "gowun_batang"
+    assert poster_ad._blueprint_font_for_voice("high_contrast_editorial_serif") == "noto_serif_kr"
+    assert poster_ad._blueprint_font_for_voice("ultra_heavy_blocky_poster") == "black_han_sans"
+    assert poster_ad._blueprint_font_for_voice("plump_rounded_pop") == "do_hyeon"
+
 
 def test_circle_badge_and_support_contrast_rescue():
     # 1) 플랫 2D 원형 스탬프 가격 배지 렌더링 및 내부 저대비 텍스트 자동 보정
@@ -709,7 +728,11 @@ def test_position_headline_with_subject_depth_and_nudge():
     )
     assert info_c["depth_behind_applied"] is False
     assert info_c["max_glyph_occl_ratio"] > 0.95
-    assert int((np.asarray(out_c.getchannel("A"))[:, :first_end] > 32).sum()) > 500  # 첫 '한' 온전 보존
+    # 깊이 마스킹으로 첫 음절 '한'을 통삭제하지 않고, 전체 음절을 살린 채(필요 시 회피 축소로) 겹침을 해소해야 함
+    out_vis_px = int((np.asarray(out_c.getchannel("A")) > 32).sum())
+    orig_vis_px = int((np.asarray(hl_c.getchannel("A")) > 32).sum())
+    assert out_vis_px >= orig_vis_px * 0.75
+    assert info_c.get("headline_subject_ov_after", 0.0) <= 0.015
 
     # 3) 일반 비겹침 모드: 제목이 상단 그릇/소품과 스칠 때(ov > 0.025) 위로 살짝 밀어 회피
     hl2 = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
@@ -721,3 +744,15 @@ def test_position_headline_with_subject_depth_and_nudge():
     assert out_info2["depth_behind_applied"] is False
     assert out_info2["headline_nudged_dy_px"] < 0
     assert out_info2["headline_subject_ov_after"] < out_info2["headline_subject_ov"]
+
+    # 4) 회귀 (poster35 salad/c2 실측 반례): 상단 여백(py1=10)이 이미 꽉 차 수직 이동만으로 그릇 테두리를 못 피할 때
+    #    상단 고정 부드러운 축소(clearance_scale)로 그릇 테두리에서 깔끔하게 분리되어야 함
+    hl3 = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+    ImageDraw.Draw(hl3).rectangle([28, 10, 228, 72], fill=(40, 70, 50, 255))
+    subj3 = np.zeros((256, 256), dtype=bool)
+    subj3[62:220, 40:216] = True  # 그릇 상단 테두리가 y=62에서 제목 하단(y=72)을 10px 침범
+    pinfo3 = {"empty": False, "align": "center", "placed_xyxy": [28, 10, 228, 72]}
+    _, out_info3 = poster_ad._position_headline_with_subject(hl3, pinfo3, subj3, (256, 256), depth_behind_subject=True)
+    assert out_info3["depth_behind_applied"] is False
+    assert out_info3.get("headline_clearance_scale") in (0.92, 0.85, 0.78)
+    assert out_info3["headline_subject_ov_after"] <= 0.015

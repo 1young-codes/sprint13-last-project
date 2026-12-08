@@ -840,12 +840,31 @@ def _rescue_headline_plate_contrast(plate: Image.Image, headline_boxes: list[dic
     return out
 
 
+# 2D 타이포 보이스별 청사진 기본 서체 (모든 보이스를 pretendard_medium 하나로 고정해 자형 변형이 약해지던 병목 완화)
+VOICE_BLUEPRINT_FONTS: dict[str, str] = {
+    "plump_rounded_pop": "do_hyeon",
+    "ultra_heavy_blocky_poster": "black_han_sans",
+    "high_contrast_editorial_serif": "noto_serif_kr",
+    "expressive_korean_brush": "gowun_batang",
+    "crisp_architectural_geometric": "pretendard_medium",
+    "playful_hand_lettered": "do_hyeon",
+    "outlined_2d_pop_sticker": "do_hyeon",
+    "refined_literary_myeongjo": "gowun_batang",
+}
+
+
+def _blueprint_font_for_voice(type_voice: str | None) -> str:
+    return VOICE_BLUEPRINT_FONTS.get((type_voice or "").strip(), "pretendard_medium")
+
+
 def _choose_blueprint_bg(headline_boxes: list[dict]) -> tuple[list[dict], bool]:
     """다색/아웃라인 제목의 추출 바탕(pure_black vs pure_white)을 고르며, 실제 포스터 대비 색상은 파괴하지 않습니다.
 
-    모든 줄이 단일 바탕에서 안전 추출(signal >= 95)되면 단일 극성을 반환합니다.
-    상단 흰 배경의 어두운 글자(#1A1A1A)와 하단 어두운 배경의 흰 글자(#FFFFFF)처럼 서로 반대 극성이 공존하면
-    억지로 한 색을 뒤집어 실제 배경 대비를 망가뜨리지 않고, 각 항목에 개별 `_bg_is_black`을 표시해 분리 추출합니다.
+    - 아웃라인 팝 항목이 거의 흰색 채움(#FFF8E6) + 어두운 테두리(#124020)를 동시에 가져 흑/백 어느 캔버스에서도
+      내부가 비거나 분리 추출이 강제되는 경우(poster35 japchae/c2 반례), 채움을 선명한 웜 버터 옐로우(#FFE678,
+      pure_white 신호 >= 135)로 보정해 한 캔버스에서 불투명하고 일관되게 추출합니다.
+    - 순수 무외곽선 혼합 극성(예: 흰 상단 위 #1A1A1A + 어두운 하단 위 #FFFFFF)은 색을 덮어써 대비를 깨지 않고
+      각 항목에 개별 `_bg_is_black`을 표시해 분리 추출합니다.
     """
     if not headline_boxes:
         return [], True
@@ -858,6 +877,15 @@ def _choose_blueprint_bg(headline_boxes: list[dict]) -> tuple[list[dict], bool]:
     def _sig_white(hex_c: str) -> int:
         r, g, b, _ = _hex_to_rgba(hex_c)
         return max(255 - r, 255 - g, 255 - b)
+
+    # 아웃라인 팝 항목에서 어두운 테두리 + 거의 흰 채움 충돌을 사전에 해소해 pure_white 단일 추출 보장
+    for item in out:
+        out_c = item.get("outline_color")
+        if out_c:
+            col = item.get("color", "#FFE678")
+            if _sig_black(out_c) < 95 and _sig_white(col) < 95:
+                item["color"] = "#FFE678"
+                item["outlined_fill_adjusted"] = True
 
     all_colors: list[str] = []
     for item in out:
@@ -892,8 +920,9 @@ def _choose_blueprint_bg(headline_boxes: list[dict]) -> tuple[list[dict], bool]:
 
 def render_headline_blueprint(headline_boxes: list[dict], size: tuple[int, int], bg_is_black: bool,
                               gap_ratio: float = 0.14,
-                              target_aspect: float | None = None) -> tuple[Image.Image, dict]:
-    """히어로 제목 1~2줄을 순수 검정(#000000) 또는 순수 흰색(#FFFFFF) 중앙에 중립 뼈대 밑그림으로 크게 그립니다.
+                              target_aspect: float | None = None,
+                              blueprint_font: str = "pretendard_medium") -> tuple[Image.Image, dict]:
+    """히어로 제목 1~2줄을 순수 검정(#000000) 또는 순수 흰색(#FFFFFF) 중앙에 보이스 맞춤 뼈대 밑그림으로 크게 그립니다.
 
     target_aspect(배치 대상 통합 제목 상자의 가로/세로 비)에 맞춰 줄간격과 최대 폭·높이를 조정해
     넓고 얕은 2줄 상자에서도 불필요한 축소(scale 병목)를 줄이며, outline_color가 지정된 경우
@@ -904,7 +933,7 @@ def render_headline_blueprint(headline_boxes: list[dict], size: tuple[int, int],
     canvas = Image.new("RGBA", size, bg_rgb + (255,))
     draw = ImageDraw.Draw(canvas)
 
-    font_key = "pretendard_medium"
+    font_key = blueprint_font if blueprint_font in GUIDE_FONTS else "pretendard_medium"
     lines = [item["text"] for item in headline_boxes]
     colors = [_hex_to_rgba(item.get("color", "#FFFFFF" if bg_is_black else "#1C1A18")) for item in headline_boxes]
     outlines = [_hex_to_rgba(item["outline_color"]) if item.get("outline_color") else None for item in headline_boxes]
@@ -1492,7 +1521,7 @@ def _position_headline_with_subject(placed_headline: Image.Image, placement_info
         info["depth_behind_applied"] = True
         return Image.fromarray(out_arr, "RGBA"), info
 
-    if (not depth_behind_subject and orig_ov > 0.025) or (depth_behind_subject and max_glyph_loss > 0.25):
+    if orig_ov > 0.025:
         px1, py1, px2, py2 = info["placed_xyxy"]
         crop = placed_headline.crop((px1, py1, px2, py2))
         crop_mask = np.asarray(crop.getchannel("A"), dtype=np.uint8) > 32
@@ -1514,7 +1543,46 @@ def _position_headline_with_subject(placed_headline: Image.Image, placement_info
             info["placed_xyxy"] = [px1, py1 + best_dy, px2, py2 + best_dy]
             info["headline_nudged_dy_px"] = best_dy
             info["headline_subject_ov_after"] = round(best_ov, 4)
-            return shifted, info
+            if best_ov <= 0.025:
+                return shifted, info
+            placed_headline = shifted
+            px1, py1, px2, py2 = info["placed_xyxy"]
+            orig_ov = best_ov
+        # 수직 이동만으로 그릇/제품 테두리 접촉(ov > 0.025, 예: salad/c2)이 남으면,
+        # 바깥쪽 가장자리(상단 제목은 위쪽, 하단 제목은 아래쪽)에 고정한 부드러운 축소(0.92..0.78)로 깔끔하게 분리
+        if orig_ov > 0.025 and ch >= round(0.14 * h):
+            align = (info.get("align") or "center").strip().lower()
+            anchor_top = (py1 + py2) <= h
+            best_fit = None
+            for sf in (0.92, 0.85, 0.78):
+                nw, nh = max(1, round(cw * sf)), max(1, round(ch * sf))
+                if nw < round(0.36 * w) or nh < round(0.12 * h):
+                    continue
+                if align == "left":
+                    nx1 = px1
+                elif align == "right":
+                    nx1 = px2 - nw
+                else:
+                    nx1 = round((px1 + px2 - nw) / 2.0)
+                nx1 = max(int(0.03 * w), min(w - nw - int(0.03 * w), nx1))
+                ny1 = max(int(0.03 * h), py1) if anchor_top else min(int(0.97 * h) - nh, py2 - nh)
+                scaled_crop = crop.resize((nw, nh), Image.Resampling.LANCZOS)
+                sc_mask = np.asarray(scaled_crop.getchannel("A"), dtype=np.uint8) > 32
+                sc_px = max(1, int(sc_mask.sum()))
+                sc_ov = float((sc_mask & subj[ny1:ny1 + nh, nx1:nx1 + nw]).sum()) / sc_px
+                if sc_ov <= 0.015:
+                    best_fit = (sf, sc_ov, scaled_crop, nx1, ny1, nw, nh)
+                    break
+                if sc_ov < orig_ov * 0.35 and (best_fit is None or sc_ov < best_fit[1]):
+                    best_fit = (sf, sc_ov, scaled_crop, nx1, ny1, nw, nh)
+            if best_fit is not None:
+                sf, sc_ov, scaled_crop, nx1, ny1, nw, nh = best_fit
+                fitted = Image.new("RGBA", size, (0, 0, 0, 0))
+                fitted.alpha_composite(scaled_crop, (nx1, ny1))
+                info["placed_xyxy"] = [nx1, ny1, nx1 + nw, ny1 + nh]
+                info["headline_clearance_scale"] = sf
+                info["headline_subject_ov_after"] = round(sc_ov, 4)
+                return fitted, info
     return placed_headline, info
 
 
@@ -1557,9 +1625,13 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     else:
         polarity_groups = [(bg_is_black, headline_boxes)]
 
+    axes = concept.get("creative_axes") if isinstance(concept.get("creative_axes"), dict) else {}
+    bp_font = _blueprint_font_for_voice(axes.get("type_voice"))
     group_specs = []
     for grp_black, grp_boxes in polarity_groups:
-        gbp, ggeom = render_headline_blueprint(grp_boxes, size, grp_black, target_aspect=_aspect_for(grp_boxes))
+        gbp, ggeom = render_headline_blueprint(
+            grp_boxes, size, grp_black, target_aspect=_aspect_for(grp_boxes), blueprint_font=bp_font,
+        )
         g_lines_fmt = "\n".join(f'  Line {i + 1}: "{item["text"]}"' for i, item in enumerate(grp_boxes))
         g_prompt = rule["headline_block_prompt"].format(
             headline_style=concept.get("headline_style") or fallback_style,
@@ -1569,7 +1641,6 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         group_specs.append((grp_black, grp_boxes, gbp, ggeom, g_prompt))
 
     blueprint, blueprint_geom, headline_prompt = group_specs[0][2], group_specs[0][3], group_specs[0][4]
-    axes = concept.get("creative_axes") if isinstance(concept.get("creative_axes"), dict) else {}
     depth_behind_subject = bool(axes.get("depth_behind_subject"))
 
     folder.mkdir(parents=True, exist_ok=True)
