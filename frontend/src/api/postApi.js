@@ -1,5 +1,5 @@
 import { readSuggestions } from '../postForm.js'
-import { createSampleJob, getSampleJob, getSampleSuggestions, publishSample, sendSampleRedo } from './sampleServer.js'
+import { cancelSampleJob, createSampleJob, getSampleJob, getSampleSuggestions, publishSample, sendSampleRedo } from './sampleServer.js'
 
 // 게시글 만들기 서버와 주고받는 부분. 주소와 값은 docs/api-spec.md를 따른다.
 //
@@ -33,6 +33,8 @@ function withAbsoluteUrls(post) {
     ...post,
     image_url: absolute(post.image_url),
     angle_images: post.angle_images?.map((item) => ({ ...item, image_url: absolute(item.image_url) })),
+    // 활용 예시마다 만든 사진 목록(AD-93). 빠뜨리면 결과 화면과 내 피드에서 사진이 깨진다
+    usage_images: post.usage_images?.map((item) => ({ ...item, image_url: absolute(item.image_url) })),
   }
 }
 
@@ -109,6 +111,19 @@ const SUGGEST_TIMEOUT_MS = 25000 // 이보다 늦으면 추천 없이 직접 입
 // 품목 이름으로 활용 예시 후보(최대 3개)를 [{ name, reason }]으로 받는다. 실패하거나 늦으면 빈 목록. 예외를 내지 않는다.
 //   reason: 추천 이유(#44). 이유가 없는 후보는 빈 문자열
 //   signal: 품목을 다시 바꿔서 이전 요청이 필요 없어지면 취소할 때 쓴다
+// 만들던 작업 그만두기 (문서의 POST /jobs/{job_id}/cancel, AD-95). "이전"으로 돌아갈 때 부른다.
+// 서버가 지금 단계를 마치고 멈추므로 답을 기다리지 않아도 된다. 이미 끝났거나(409) 연결이 안 돼도 화면은 그대로 입력으로 간다.
+//   돌려주는 값: { ok: true } 또는 { ok: false, status }. 예외를 내지 않는다.
+export async function cancelPostJob(jobId) {
+  if (USE_SAMPLE) return cancelSampleJob(jobId)
+  try {
+    const response = await fetch(`${API_URL}/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' })
+    return response.ok ? { ok: true } : { ok: false, status: response.status }
+  } catch {
+    return { ok: false, status: 0 }
+  }
+}
+
 export async function getUsageSuggestions(productName, { signal } = {}) {
   const name = productName.trim()
   if (!name) return []
@@ -176,8 +191,9 @@ async function publishErrorMessage(response) {
 //   돌려주는 값: { ok: true } 또는 { ok: false, status, message }. 예외를 내지 않는다.
 
 // 사진 다시 만들기. post: 'product_photo' | 'usage_example', angle: 각도 id (제품 소개일 때 꼭 필요, 대표 사진은 다시 만들 수 없다)
+//   활용 예시는 angle에 다시 만들 활용 예시 이름을 담는다 (없으면 서버가 첫 활용 예시를 다시 만든다)
 export function redoPhoto(jobId, { post, angle = null }) {
-  const body = post === 'usage_example' ? { post } : { post, angle }
+  const body = post === 'usage_example' ? (angle ? { post, usage: angle } : { post }) : { post, angle }
   return sendRedo(jobId, 'redo/photo', body, { kind: 'photo', post, angle })
 }
 

@@ -32,6 +32,7 @@ test('빠진 칸: 빈칸만 넣거나 가격이 잘못되면 빠진 것으로 �
 test('활용 예시 항목: 쉼표로 나누고 빈칸을 정리한다', () => {
   assert.deepEqual(usageItems(' 회,  소금구이 ,, 맑은탕 '), ['회', '소금구이', '맑은탕'])
   assert.deepEqual(usageItems(''), [])
+  assert.deepEqual(usageItems('회, 구이, 회'), ['회', '구이']) // 서버도 겹친 항목은 한 장만 만든다
 })
 
 test('추천 누르기: 없으면 쉼표로 이어 붙이고, 이미 있으면 뺀다', () => {

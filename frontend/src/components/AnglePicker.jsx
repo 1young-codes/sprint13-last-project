@@ -42,7 +42,7 @@ export default function AnglePicker({ selected, onChange }) {
           </p>
           {selected.length > 0 && (
             <button type="button" className="link" onClick={() => onChange([])}>
-              모두 지우기
+              각도 모두 지우기
             </button>
           )}
         </>
