@@ -320,12 +320,12 @@ def extract_text_layer(plate: Image.Image, styled: Image.Image, boxes: list[dict
 
     band = Image.new("L", (width, height), 0)
     draw = ImageDraw.Draw(band)
-    mx, my = max(12, round(56 * width / 1024)), max(8, round(38 * height / 1024))
+    mx, my = max(16, round(96 * width / 1024)), max(12, round(60 * height / 1024))
     for item in boxes:
         x1, y1, x2, y2 = [float(v) for v in item["box"]]
         draw.rectangle([max(0, int(x1 * width) - mx), max(0, int(y1 * height) - my),
                         min(width, int(x2 * width) + mx), min(height, int(y2 * height) + my)], fill=255)
-    blur = max(1, round(10 * width / 1024))
+    blur = max(1, round(12 * width / 1024))
     zone_soft = np.asarray(band.filter(ImageFilter.GaussianBlur(blur)), dtype=np.float32) / 255.0
 
     outside = zone_soft < 0.05
@@ -343,13 +343,13 @@ def extract_text_layer(plate: Image.Image, styled: Image.Image, boxes: list[dict
     edge_alpha = np.clip((diff - low) / (high - low), 0.0, 1.0) * near_stroke
     core_alpha = np.clip((diff - high) / 25.0, 0.0, 1.0) * (np.asarray(core_clean, dtype=np.float32) / 255.0)
 
-    # 밑그림 글자·배지 주변 근접 마스크를 만들어, 멀리 떨어진 배경 그림자나 얼룩이 글자 층에 섞이지 않게 차단합니다
+    # 밑그림 글자·배지 주변 근접 마스크를 만들어, 붓꼬리·세리프 끝은 살리면서 멀리 떨어진 배경 얼룩만 차단합니다
     guide_bin = guide_alpha.resize(plate.size).point(lambda v: 255 if v > 20 else 0)
     guide_near = np.asarray(guide_bin.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(2)),
                             dtype=np.float32) / 255.0
     reach = guide_bin
     for _ in range(3):
-        reach = reach.filter(ImageFilter.MaxFilter(max(5, round(29 * width / 1024) | 1)))
+        reach = reach.filter(ImageFilter.MaxFilter(max(5, round(35 * width / 1024) | 1)))
     proximity = np.asarray(reach.filter(ImageFilter.GaussianBlur(max(2, round(6 * width / 1024)))),
                            dtype=np.float32) / 255.0
     guide_floor = max(20.0, low * 0.65)
