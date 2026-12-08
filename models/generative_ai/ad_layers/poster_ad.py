@@ -849,12 +849,13 @@ def _avoid_subject_mask(support_boxes: list[dict], placed_xyxy: list[int] | None
                         if score < best_score:
                             best_score = score
                             best_cand = [round(nx1, 4), round(ny1, 4), round(nx2, 4), round(ny2, 4)]
-            if _mask_overlap_ratio(subj_pad, best_cand) < cur_ov - min_gain:
+            best_single_ov = _mask_overlap_ratio(subj_pad, best_cand)
+            if best_single_ov <= ov_thresh:
                 cur_boxes[idx] = best_cand
-                cur_ov = _mask_overlap_ratio(subj_pad, cur_boxes[idx])
-
-            # 단독 이동만으로 못 피한 경우(예: 제품명+가격이 위아래로 붙어 서로 막는 경우) 인접 묶음을 함께 수직 보정
-            if cur_ov > ov_thresh:
+                cur_ov = best_single_ov
+            else:
+                # 단독 이동만으로 완전히 못 피한 경우, 옆으로 치우친 부분 이동을 먼저 확정하지 않고
+                # 원래 정렬(dx=0)을 유지한 인접 묶음 수직 이동을 우선 검토
                 bx1, by1, bx2, by2 = cur_boxes[idx]
                 group = [idx]
                 for other_i, ob in enumerate(cur_boxes):
@@ -864,6 +865,7 @@ def _avoid_subject_mask(support_boxes: list[dict], placed_xyxy: list[int] | None
                     v_gap = max(0.0, max(by1 - ob[3], ob[1] - by2))
                     if horiz_ov and v_gap < 0.12:
                         group.append(other_i)
+                joint_applied = False
                 if len(group) > 1:
                     fixed_occ: list[tuple[float, float, float, float]] = [tuple(float(v) for v in placed_xyxy)] if placed_xyxy else []
                     for other_i, ob in enumerate(cur_boxes):
@@ -902,9 +904,12 @@ def _avoid_subject_mask(support_boxes: list[dict], placed_xyxy: list[int] | None
                         if sum_ov < cur_sum_ov - min_gain and (sum_ov, abs(dy)) < best_joint_score:
                             best_joint_score = (sum_ov, abs(dy))
                             best_joint_boxes = shifted
-                    if best_joint_boxes is not None:
+                    if best_joint_boxes is not None and best_joint_score[0] <= best_single_ov + 0.005:
                         for g, nb in best_joint_boxes.items():
                             cur_boxes[g] = nb
+                        joint_applied = True
+                if not joint_applied and best_single_ov < cur_ov - min_gain:
+                    cur_boxes[idx] = best_cand
 
     out: list[dict] = []
     report: list[dict] = []

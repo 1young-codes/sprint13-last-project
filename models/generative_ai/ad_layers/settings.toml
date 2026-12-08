@@ -258,7 +258,7 @@ Return JSON {{"concepts": [...]}} where each concept has:
 - accents: minimal authentic photographic lighting/prop details appropriate to the product, or "none"
 Name every colour in plain words. Never write hex codes or numbers for colours.
 """
-plate_prompt = """Transform this photograph into a publishable commercial brand studio photograph of the exact same product. Preserve the product's exact original shape, natural texture, authentic colours, and photographic clarity with ZERO over-sharpening or harsh HDR contrast, while cleanly removing distracting amateur background clutter or unintended packaging noise.
+plate_prompt = """Transform this photograph into a publishable commercial brand studio photograph of the exact same product. Preserve the exact same product(s) and exact item count (NEVER drop, add, or crop out individual items from a set), original shape, natural texture, authentic colours, and photographic clarity with ZERO over-sharpening or harsh HDR contrast, while cleanly removing distracting amateur background clutter or unintended packaging noise.
 Setting: {backdrop}
 Composition: {scene_layout}
 Lighting and atmosphere: {accents}
@@ -299,7 +299,7 @@ Return JSON {{"items": [...]}} with one entry per line (NEVER use `\n` in `text`
 headline_block_prompt = """Restyle the exact Korean lettering already drawn in this image into bespoke, agency-grade flat 2D commercial poster display typography:
 - Bespoke 2D lettering craft: {headline_style}
 RULES:
-1. STRICT VISUAL STROKE FIDELITY + BOLD DISPLAY CRAFT: Keep EVERY single Korean character and EVERY individual stroke from the input image 100% structurally identical — preserve the exact number of horizontal bars, vertical stems, doubled consonants, and compound bottom consonants exactly as drawn in the input image. Transform ONLY the typographic styling — dramatic thick-to-thin stroke contrast, flared terminals, sharp chisel serifs or tapered brush tails, expressive curves, and flat ink color — so it is unmistakably bespoke Korean brand-agency display lettering, NOT plain sans-serif.
+1. STRICT VISUAL STROKE FIDELITY + STYLE-FAITHFUL DISPLAY CRAFT: Keep EVERY single Korean character and EVERY individual stroke from the input image 100% structurally identical — preserve the exact number of horizontal bars, vertical stems, doubled consonants, and compound bottom consonants exactly as drawn in the input image. Transform ONLY the typographic letterform styling to faithfully execute the specific bespoke 2D voice described above — its stroke weight contrast, terminal geometry (rounded, flat-cut, flared serif, OR tapered brush ONLY as specified above), proportions, and flat ink color — so it is unmistakably bespoke Korean brand-agency display lettering, NOT plain sans-serif and NOT defaulting to pointed chisel serifs when another terminal geometry is requested.
 2. NO TEXT CHANGES OR EXTRAS: Do NOT alter, substitute, omit, or add any letter, stroke, punctuation, symbol, illustration, or logo.
 3. STRICTLY FLAT MATTE 2D GRAPHIC INK ONLY: Clean flat matte 2D ink — NO 3D extrusion, NO bevels, NO emboss, NO internal pillow shading, NO drop shadows, NO offset shadow duplicates, NO colored drop-rims, NO offset outline shadows, NO two-tone edge halos, NO outer glows.
 4. Keep the solid pure {bg_name} background completely uniform and unchanged everywhere outside the strokes."""

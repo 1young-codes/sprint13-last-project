@@ -553,3 +553,20 @@ def test_bottom_stack_order_joint_subject_nudge_and_local_contrast():
     s_adj, s_unres = poster_ad._resolve_support_overlaps(smoothie_boxes, [250, 60, 770, 250], (1024, 1024))
     assert s_unres is False
     assert poster_ad._has_support_overlap(s_adj, [250, 60, 770, 250], (1024, 1024)) is False
+
+    # 회귀 (poster33 tteokbokki/c1 실측 반례): 단독 이동으로 완전히 못 피할 때 우측 부분 이동(dx=+0.06)을 먼저 확정하지 않고
+    # 원래 중앙 정렬(dx=0)을 유지한 묶음 수직 이동으로 둘 다 회피해야 함
+    subj_pot = np.zeros((256, 256), dtype=bool)
+    subj_pot[80:212, 48:180] = True  # 중앙~좌측 냄비 실루엣 (오른쪽으로 비켜도 일부 겹치지만 아래로 묶음 이동 시 완전 회피)
+    pot_pair = [
+        {"role": "product", "text": "로제 국물 떡볶이", "box": [0.36, 0.87, 0.64, 0.91], "align": "center"},
+        {"role": "price", "text": "11,000원", "box": [0.34, 0.79, 0.66, 0.85], "align": "center"},
+    ]
+    p_nudged, p_rep = poster_ad._avoid_subject_mask(pot_pair, [40, 10, 216, 40], subj_pot, (256, 256))
+    assert p_rep[1]["new_ov"] == 0.0 and p_rep[0]["new_ov"] == 0.0
+    assert p_nudged[1]["box"][0] == pot_pair[1]["box"][0] and p_nudged[1]["box"][2] == pot_pair[1]["box"][2]
+
+    # 설정 회귀: plate_prompt는 다품목 개수 보존을 명시하고, headline_block_prompt는 특정 치즐 세리프 편향을 강요하지 않아야 함
+    rule = load_settings()["poster"]
+    assert "exact item count" in rule["plate_prompt"]
+    assert "NOT defaulting to pointed chisel serifs" in rule["headline_block_prompt"]
