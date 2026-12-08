@@ -836,7 +836,8 @@ def test_position_headline_with_subject_depth_and_nudge():
     assert out_info5.get("headline_clearance_scale") in (0.92, 0.85, 0.78)
     assert out_info5["headline_subject_ov_after"] <= 0.015
 
-    # 7) 회귀 (poster41 dumplings/c1 실측 반례): headline_style의 배경색 언급 구절이 흑/백 청사진 오염을 일으키지 않도록 제거
+    # 7) 회귀 (poster41 dumplings/c1 실측 반례 + Codex 결정적 문자열 반례 3건):
+    #    관사 유무·문장 시작·정화 후 빈 문자열 복구 방지까지 모두 배경색 문구를 제거해야 함
     raw_style = (
         "Lively asymmetric Korean brush-marker lettering in flat matte 2D. "
         "Use warm ivory for the first line and deep leafy green for the second, "
@@ -845,6 +846,40 @@ def test_position_headline_with_subject_depth_and_nudge():
     sanitized = poster_ad._sanitize_headline_style_for_block(raw_style)
     assert "persimmon" not in sanitized.lower() and "backdrop" not in sanitized.lower()
     assert "warm ivory" in sanitized and "deep leafy green" in sanitized
+
+    no_article = poster_ad._sanitize_headline_style_for_block("Bold ivory ink against vivid persimmon backdrop.")
+    assert "persimmon" not in no_article.lower() and "Bold ivory ink" in no_article
+
+    start_clause = poster_ad._sanitize_headline_style_for_block(
+        "Against a vivid orange background, use bold ivory marker lettering."
+    )
+    assert "orange" not in start_clause.lower() and "bold ivory marker lettering" in start_clause
+
+    only_bg = poster_ad._sanitize_headline_style_for_block(" against the orange background")
+    assert "orange" not in only_bg.lower() and "background" not in only_bg.lower() and len(only_bg) > 0
+
+    # 8) 회귀 (Codex 실측 반례 — poster41 dumplings/c2 price box [0.04, 0.445, 0.30, 0.53]):
+    #    무배지 left/right 정렬 및 pill 배지 실제 알파 bbox가 계획 픽셀 상자 [x1, x2]를 오른쪽/왼쪽으로 넘지 않아야 함
+    plate_1024 = Image.new("RGB", (1024, 1024), (235, 232, 226))
+    for align_mode, badge_mode, divider_mode in (
+        ("left", "none", "none"),
+        ("right", "none", "none"),
+        ("left", "none", "left_bar"),
+        ("left", "pill", "none"),
+    ):
+        box_norm = [0.04, 0.445, 0.30, 0.53]
+        layer_b, _ = poster_ad.render_guide_layer(plate_1024, [{
+            "role": "price" if divider_mode == "none" else "product",
+            "text": "7,500원" if divider_mode == "none" else "바삭 수제 군만두 6개",
+            "box": box_norm, "align": align_mode, "color": "#241E1A",
+            "bg_color": "#241E1A" if badge_mode == "pill" else None,
+            "badge": badge_mode, "divider": divider_mode, "font": "pretendard_bold",
+        }])
+        bbox = layer_b.getbbox()
+        assert bbox is not None
+        px1_plan, px2_plan = int(round(box_norm[0] * 1024)), int(round(box_norm[2] * 1024))
+        assert bbox[0] >= px1_plan - 4, f"{align_mode}/{badge_mode}/{divider_mode}: left {bbox[0]} < {px1_plan}"
+        assert bbox[2] <= px2_plan + 4, f"{align_mode}/{badge_mode}/{divider_mode}: right {bbox[2]} > {px2_plan}"
 
 
 def test_split_polarity_saves_per_group_guides_prompts_and_raw_files(tmp_path, monkeypatch):

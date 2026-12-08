@@ -463,12 +463,22 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
             pad_x_ratio, pad_y_ratio = 0.82, 0.68
         else:
             pad_x_ratio, pad_y_ratio = 0.96, 0.92
+        divider = (item.get("divider") or "none").strip().lower()
+        has_left_bar = badge == "none" and _draws_product_divider(item) and divider != "underline"
+        bar_offset = max(12, round(16 * width / 1024)) if has_left_bar else 0
+        avail_bw = max(24, bw - bar_offset)
         font_key = item.get("font", "do_hyeon")
         lo, hi, best = 12, min(bh * 2, 260), 24
         while lo <= hi:
             mid = (lo + hi) // 2
             tw, th, _ = _measure_styled_text(text, font_key, mid, role)
-            if tw <= bw * pad_x_ratio and th <= bh * pad_y_ratio:
+            if badge in ("pill", "ribbon", "outline"):
+                req_px = max(12, round(mid * 0.42))
+                req_py = max(8, round(mid * 0.24))
+                fits = (tw + req_px * 2 <= bw) and (th + req_py * 2 <= bh) and (tw <= bw * pad_x_ratio) and (th <= bh * pad_y_ratio)
+            else:
+                fits = (tw <= avail_bw * pad_x_ratio) and (th <= bh * pad_y_ratio)
+            if fits:
                 best = mid
                 lo = mid + 1
             else:
@@ -480,27 +490,39 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
         extra = 4
         if badge == "circle":
             diam = max(tw + max(28, round(best * 0.72)), th + max(28, round(best * 0.72)))
-            diam = min(diam, max(tw + 20, min(bw + 24, int(min(width, height) * 0.28))))
+            diam = min(diam, max(tw + 20, min(bw, int(min(width, height) * 0.28))))
             stamp_w = stamp_h = diam + extra * 2
             tx = (stamp_w - tw) // 2
             ty = (stamp_h - th) // 2
         else:
-            pad_x = max(16, round(best * 0.48)) if badge in ("pill", "ribbon", "outline") else max(12, round(28 * width / 1024))
-            pad_y = max(10, round(best * 0.28)) if badge in ("pill", "ribbon", "outline") else max(12, round(28 * width / 1024))
+            if badge in ("pill", "ribbon", "outline"):
+                pad_x = min(max(16, round(best * 0.48)), max(8, (bw - tw) // 2))
+                pad_y = min(max(10, round(best * 0.28)), max(6, (bh - th) // 2))
+            else:
+                pad_x = max(12, round(28 * width / 1024))
+                pad_y = max(12, round(28 * width / 1024))
             stamp_w, stamp_h = tw + (pad_x + extra) * 2, th + (pad_y + extra) * 2
             tx, ty = pad_x + extra, pad_y + extra
         stamp = Image.new("RGBA", (stamp_w, stamp_h), (0, 0, 0, 0))
         text_only = Image.new("RGBA", (stamp_w, stamp_h), (0, 0, 0, 0))
         draw_stamp = ImageDraw.Draw(stamp)
 
+        # 실제 그려지는 시각적 콘텐츠(무배지는 글자·좌측바, 배지는 배지 외곽)를 계획 box [x1, x2]에 정확히 일치시킴
+        if badge == "none":
+            vis_left = tx - bar_offset
+            vis_right = tx + tw
+        else:
+            vis_left = extra
+            vis_right = stamp_w - extra
+
         align = (item.get("align") or "center").strip().lower()
         cy = int(((y1 + y2) / 2.0) * height)
         if align == "left":
-            est_px = int(x1 * width) - extra
+            est_px = int(round(x1 * width)) - vis_left
         elif align == "right":
-            est_px = int(x2 * width) - stamp_w + extra
+            est_px = int(round(x2 * width)) - vis_right
         else:
-            est_px = int(((x1 + x2) / 2.0) * width) - stamp_w // 2
+            est_px = int(round(((x1 + x2) / 2.0) * width)) - stamp_w // 2
         est_px = max(0, min(width - stamp_w, est_px))
         est_py = max(0, min(height - stamp_h, cy - stamp_h // 2))
 
@@ -597,16 +619,18 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
         _draw_styled_text(ImageDraw.Draw(text_only), tx, ty, text, info, rgba)
 
         angle = float(item.get("angle", 0.0) or 0.0)
+        orig_stamp_w = stamp.width
         if abs(angle) > 0.5:
             stamp = stamp.rotate(-angle, resample=Image.Resampling.BICUBIC, expand=True)
             text_only = text_only.rotate(-angle, resample=Image.Resampling.BICUBIC, expand=True)
+        rot_pad_x = (stamp.width - orig_stamp_w) // 2
 
         if align == "left":
-            px = int(x1 * width) - extra
+            px = int(round(x1 * width)) - vis_left - rot_pad_x
         elif align == "right":
-            px = int(x2 * width) - stamp.width + extra
+            px = int(round(x2 * width)) - vis_right - rot_pad_x
         else:
-            px = int(((x1 + x2) / 2.0) * width) - stamp.width // 2
+            px = int(round(((x1 + x2) / 2.0) * width)) - stamp.width // 2
         px = max(0, min(width - stamp.width, px))
         py = max(0, min(height - stamp.height, cy - stamp.height // 2))
 
@@ -897,19 +921,22 @@ VOICE_BLUEPRINT_FONTS: dict[str, str] = {
 
 
 _BACKDROP_CLAUSE_RE = re.compile(
-    r"(?:,\s*|\s+)(?:both\s+)?(?:sharply\s+|clearly\s+|effortlessly\s+)?"
+    r"(?:(?:^|[.,;]\s*|,\s*|\s+)(?:both\s+)?(?:sharply\s+|clearly\s+|effortlessly\s+)?"
     r"(?:legible\s+|readable\s+|contrasting\s+|standing\s+out\s+|popping\s+|set\s+)?"
-    r"(?:against|on|over|upon)\s+(?:a|an|the)\s+[^.;,]{1,80}?"
-    r"\b(?:backdrop|background|canvas|surface|scene|field|ground|studio|wall|table)\b",
+    r"(?:against|on|over|upon)\s+(?:(?:a|an|the)\s+)?[^.;,]{1,80}?"
+    r"\b(?:backdrop|background|canvas|surface|scene|field|ground|studio|wall|table)\b\s*,?)",
     re.IGNORECASE,
 )
 
 
 def _sanitize_headline_style_for_block(style: str) -> str:
-    """흑/백 단색 청사진 편집 시 Qwen이 배경색을 칠하지 않도록 headline_style의 배경/바탕 언급 구절을 제거합니다."""
-    cleaned = _BACKDROP_CLAUSE_RE.sub("", style or "")
-    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;")
-    return cleaned or (style or "")
+    """흑/백 단색 청사진 편집 시 Qwen이 배경색을 칠하지 않도록 headline_style의 배경/바탕 언급 구절을 제한적으로 정화합니다."""
+    if not style or not style.strip():
+        return "flat matte 2D Korean display lettering"
+    cleaned = _BACKDROP_CLAUSE_RE.sub(" ", style)
+    cleaned = re.sub(r"\s+([.,;])", r"\1", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;.")
+    return cleaned if cleaned else "flat matte 2D Korean display lettering"
 
 
 def _blueprint_font_for_voice(type_voice: str | None) -> str:
