@@ -289,17 +289,24 @@ class QwenImageModel:
 
     @torch.inference_mode()
     def edit(self, image: Image.Image, prompt: str, seed: int, steps: int, *,
-             size: tuple[int, int] | None = None) -> Image.Image:
+             size: tuple[int, int] | None = None, negative_prompt: str | None = None,
+             true_cfg_scale: float = 1.0, preserve_alpha: bool = False) -> Image.Image:
         """이미지 한 장을 프롬프트대로 편집합니다. 크기를 생략하면 입력 비율을 따릅니다.
         이 모델의 VAE는 투명도까지 4채널로 그리지만, 사진에는 투명도가 없으므로 RGB만 돌려줍니다
-        (투명한 채로 크기를 바꾸면 색이 깨집니다)."""
+        (투명한 채로 크기를 바꾸면 색이 깨집니다). preserve_alpha=True는 원본 알파를 보존합니다.
+        부정 지시는 true_cfg_scale > 1일 때만 작동하므로, 비어 있지 않은 부정 지시와
+        1 이하의 값을 함께 주면 오류를 냅니다. 로고 생성에서는 3.5 이상을 사용합니다."""
+        if negative_prompt and true_cfg_scale <= 1:
+            raise ValueError("negative_prompt를 적용하려면 true_cfg_scale > 1이어야 합니다")
+        guidance = {"negative_prompt": negative_prompt} if negative_prompt else {}
         image = image.convert("RGB").resize(aligned_size(*image.size), Image.Resampling.LANCZOS)
         width, height = aligned_size(*size) if size else image.size
         result = self.run_steps(lambda: self.pipe(
             prompt=prompt, image=image, width=width, height=height,
-            output_resolution=math.sqrt(width * height), true_cfg_scale=1, num_inference_steps=steps,
+            output_resolution=math.sqrt(width * height), true_cfg_scale=max(1.0, true_cfg_scale), num_inference_steps=steps,
             sigmas=simple_sigmas(steps), use_kv_cache=self.reuse_condition_cache,
-            generator=torch.Generator(device="cpu").manual_seed(seed)).images[0], steps).convert("RGB")
+            generator=torch.Generator(device="cpu").manual_seed(seed), **guidance).images[0], steps).convert(
+                "RGBA" if preserve_alpha else "RGB")
         if self.low_vram:
             torch.cuda.empty_cache()
         return result
