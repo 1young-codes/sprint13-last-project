@@ -13,7 +13,7 @@ text_layer.png, guide.png, poster.json)을 만듭니다. 이미 있는 기획과
 
 import argparse
 import json
-from collections import Counter
+from itertools import permutations
 from pathlib import Path
 
 import numpy as np
@@ -69,18 +69,43 @@ def plate_request(concept: dict, rule: dict) -> str:
     )
 
 
-def read_lettering(ai, poster: Image.Image, rule: dict) -> list[str]:
+def read_lettering(ai, poster: Image.Image, rule: dict) -> list[str] | None:
+    """포스터의 글자를 판독해 문자열 목록을 돌려줍니다. 응답 파싱 실패나 스키마 오류면 None."""
     from ..photo_retouch.interpret import parse_json
 
-    return parse_json(ai.ask("poster_lettering", [to_float(poster)], rule["check_prompt"],
-                             model=rule["check_model"])).get("lettering") or []
+    try:
+        parsed = parse_json(ai.ask("poster_lettering", [to_float(poster)], rule["check_prompt"],
+                                   model=rule["check_model"]))
+    except ValueError:
+        return None
+    if not isinstance(parsed, dict) or "lettering" not in parsed:
+        return None
+    lettering = parsed["lettering"]
+    if not isinstance(lettering, list) or not all(isinstance(entry, str) for entry in lettering):
+        return None
+    return lettering
+
+
+def lettering_matches(seen: list[str], texts: list[str]) -> bool:
+    """역할(제목·상품명·가격) 간 읽기 순서 차이는 허용하되, 각 역할 내부 글자·숫자·'원'의 정확한 순서를 검사합니다."""
+    joined = squeeze("".join(seen))
+    targets = [squeeze(text) for text in texts]
+    return any(joined == "".join(order) for order in permutations(targets))
+
+
+def _check_lettering(ai, poster: Image.Image, texts: list[str], rule: dict) -> tuple[str | None, list[str] | None]:
+    seen = read_lettering(ai, poster, rule)
+    if seen is None:
+        return "(판독 응답 오류)", None
+    if lettering_matches(seen, texts):
+        return None, seen
+    return " / ".join(seen), seen
 
 
 def wrong_lettering(ai, poster: Image.Image, texts: list[str], rule: dict) -> str | None:
-    """그려진 글자가 정해진 문구와 다르면 읽힌 글자를 돌려줍니다. 맞으면 None."""
-    seen = read_lettering(ai, poster, rule)
-    # ponytail: 글자 구성만 비교합니다(읽는 순서는 배치마다 달라 믿을 수 없음). 글자 순서만 뒤바뀐 오타는 못 잡습니다.
-    return None if Counter(squeeze("".join(seen))) == Counter(squeeze("".join(texts))) else " / ".join(seen)
+    """그려진 글자가 정해진 문구와 다르면 사유·읽힌 글자를 돌려줍니다. 맞으면 None."""
+    wrong, _ = _check_lettering(ai, poster, texts, rule)
+    return wrong
 
 
 def _fallback_boxes(concept: dict, texts: list[str]) -> list[dict]:
@@ -129,38 +154,60 @@ def plan_guide_boxes(ai, plate: Image.Image, concept: dict, texts: list[str], ru
     """글자 없는 깨끗한 실사 사진(plate)을 보고, 맞는 한글 밑그림을 올릴 자리·크기·색을 정합니다."""
     from ..photo_retouch.interpret import parse_json
 
-    request = rule["box_prompt"].format(
-        headline=texts[0], product=texts[1], price=texts[2],
-        layout=concept.get("type_layout") or concept.get("layout", ""), style=_typography_summary(concept),
-    )
-    items = _split_multiline_items(
-        parse_json(ai.ask("poster_guide_boxes", [to_float(plate)], request,
-                          model=rule["check_model"])).get("items") or []
-    )
+    fallback = _fallback_boxes(concept, texts)
+    fb_by_role = {
+        role: [dict(item, fallback=True) for item in fallback if item.get("role") == role]
+        for role in ("headline", "product", "price")
+    }
+    try:
+        parsed = parse_json(ai.ask("poster_guide_boxes", [to_float(plate)], rule["box_prompt"].format(
+            headline=texts[0], product=texts[1], price=texts[2],
+            layout=concept.get("type_layout") or concept.get("layout", ""), style=_typography_summary(concept),
+        ), model=rule["check_model"]))
+        raw_items = parsed.get("items") if isinstance(parsed, dict) else []
+    except ValueError:
+        raw_items = []
+    items = _split_multiline_items([
+        item for item in (raw_items or [])
+        if isinstance(item, dict) and item.get("role") in ("headline", "product", "price")
+        and isinstance(item.get("box"), list) and len(item["box"]) == 4
+    ])
     if not items:
-        return _fallback_boxes(concept, texts)
+        return [dict(item, fallback=True) for item in fallback]
 
     headline_items = [item for item in items if item.get("role") == "headline"]
-    if squeeze("".join(item.get("text", "") for item in headline_items)) != squeeze(texts[0]):
+    if not headline_items:
+        items = list(fb_by_role["headline"]) + items
+    elif squeeze("".join(item.get("text", "") for item in headline_items)) != squeeze(texts[0]):
         fallback_lines = concept.get("headline_lines") or [texts[0]]
         if len(headline_items) == len(fallback_lines):
             for item, line in zip(headline_items, fallback_lines):
                 item["text"] = line
-        elif headline_items:
+        else:
             headline_items[0]["text"] = texts[0]
             for extra in headline_items[1:]:
                 items.remove(extra)
-        else:
-            items.insert(0, _fallback_boxes(concept, texts)[0])
-    for item in items:
-        if item.get("role") == "product":
-            item["text"] = texts[1]
-        elif item.get("role") == "price":
-            item["text"] = texts[2]
-            x1, y1, x2, y2 = [float(v) for v in item["box"]]
-            if (x2 - x1) < 0.26:  # 가격 숫자가 좁아 0이 빠지거나 두 줄로 쪼개지지 않게 최소 너비 보장
-                cx = min(max((x1 + x2) / 2.0, 0.17), 0.83)
-                item["box"] = [round(cx - 0.13, 3), y1, round(cx + 0.13, 3), y2]
+
+    product_items = [item for item in items if item.get("role") == "product"]
+    if not product_items:
+        items.append(dict(fb_by_role["product"][0]))
+    else:
+        product_items[0]["text"] = texts[1]
+        for extra in product_items[1:]:
+            items.remove(extra)
+
+    price_items = [item for item in items if item.get("role") == "price"]
+    if not price_items:
+        items.append(dict(fb_by_role["price"][0]))
+    else:
+        price_item = price_items[0]
+        price_item["text"] = texts[2]
+        for extra in price_items[1:]:
+            items.remove(extra)
+        x1, y1, x2, y2 = [float(v) for v in price_item["box"]]
+        if (x2 - x1) < 0.26:  # 가격 숫자가 좁아 0이 빠지거나 두 줄로 쪼개지지 않게 최소 너비 보장
+            cx = min(max((x1 + x2) / 2.0, 0.17), 0.83)
+            price_item["box"] = [round(cx - 0.13, 3), y1, round(cx + 0.13, 3), y2]
     return items
 
 
@@ -377,17 +424,45 @@ def extract_text_layer(plate: Image.Image, styled: Image.Image, boxes: list[dict
     return final, Image.fromarray(layer_arr, "RGBA"), bg_noise, min_cov
 
 
-def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, int], settings: dict) -> Image.Image:
-    """글자 없는 깨끗한 실사 상업 사진(plate)을 먼저 생성합니다. 엉뚱한 글자가 섞이면 최대 2번 다시 뽑습니다."""
+def is_exact_noop(guide: Image.Image, raw: Image.Image, guide_alpha: Image.Image) -> tuple[bool, float]:
+    """리스타일 결과(raw)가 밑그림(guide)을 그대로 돌려준 무변환 상태인지 최소 검사합니다."""
+    guide_arr = np.asarray(guide.convert("RGB"), dtype=np.float32)
+    raw_arr = np.asarray(raw.convert("RGB").resize(guide.size, Image.Resampling.LANCZOS), dtype=np.float32)
+    diff = np.linalg.norm(raw_arr - guide_arr, axis=-1)
+    guide_zone = guide_alpha.resize(guide.size).filter(ImageFilter.MaxFilter(15))
+    mask = np.asarray(guide_zone, dtype=np.uint8) > 20
+    sample = diff[mask] if mask.any() else diff
+    p99 = float(np.percentile(sample, 99))
+    return p99 <= 2.0, p99
+
+
+def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, int],
+               settings: dict) -> tuple[Image.Image, bool, list[str] | None, int]:
+    """글자 없는 깨끗한 실사 상업 사진(plate)을 생성합니다. 마지막 회차까지 매번 판독해 깨끗함을 확인합니다."""
     rule, generation = settings["poster"], settings["generation"]
     prompt = plate_request(concept, rule)
     base_seed, steps = generation["seed"], generation["steps"]
-    plate = model.edit(photo, prompt, base_seed, steps, size=size).resize(size)
-    for retry in (1, 2):
-        if not read_lettering(ai, plate, rule):
-            break
-        plate = model.edit(photo, prompt, base_seed + retry, steps, size=size).resize(size)
-    return plate
+    plate, seen = photo.resize(size), None
+    for attempt in range(3):
+        plate = model.edit(photo, prompt, base_seed + attempt, steps, size=size).resize(size)
+        seen = read_lettering(ai, plate, rule)
+        if seen == []:
+            return plate, True, seen, attempt + 1
+    return plate, False, seen, 3
+
+
+def is_poster_completed(folder: Path) -> bool:
+    """실패 산출물이 아니라 실제로 통과 완료된 포스터 폴더인지 poster.json과 ad.png로 확인합니다."""
+    ad_path, meta_path = folder / "ad.png", folder / "poster.json"
+    if not ad_path.is_file() or not meta_path.is_file():
+        return False
+    try:
+        record = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if "ok" in record:
+        return record["ok"] is True
+    return record.get("text_ok") is True
 
 
 def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], size: tuple[int, int], settings: dict,
@@ -395,9 +470,11 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     rule, generation = settings["poster"], settings["generation"]
     base_seed, steps = generation["seed"], generation["steps"]
     misreads: list[str] = []
+    attempts: list[dict] = []
 
-    plate = make_plate(model, ai, photo, concept, size, settings)
+    plate, plate_clean, plate_lettering, plate_tries = make_plate(model, ai, photo, concept, size, settings)
     boxes = plan_guide_boxes(ai, plate, concept, texts, rule)
+    fallback_roles = sorted({item["role"] for item in boxes if item.get("fallback")})
     guide_layer, item_masks = render_guide_layer(plate, boxes)
     guide = Image.alpha_composite(plate.convert("RGBA"), guide_layer).convert("RGB")
     guide_alpha = guide_layer.getchannel("A")
@@ -410,35 +487,78 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         lines=" / ".join(f'"{item["text"]}"' for item in boxes),
     )
 
+    folder.mkdir(parents=True, exist_ok=True)
     final, text_layer, used_seed, wrong = guide, guide_layer, base_seed, "미실행"
     for attempt in range(rule["tries"]):
         used_seed = base_seed + attempt
+        raw_name = f"raw_s{used_seed}.png"
         raw = model.edit(guide, restyle, used_seed, steps, size=size).resize(size)
+        raw.save(folder / raw_name)
+        noop_guide, guide_diff_p99 = is_exact_noop(guide, raw, guide_alpha)
         candidate, candidate_layer, bg_noise, min_cov = extract_text_layer(plate, raw, boxes, guide_alpha, item_masks)
         final, text_layer = candidate, candidate_layer
+        entry: dict = {
+            "seed": used_seed,
+            "raw_file": raw_name,
+            "bg_noise": round(bg_noise, 2),
+            "min_cov": round(min_cov, 3),
+            "guide_diff_p99": round(guide_diff_p99, 2),
+            "noop_guide": noop_guide,
+            "ocr_checked": False,
+            "ocr_lettering": None,
+            "ocr_ok": False,
+            "status": "failed",
+            "reason": None,
+        }
+        if noop_guide:
+            wrong = "(밑그림 무변환)"
+            entry["reason"] = wrong
+            misreads.append(wrong)
+            attempts.append(entry)
+            continue
         if bg_noise > rule["max_shift_noise"]:
             wrong = f"(배경 이동 {bg_noise:.0f})"
+            entry["reason"] = wrong
             misreads.append(wrong)
+            attempts.append(entry)
             continue
         if min_cov < rule["min_box_coverage"]:
             wrong = f"(글자 깎임 {min_cov:.2f})"
+            entry["reason"] = wrong
             misreads.append(wrong)
+            attempts.append(entry)
             continue
-        wrong = wrong_lettering(ai, final, texts, rule)
+        wrong, ocr_seen = _check_lettering(ai, final, texts, rule)
+        entry["ocr_checked"] = True
+        entry["ocr_lettering"] = ocr_seen
+        entry["ocr_ok"] = wrong is None
         if wrong is None:
+            entry["status"] = "ok"
+            attempts.append(entry)
             break
+        entry["reason"] = wrong
         misreads.append(wrong)
+        attempts.append(entry)
 
-    folder.mkdir(parents=True, exist_ok=True)
-    final.save(folder / "ad.png")
+    ok = bool(plate_clean and wrong is None)
+    ad_path, failed_path = folder / "ad.png", folder / "failed_ad.png"
+    if ok:
+        final.save(ad_path)
+        failed_path.unlink(missing_ok=True)
+    else:
+        final.save(failed_path)
+        ad_path.unlink(missing_ok=True)
     plate.save(folder / "plate.png")
     text_layer.save(folder / "text_layer.png")
     guide.save(folder / "guide.png")
     (folder / "poster.json").write_text(json.dumps(
         {"concept": concept, "texts": texts, "plate_prompt": plate_request(concept, rule), "restyle_prompt": restyle,
-         "seed": used_seed, "steps": steps, "text_ok": wrong is None, "misreads": misreads, "boxes": boxes},
+         "seed": used_seed, "steps": steps, "ok": ok, "status": "ok" if ok else "failed",
+         "plate_clean": plate_clean, "plate_lettering": plate_lettering, "plate_tries": plate_tries,
+         "text_ok": wrong is None, "style_verified": False, "fallback_roles": fallback_roles,
+         "misreads": misreads, "attempts": attempts, "boxes": boxes},
         ensure_ascii=False, indent=2), encoding="utf-8")
-    return wrong is None
+    return ok
 
 
 def main() -> None:
@@ -478,11 +598,11 @@ def main() -> None:
     for folder, photo, fields, plan in works:
         ai.path = folder / "trace.jsonl"
         for number, concept in enumerate(plan["concepts"], 1):
-            if (folder / f"c{number}" / "ad.png").is_file():
+            cdir = folder / f"c{number}"
+            if is_poster_completed(cdir):
                 continue
-            ok = make_poster(model, ai, photo, concept, poster_texts(fields, plan["brief"]["headline"]), size, settings,
-                             folder / f"c{number}")
-            print(folder / f"c{number}" / "ad.png", "" if ok else "(글자 확인 실패)", flush=True)
+            ok = make_poster(model, ai, photo, concept, poster_texts(fields, plan["brief"]["headline"]), size, settings, cdir)
+            print(cdir / ("ad.png" if ok else "failed_ad.png"), "" if ok else "(실패)", flush=True)
 
 
 if __name__ == "__main__":

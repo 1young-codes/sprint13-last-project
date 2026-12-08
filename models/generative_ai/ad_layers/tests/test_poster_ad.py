@@ -29,7 +29,8 @@ class FakeAI:
     def ask(self, step, images, text, *, model=None):
         self.requests.append(text)
         self.models.append(model)
-        return json.dumps(self.answers.pop(0), ensure_ascii=False)
+        ans = self.answers.pop(0)
+        return ans if isinstance(ans, str) else json.dumps(ans, ensure_ascii=False)
 
 
 class FakeModel:
@@ -62,9 +63,15 @@ def test_wrong_or_extra_lettering_is_caught():
         return poster_ad.wrong_lettering(FakeAI({"lettering": list(lines)}), poster, TEXTS, rule)
 
     assert read("커피", "곁의 딸기", "달콤함", "딸기 생크림 케이크", "6,500원") is None
-    assert read("딸기 생크림 케이크", "6,500원", "커피 곁의", "딸기 달콤함") is None  # 읽는 순서는 상관없습니다
+    assert read("딸기 생크림 케이크", "6,500원", "커피 곁의", "딸기 달콤함") is None  # 역할 간 읽기 순서는 달라도 통과
+    assert read("6,500원", "커피 곁의 딸기 달콤함", "딸기 생크림 케이크") is None
     assert read("커피 겹의", "딸기 달콤함", "딸기 생크림 케이크", "6,500원") is not None
+    assert read("커피 의곁", "딸기 달콤함", "딸기 생크림 케이크", "6,500원") is not None  # 역할 내 글자 순서 바뀜 차단
+    assert read("커피 곁의 딸기 달콤함", "딸기 생크림 케이크", "5,600원") is not None  # 가격 숫자 순서 바뀜 차단
+    assert read("커피 곁의 딸기 달콤함", "딸기 생크림 케이크", "6,500") is not None  # '원' 누락 차단
     assert read("커피 곁의 딸기 달콤함", "딸기 생크림 케이크", "6,500원", "SALE") is not None
+    assert poster_ad.wrong_lettering(FakeAI("not json"), poster, TEXTS, rule) == "(판독 응답 오류)"
+    assert poster_ad.wrong_lettering(FakeAI({"wrong_key": []}), poster, TEXTS, rule) == "(판독 응답 오류)"
 
 
 def test_plate_first_pipeline_styles_all_roles_and_rejects_shifted_or_eroded(tmp_path, monkeypatch):
@@ -102,7 +109,12 @@ def test_plate_first_pipeline_styles_all_roles_and_rejects_shifted_or_eroded(tmp
 
     assert poster_ad.make_poster(model, ai, Image.new("RGB", (8, 8)), CONCEPT, TEXTS, (64, 64), settings, tmp_path / "c1")
     record = json.loads((tmp_path / "c1" / "poster.json").read_text(encoding="utf-8"))
+    assert record["ok"] and record["status"] == "ok" and record["plate_clean"] is True
     assert record["text_ok"] and record["seed"] == settings["generation"]["seed"] + 2
+    assert len(record["attempts"]) == 3
+    assert [a["raw_file"] for a in record["attempts"]] == ["raw_s0.png", "raw_s1.png", "raw_s2.png"]
+    assert all((tmp_path / "c1" / a["raw_file"]).is_file() for a in record["attempts"])
+    assert record["attempts"][0]["ocr_checked"] is False and record["attempts"][2]["ocr_checked"] is True
     assert any("배경 이동" in reason for reason in record["misreads"])
     assert any("글자 깎임" in reason for reason in record["misreads"])
     assert [item["text"] for item in record["boxes"]] == ["커피 곁의", "딸기 달콤함", FIELDS["product_name"], "6,500원"]
@@ -111,10 +123,109 @@ def test_plate_first_pipeline_styles_all_roles_and_rejects_shifted_or_eroded(tmp
     assert "Berry Stack" not in record["plate_prompt"] and "Twosome" not in record["plate_prompt"]
     assert "oversized gold numerals" in record["restyle_prompt"] and "embossed cream tracked serif" in record["restyle_prompt"]
     assert (tmp_path / "c1" / "ad.png").is_file()
+    assert not (tmp_path / "c1" / "failed_ad.png").is_file()
+    assert poster_ad.is_poster_completed(tmp_path / "c1")
     assert (tmp_path / "c1" / "plate.png").is_file()
     assert (tmp_path / "c1" / "guide.png").is_file()
     layer = Image.open(tmp_path / "c1" / "text_layer.png")
     assert layer.mode == "RGBA" and layer.getchannel("A").getextrema()[1] > 200
+
+
+def test_noop_guide_return_is_rejected_and_not_marked_completed(tmp_path, monkeypatch):
+    settings = load_settings()
+    plate = Image.new("RGB", (64, 64), (40, 30, 30))
+
+    def fake_guide(im, items):
+        layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
+        ImageDraw.Draw(layer).rectangle([8, 6, 56, 20], fill=(255, 250, 235, 255))
+        return layer, [np.asarray(layer.getchannel("A"), dtype=np.uint8) > 20]
+
+    class NoOpModel:
+        def edit(self, image, prompt, seed, steps, *, size=None):
+            if "Transform this photograph" in prompt:
+                return plate.resize(size)
+            return image.resize(size)  # guide 그대로 반환(무변환)
+
+    monkeypatch.setattr(poster_ad, "render_guide_layer", fake_guide)
+    boxes = {"items": [
+        {"role": "headline", "text": BRIEF["headline"], "box": [0.1, 0.1, 0.9, 0.25], "font": "do_hyeon"},
+        {"role": "product", "text": FIELDS["product_name"], "box": [0.2, 0.3, 0.8, 0.4], "font": "pretendard_bold"},
+        {"role": "price", "text": "6,500원", "box": [0.5, 0.8, 0.9, 0.9], "font": "pretendard_bold"},
+    ]}
+    ai = FakeAI({"lettering": []}, boxes)
+
+    ok = poster_ad.make_poster(NoOpModel(), ai, plate, CONCEPT, TEXTS, (64, 64), settings, tmp_path / "noop")
+    assert ok is False
+    record = json.loads((tmp_path / "noop" / "poster.json").read_text(encoding="utf-8"))
+    assert record["ok"] is False and record["status"] == "failed" and record["text_ok"] is False
+    assert len(record["attempts"]) == settings["poster"]["tries"]
+    assert all(a["noop_guide"] is True and a["ocr_checked"] is False for a in record["attempts"])
+    assert all((tmp_path / "noop" / a["raw_file"]).is_file() for a in record["attempts"])
+    assert not (tmp_path / "noop" / "ad.png").is_file()
+    assert (tmp_path / "noop" / "failed_ad.png").is_file()
+    assert not poster_ad.is_poster_completed(tmp_path / "noop")
+
+
+def test_plan_guide_boxes_recovers_missing_headline_without_duplicating_product():
+    ai = FakeAI({"items": [
+        {"role": "product", "text": FIELDS["product_name"], "box": [0.2, 0.05, 0.8, 0.12], "font": "pretendard_bold"},
+        {"role": "price", "text": "6,500원", "box": [0.6, 0.85, 0.92, 0.93], "font": "pretendard_bold"},
+    ]})
+    items = poster_ad.plan_guide_boxes(ai, Image.new("RGB", (64, 64)), CONCEPT, TEXTS, load_settings()["poster"])
+    roles = [it["role"] for it in items]
+    assert roles.count("headline") == len(CONCEPT["headline_lines"])
+    assert roles.count("product") == 1
+    assert roles.count("price") == 1
+    assert poster_ad.squeeze("".join(it["text"] for it in items if it["role"] == "headline")) == poster_ad.squeeze(TEXTS[0])
+    assert all(it.get("fallback") is True for it in items if it["role"] == "headline")
+    assert all(not it.get("fallback") for it in items if it["role"] in ("product", "price"))
+
+
+def test_make_plate_checks_third_attempt_and_rejects_parse_error(tmp_path, monkeypatch):
+    settings = load_settings()
+    plate = Image.new("RGB", (64, 64), (160, 20, 20))
+    # 3회 모두 판독 호출(마지막 3회차도 미검사하지 않음), 파싱 실패는 깨끗한 배경으로 취급하지 않음
+    ai_dirty = FakeAI({"lettering": ["SALE"]}, {"lettering": ["NEW"]}, "broken json")
+    model_dirty = FakeModel([plate, plate, plate])
+    _, clean, seen, tries = poster_ad.make_plate(model_dirty, ai_dirty, plate, CONCEPT, (64, 64), settings)
+    assert tries == 3 and len(ai_dirty.requests) == 3 and clean is False and seen is None
+
+    # plate가 깨끗하지 않으면 리스타일 글자가 맞아도 최종 ok=False(실패)로 남아야 함
+    aligned = plate.copy()
+    ImageDraw.Draw(aligned).rectangle([6, 4, 58, 26], fill=(255, 250, 235))
+
+    def fake_guide(im, items):
+        layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
+        ImageDraw.Draw(layer).rectangle([8, 6, 56, 20], fill=(255, 250, 235, 255))
+        return layer, [np.asarray(layer.getchannel("A"), dtype=np.uint8) > 20]
+
+    monkeypatch.setattr(poster_ad, "render_guide_layer", fake_guide)
+    boxes = {"items": [
+        {"role": "headline", "text": BRIEF["headline"], "box": [0.1, 0.08, 0.9, 0.25], "font": "do_hyeon"},
+        {"role": "product", "text": FIELDS["product_name"], "box": [0.2, 0.3, 0.8, 0.4], "font": "pretendard_bold"},
+        {"role": "price", "text": "6,500원", "box": [0.5, 0.8, 0.9, 0.9], "font": "pretendard_bold"},
+    ]}
+    ai_full = FakeAI({"lettering": ["A"]}, {"lettering": ["B"]}, {"lettering": ["C"]}, boxes, {"lettering": TEXTS})
+    model_full = FakeModel([plate, plate, plate, aligned])
+    ok = poster_ad.make_poster(model_full, ai_full, plate, CONCEPT, TEXTS, (64, 64), settings, tmp_path / "dirty_plate")
+    assert ok is False
+    rec = json.loads((tmp_path / "dirty_plate" / "poster.json").read_text(encoding="utf-8"))
+    assert rec["plate_clean"] is False and rec["plate_tries"] == 3 and rec["ok"] is False
+    assert not (tmp_path / "dirty_plate" / "ad.png").is_file()
+    assert (tmp_path / "dirty_plate" / "failed_ad.png").is_file()
+    assert not poster_ad.is_poster_completed(tmp_path / "dirty_plate")
+
+
+def test_is_poster_completed_rejects_stale_ad_with_failed_metadata(tmp_path):
+    cdir = tmp_path / "stale"
+    cdir.mkdir()
+    Image.new("RGB", (8, 8)).save(cdir / "ad.png")
+    (cdir / "poster.json").write_text(json.dumps({"text_ok": False}), encoding="utf-8")
+    assert poster_ad.is_poster_completed(cdir) is False
+    (cdir / "poster.json").write_text(json.dumps({"ok": False, "text_ok": True}), encoding="utf-8")
+    assert poster_ad.is_poster_completed(cdir) is False
+    (cdir / "poster.json").write_text(json.dumps({"ok": True, "text_ok": True}), encoding="utf-8")
+    assert poster_ad.is_poster_completed(cdir) is True
 
 
 def test_multiline_box_splits_and_distant_smudge_is_blocked():
