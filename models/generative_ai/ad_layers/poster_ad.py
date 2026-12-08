@@ -457,7 +457,7 @@ def render_headline_blueprint(headline_boxes: list[dict], size: tuple[int, int],
 
     각 줄의 기획 color와 align을 개별 보존하며, 다획 자모(예: ㅌ) 가독성과 스타일 변형 여지를 함께 확보하기 위해
     중간 굵기 중립 고딕(pretendard_medium)과 넉넉한 중앙 영역(0.86x0.56)을 씁니다.
-    (참고: 드문 복합 겹받침 ㄺ 등은 베이스 모델 한계로 여전히 왜곡될 수 있어 raw OCR 선행 검사와 병행합니다.)
+    (참고: 현재 파이프라인과 시험 조건에서 복합 겹받침 ㄺ 등이 여전히 왜곡될 수 있어 별도 OCR 검사와 병행합니다.)
     """
     width, height = size
     bg_rgb = (0, 0, 0) if bg_is_black else (255, 255, 255)
