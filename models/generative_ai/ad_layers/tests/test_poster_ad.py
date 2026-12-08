@@ -930,6 +930,20 @@ def test_position_headline_with_subject_depth_and_nudge():
         assert cb[0] >= cx1 - 2 and cb[2] <= cx2 + 2
         assert cb[1] >= cy1 - 2 and cb[3] <= cy2 + 2
 
+    # 10) 회귀 (poster45 friedchicken/c1 product 실측 반례 [0.13, 0.87, 0.64, 0.93], underline 9px 하단 초과):
+    #     divider="underline"은 밑줄 간격+두께를 세로 높이에 반영해 실제 알파 bbox가 [y1, y2]를 넘지 않아야 함
+    ubox = [0.13, 0.87, 0.64, 0.93]
+    layer_u, _ = poster_ad.render_guide_layer(plate_1024, [{
+        "role": "product", "text": "단짠 깨 간장 닭강정", "box": ubox, "align": "left",
+        "color": "#302019", "accent_color": "#C33721", "badge": "none", "divider": "underline",
+        "font": "pretendard_bold",
+    }])
+    ub = layer_u.getbbox()
+    assert ub is not None
+    ux1, uy1, ux2, uy2 = (int(round(v * 1024)) for v in ubox)
+    assert ub[0] >= ux1 - 4 and ub[2] <= ux2 + 4
+    assert ub[1] >= uy1 - 4 and ub[3] <= uy2 + 4
+
 
 def test_split_polarity_saves_per_group_guides_prompts_and_raw_files(tmp_path, monkeypatch):
     settings = load_settings()

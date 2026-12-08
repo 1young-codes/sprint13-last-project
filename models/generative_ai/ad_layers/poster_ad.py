@@ -465,9 +465,14 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
             pad_x_ratio, pad_y_ratio = 0.96, 0.92
         circle_cap = max(24, min(bw, bh, int(min(width, height) * 0.28)))
         divider = (item.get("divider") or "none").strip().lower()
+        rule_t = max(2, round(3 * width / 1024))
+        underline_gap = max(5, round(8 * height / 1024))
         has_left_bar = badge == "none" and _draws_product_divider(item) and divider != "underline"
+        has_underline = badge == "none" and _draws_product_divider(item) and divider == "underline"
         bar_offset = max(12, round(16 * width / 1024)) if has_left_bar else 0
+        underline_offset = (underline_gap + rule_t) if has_underline else 0
         avail_bw = max(24, bw - bar_offset)
+        avail_bh = max(16, bh - underline_offset)
         font_key = item.get("font", "do_hyeon")
         lo, hi, best = 10, min(bh * 2, 260), 10
         while lo <= hi:
@@ -486,7 +491,7 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
                 req_py = max(8, round(mid * 0.24))
                 fits = (tw + req_px * 2 <= bw) and (th + req_py * 2 <= bh) and (tw <= bw * pad_x_ratio) and (th <= bh * pad_y_ratio)
             else:
-                fits = (tw <= avail_bw * pad_x_ratio) and (th <= bh * pad_y_ratio)
+                fits = (tw <= avail_bw * pad_x_ratio) and (th <= avail_bh * pad_y_ratio)
             if fits:
                 best = mid
                 lo = mid + 1
@@ -510,7 +515,8 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
             else:
                 pad_x = max(12, round(28 * width / 1024))
                 pad_y = max(12, round(28 * width / 1024))
-            stamp_w, stamp_h = tw + (pad_x + extra) * 2, th + (pad_y + extra) * 2
+            stamp_w = tw + (pad_x + extra) * 2
+            stamp_h = th + underline_offset + (pad_y + extra) * 2
             tx, ty = pad_x + extra, pad_y + extra
         stamp = Image.new("RGBA", (stamp_w, stamp_h), (0, 0, 0, 0))
         text_only = Image.new("RGBA", (stamp_w, stamp_h), (0, 0, 0, 0))
@@ -613,12 +619,10 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
                     unit_fill = None
             _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, stroke_w=stroke_w,
                               stroke_fill=stroke_fill if stroke_w else None, unit_fill=unit_fill)
-            divider = (item.get("divider") or "none").strip().lower()
             if _draws_product_divider(item):
                 acc_rgba = _hex_to_rgba(item["accent_color"]) if item.get("accent_color") else rgba
-                rule_t = max(2, round(3 * width / 1024))
                 if divider == "underline":
-                    ry = min(stamp_h - rule_t - 1, ty + th + max(5, round(8 * height / 1024)))
+                    ry = min(stamp_h - rule_t - 1, ty + th + underline_gap)
                     draw_stamp.rectangle([tx, ry, tx + tw, ry + rule_t], fill=acc_rgba)
                 else:
                     rx = max(2, tx - max(12, round(16 * width / 1024)))
