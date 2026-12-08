@@ -321,6 +321,15 @@ def test_extract_headline_bw_preserves_multicolor_and_interior_opacity():
     _, pinfo_o = poster_ad.place_headline_block(rgba_o, [{"box": [0.1, 0.1, 0.9, 0.3], "align": "center"}], (128, 128))
     assert pinfo_o["source_crop_xyxy"][0] >= 35 and pinfo_o["source_crop_xyxy"][1] >= 40
 
+    # 회귀 (Codex 독립 반례): 본문 위 2px 높이 분리 획(y=15..16)은 고립 1px 필터에서 누락되지 않고 크롭에 포함되어야 함
+    thin_stroke = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
+    draw_t = ImageDraw.Draw(thin_stroke)
+    draw_t.rectangle([40, 40, 88, 80], fill=(255, 255, 255, 255))
+    draw_t.rectangle([50, 15, 78, 16], fill=(255, 255, 255, 255))
+    thin_stroke.putpixel((0, 0), (255, 255, 255, 255))  # 고립 1px 점만 제외
+    _, pinfo_t = poster_ad.place_headline_block(thin_stroke, [{"box": [0.1, 0.1, 0.9, 0.4], "align": "center"}], (128, 128))
+    assert pinfo_t["source_crop_xyxy"][1] <= 15 and pinfo_t["source_crop_xyxy"][0] >= 35
+
 
 def test_resolve_support_overlaps_pushes_colliding_product_below_headline():
     support = [

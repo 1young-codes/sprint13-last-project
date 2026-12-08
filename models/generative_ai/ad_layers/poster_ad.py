@@ -573,11 +573,17 @@ def place_headline_block(raw_alpha: Image.Image, headline_boxes: list[dict],
     """추출된 제목 블록 전체를 가로·세로 비례 1:1로 통합 제목 상자 안에 배치합니다."""
     width, height = size
     a_u8 = np.asarray(raw_alpha.getchannel("A"), dtype=np.uint8)
-    # 크롭 경계 계산 시 고립 1px 모서리 이상치만 무시하도록 3x3 열기(MinFilter(3))를 적용 (크롭 내부 화소는 보존)
-    mask_bin = Image.fromarray(((a_u8 >= 48).astype(np.uint8) * 255), "L")
-    fg_any = np.asarray(mask_bin.filter(ImageFilter.MinFilter(3))) > 0
+    # 크롭 경계 계산 시 8이웃이 전혀 없는 고립 1px 점만 제외 (1~2px 얇은 분리 획·붓끝은 보존, 크롭 내부 화소도 무삭제)
+    mask_hi = a_u8 >= 48
+    padded = np.pad(mask_hi.astype(np.uint8), 1, mode="constant", constant_values=0)
+    nbr_count = (
+        padded[:-2, :-2] + padded[:-2, 1:-1] + padded[:-2, 2:]
+        + padded[1:-1, :-2] + padded[1:-1, 2:]
+        + padded[2:, :-2] + padded[2:, 1:-1] + padded[2:, 2:]
+    )
+    fg_any = mask_hi & (nbr_count >= 1)
     if not fg_any.any():
-        fg_any = a_u8 >= 48
+        fg_any = mask_hi
     if not fg_any.any():
         fg_any = a_u8 >= 16
     placed = Image.new("RGBA", size, (0, 0, 0, 0))
