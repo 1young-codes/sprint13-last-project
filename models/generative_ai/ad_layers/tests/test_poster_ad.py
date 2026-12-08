@@ -824,6 +824,28 @@ def test_position_headline_with_subject_depth_and_nudge():
     assert out_info4.get("headline_clearance_scale") is None
     assert out_info4["headline_subject_ov_after"] <= 0.015
 
+    # 6) 회귀 (poster41 ceramics/c2, dumplings/c3 실측 반례): 중앙에 넓은 피사체가 있어 수평 이동만으로 겹침이 해소되지 않으면
+    #    어색하게 옆으로 치우친 dx를 확정하지 않고(dx==0) 중앙 정렬을 유지한 채 축소 회피해야 함
+    hl5 = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+    ImageDraw.Draw(hl5).rectangle([44, 10, 212, 74], fill=(200, 220, 180, 255))
+    subj5 = np.zeros((256, 256), dtype=bool)
+    subj5[62:240, 68:188] = True  # 중앙에 넓게 선 도자기 컵
+    pinfo5 = {"empty": False, "align": "center", "placed_xyxy": [44, 10, 212, 74]}
+    _, out_info5 = poster_ad._position_headline_with_subject(hl5, pinfo5, subj5, (256, 256), depth_behind_subject=True)
+    assert out_info5["headline_nudged_dx_px"] == 0
+    assert out_info5.get("headline_clearance_scale") in (0.92, 0.85, 0.78)
+    assert out_info5["headline_subject_ov_after"] <= 0.015
+
+    # 7) 회귀 (poster41 dumplings/c1 실측 반례): headline_style의 배경색 언급 구절이 흑/백 청사진 오염을 일으키지 않도록 제거
+    raw_style = (
+        "Lively asymmetric Korean brush-marker lettering in flat matte 2D. "
+        "Use warm ivory for the first line and deep leafy green for the second, "
+        "both sharply legible against the vivid persimmon backdrop."
+    )
+    sanitized = poster_ad._sanitize_headline_style_for_block(raw_style)
+    assert "persimmon" not in sanitized.lower() and "backdrop" not in sanitized.lower()
+    assert "warm ivory" in sanitized and "deep leafy green" in sanitized
+
 
 def test_split_polarity_saves_per_group_guides_prompts_and_raw_files(tmp_path, monkeypatch):
     settings = load_settings()

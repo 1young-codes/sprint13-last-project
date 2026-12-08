@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import json
 import random
+import re
 from itertools import permutations
 from pathlib import Path
 
@@ -895,6 +896,22 @@ VOICE_BLUEPRINT_FONTS: dict[str, str] = {
 }
 
 
+_BACKDROP_CLAUSE_RE = re.compile(
+    r"(?:,\s*|\s+)(?:both\s+)?(?:sharply\s+|clearly\s+|effortlessly\s+)?"
+    r"(?:legible\s+|readable\s+|contrasting\s+|standing\s+out\s+|popping\s+|set\s+)?"
+    r"(?:against|on|over|upon)\s+(?:a|an|the)\s+[^.;,]{1,80}?"
+    r"\b(?:backdrop|background|canvas|surface|scene|field|ground|studio|wall|table)\b",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_headline_style_for_block(style: str) -> str:
+    """흑/백 단색 청사진 편집 시 Qwen이 배경색을 칠하지 않도록 headline_style의 배경/바탕 언급 구절을 제거합니다."""
+    cleaned = _BACKDROP_CLAUSE_RE.sub("", style or "")
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;")
+    return cleaned or (style or "")
+
+
 def _blueprint_font_for_voice(type_voice: str | None) -> str:
     return VOICE_BLUEPRINT_FONTS.get((type_voice or "").strip(), "pretendard_medium")
 
@@ -1638,17 +1655,13 @@ def _position_headline_with_subject(placed_headline: Image.Image, placement_info
                 ov = float((crop_mask & subj[py1:py1 + ch, nx1:nx1 + cw]).sum()) / hl_px
                 if ov < best_x_ov - 0.004 or (abs(ov - best_x_ov) <= 0.002 and abs(dx) < abs(best_dx)):
                     best_x_ov, best_dx = ov, dx
-            if best_dx != 0 and best_x_ov < orig_ov - 0.008:
+            if best_dx != 0 and best_x_ov <= 0.025:
                 shifted_x = Image.new("RGBA", size, (0, 0, 0, 0))
                 shifted_x.alpha_composite(crop, (px1 + best_dx, py1))
                 info["placed_xyxy"] = [px1 + best_dx, py1, px2 + best_dx, py2]
                 info["headline_nudged_dx_px"] = best_dx
                 info["headline_subject_ov_after"] = round(best_x_ov, 4)
-                if best_x_ov <= 0.025:
-                    return shifted_x, info
-                placed_headline = shifted_x
-                px1, py1, px2, py2 = info["placed_xyxy"]
-                orig_ov = best_x_ov
+                return shifted_x, info
         # 수직·수평 이동만으로 그릇/제품 테두리 접촉(ov > 0.025, 예: salad/c2)이 남으면,
         # 바깥쪽 가장자리(상단 제목은 위쪽, 하단 제목은 아래쪽)에 고정한 부드러운 축소(0.92..0.78)로 깔끔하게 분리
         if orig_ov > 0.025 and ch >= round(0.14 * h):
@@ -1734,8 +1747,9 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             grp_boxes, size, grp_black, target_aspect=_aspect_for(grp_boxes), blueprint_font=bp_font,
         )
         g_lines_fmt = "\n".join(f'  Line {i + 1}: "{item["text"]}"' for i, item in enumerate(grp_boxes))
+        clean_hl_style = _sanitize_headline_style_for_block(concept.get("headline_style") or fallback_style)
         g_prompt = rule["headline_block_prompt"].format(
-            headline_style=concept.get("headline_style") or fallback_style,
+            headline_style=clean_hl_style,
             lines_formatted=g_lines_fmt,
             bg_name="black" if grp_black else "white",
         )
