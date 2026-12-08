@@ -618,6 +618,19 @@ def test_headline_presence_expansion_and_target_aspect_blueprint():
     assert max(b["box"][3] for b in exp_lip_hl) < exp_lip_sup[0]["box"][1]
     assert exp_lip_sup[0]["box"][3] < exp_lip_sup[1]["box"][1]
 
+    # 3) 회귀 (poster39 shrimp/c1 실측 반례): 높이가 충분해도 uy1=0.01처럼 상단 가장자리에 붙은 제목은 >=0.035 여백 안쪽으로 내림
+    tight_top_hl = [
+        {"role": "headline", "text": "탱글한 식감이", "box": [0.10, 0.01, 0.90, 0.128], "align": "center", "color": "#262220"},
+        {"role": "headline", "text": "기대돼요", "box": [0.10, 0.13, 0.90, 0.25], "align": "center", "color": "#262220"},
+    ]
+    bottom_sup = [
+        {"role": "product", "text": "산지 직송 생새우 500g", "box": [0.13, 0.825, 0.80, 0.865], "align": "left"},
+        {"role": "price", "text": "16,900원", "box": [0.13, 0.88, 0.65, 0.96], "align": "left"},
+    ]
+    exp_top_hl, _ = poster_ad._ensure_headline_presence(tight_top_hl, bottom_sup)
+    assert min(b["box"][1] for b in exp_top_hl) >= 0.0349
+    assert max(b["box"][3] for b in exp_top_hl) - min(b["box"][1] for b in exp_top_hl) >= 0.239
+
     # 넓은 2줄 상자(target_aspect=3.4)는 줄간격 축소(0.08)로 더 꽉 찬 청사진 비율을 만들어야 함
     _, geom_wide = poster_ad.render_headline_blueprint(expanded, (512, 512), bg_is_black=True, target_aspect=3.4)
     _, geom_default = poster_ad.render_headline_blueprint(expanded, (512, 512), bg_is_black=True)

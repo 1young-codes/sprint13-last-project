@@ -710,6 +710,32 @@ def _ensure_headline_presence(headline_boxes: list[dict], support_boxes: list[di
     uy2 = max(item["box"][3] for item in out_hl)
     cur_h = uy2 - uy1
     min_h = 0.22 if len(out_hl) >= 2 else 0.13
+
+    # 상단/하단 가장자리 바짝 붙은 제목(예: poster39 shrimp/c1 uy1=0.01)은 보조 문구와 충돌하지 않으면 최소 3.5% 여백 안쪽으로 안착
+    edge_min, edge_max = 0.035, 0.965
+    if uy1 < edge_min:
+        shift_dn = edge_min - uy1
+        blocked = any(
+            min(ux2, sb["box"][2]) > max(ux1, sb["box"][0]) and sb["box"][1] < uy2 + shift_dn + 0.016
+            for sb in out_sup if sb["box"][1] >= uy2 - 0.02
+        )
+        if not blocked and uy2 + shift_dn <= edge_max:
+            for item in out_hl:
+                bx1, by1, bx2, by2 = item["box"]
+                item["box"] = [round(bx1, 4), round(by1 + shift_dn, 4), round(bx2, 4), round(by2 + shift_dn, 4)]
+            uy1, uy2 = uy1 + shift_dn, uy2 + shift_dn
+    elif uy2 > edge_max:
+        shift_up = uy2 - edge_max
+        blocked = any(
+            min(ux2, sb["box"][2]) > max(ux1, sb["box"][0]) and sb["box"][3] > uy1 - shift_up - 0.016
+            for sb in out_sup if sb["box"][3] <= uy1 + 0.02
+        )
+        if not blocked and uy1 - shift_up >= edge_min:
+            for item in out_hl:
+                bx1, by1, bx2, by2 = item["box"]
+                item["box"] = [round(bx1, 4), round(by1 - shift_up, 4), round(bx2, 4), round(by2 - shift_up, 4)]
+            uy1, uy2 = uy1 - shift_up, uy2 - shift_up
+
     if cur_h >= min_h:
         return out_hl, out_sup
 

@@ -260,7 +260,7 @@ Return JSON {{"concepts": [...]}} where each concept has:
 - accents: minimal authentic photographic lighting/prop details appropriate to the product, or "none"
 Name every colour in plain words. Never write hex codes or numbers for colours.
 """
-plate_prompt = """Transform this photograph into a publishable commercial brand studio photograph of the exact same product. Preserve the exact same product(s) and exact item count (NEVER drop, add, or crop out individual items from a set — even in asymmetric split-screen or side-framed layouts, scale the complete product group down so EVERY item fits cleanly inside the product half), original shape, natural texture, authentic colours, and photographic clarity with ZERO over-sharpening or harsh HDR contrast, while cleanly removing distracting amateur background clutter or unintended packaging noise.
+plate_prompt = """Transform this photograph into a publishable commercial brand studio photograph of the exact same product. Preserve the exact same product(s) and exact item count (NEVER drop, add, or crop out individual items from a set — even in asymmetric split-screen or side-framed layouts, scale the complete product group down so EVERY item fits cleanly inside the product half), original shape, natural texture, authentic colours, physically natural resting under gravity on the surface (NEVER unnaturally propped upright or floating), and photographic clarity with ZERO over-sharpening or harsh HDR contrast, while cleanly removing distracting amateur background clutter or unintended packaging noise.
 Setting: {backdrop}
 Composition: {scene_layout}
 Lighting and atmosphere: {accents}
