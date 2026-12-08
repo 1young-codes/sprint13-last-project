@@ -439,3 +439,10 @@ def test_blueprint_uses_medium_weight_and_outline_badge_is_flat_2d_frame():
     ys, xs = np.nonzero(coral_px)
     box_alpha = arr[ys.min() + 4:ys.max() - 4, xs.min() + 4:xs.max() - 4, 3]
     assert (box_alpha == 0).mean() > 0.35
+
+    # headline_block_prompt는 시각 청사진 기반 스타일 전환을 위해 한글 목표 문구 문자열을 반복 삽입하지 않아야 함
+    rule = load_settings()["poster"]
+    rendered_prompt = rule["headline_block_prompt"].format(
+        headline_style="Editorial serif", lines_formatted='Line 1: "초록빛과 흙빛의 조화"', bg_name="black",
+    )
+    assert "흙빛" not in rendered_prompt and "Editorial serif" in rendered_prompt
