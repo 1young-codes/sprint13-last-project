@@ -477,3 +477,70 @@ def test_avoid_subject_mask_nudges_colliding_price_and_keeps_calm_boxes():
     assert poster_ad._draws_product_divider({"role": "product", "badge": "none", "divider": "left_bar"}) is True
     assert poster_ad._draws_product_divider({"role": "product", "badge": "pill", "divider": "left_bar"}) is False
     assert poster_ad._draws_product_divider({"role": "price", "badge": "none", "divider": "underline"}) is False
+
+
+def test_bottom_stack_order_joint_subject_nudge_and_local_contrast():
+    # 1) 하단 product + price가 약간 가까울 때 max_y 여유(0.97)로 아래로 밀어 순서를 보존(위로 뒤집히지 않음)
+    bottom_stack = [
+        {"role": "product", "text": "바닐라 밀크 아이스크림", "box": [0.24, 0.887, 0.76, 0.912], "align": "center"},
+        {"role": "price", "text": "4,800원", "box": [0.29, 0.917, 0.71, 0.950], "align": "center"},
+    ]
+    adj, unres = poster_ad._resolve_support_overlaps(bottom_stack, [150, 40, 874, 240], (1024, 1024))
+    assert unres is False
+    assert adj[1]["box"][1] > adj[0]["box"][3]  # price가 product 아래 순서를 그대로 유지
+
+    # 2) product가 피사체 끝단과 살짝 겹치고 바로 아래 price에 막혀 단독 이동 불가할 때, 묶음 수직 이동으로 둘 다 회피
+    subj = np.zeros((256, 256), dtype=bool)
+    subj[80:220, 64:192] = True  # y≈0.31..0.86 (dilation +3px -> ~0.875)
+    tight_pair = [
+        {"role": "product", "text": "상품명", "box": [0.24, 0.86, 0.76, 0.89], "align": "center"},
+        {"role": "price", "text": "4,800원", "box": [0.29, 0.91, 0.71, 0.945], "align": "center"},
+    ]
+    nudged, rep = poster_ad._avoid_subject_mask(tight_pair, [30, 10, 226, 50], subj, (256, 256))
+    assert poster_ad._has_support_overlap(nudged, [30, 10, 226, 50], (256, 256)) is False
+    assert rep[0]["orig_ov"] > 0.05 and rep[0]["new_ov"] == 0.0 and rep[1]["new_ov"] == 0.0
+    assert nudged[1]["box"][1] > nudged[0]["box"][3]
+
+    # 3) 국소 대비 검사: (a) 우측 '원' 배경이 어두워 accent_color가 묻히면 주 숫자색으로 폴백
+    mid_plate = Image.new("RGB", (512, 256), (155, 155, 155))
+    ImageDraw.Draw(mid_plate).rectangle([340, 0, 512, 256], fill=(95, 70, 65))  # 우측 '원' 배경 (luma≈76)
+    layer_u, _ = poster_ad.render_guide_layer(mid_plate, [{
+        "role": "price", "text": "4,800원", "box": [0.20, 0.35, 0.85, 0.65],
+        "align": "center", "color": "#FFF8E9", "accent_color": "#783D36", "badge": "none", "font": "pretendard_bold",
+    }])
+    right_arr = np.asarray(layer_u)[:, 340:, :]
+    right_ink = right_arr[right_arr[..., 3] > 200]
+    assert len(right_ink) > 50 and float(right_ink[:, :3].mean()) > 220.0  # 어두운 갈색 대신 밝은 숫자색 사용
+
+    # (b) 좌측 1/3이 어두운 그림자인 배경 위 어두운 무배지 글자는 밝은 대비 외곽선을 자동 추가
+    plate = Image.new("RGB", (512, 256), (220, 220, 220))
+    ImageDraw.Draw(plate).rectangle([0, 0, 190, 256], fill=(25, 25, 25))     # 좌측 어두운 그림자
+    layer_s, _ = poster_ad.render_guide_layer(plate, [{
+        "role": "price", "text": "34,000원", "box": [0.22, 0.35, 0.72, 0.65],
+        "align": "left", "color": "#29211B", "badge": "none", "font": "pretendard_bold",
+    }])
+    s_arr = np.asarray(layer_s)
+    bright_stroke_px = (s_arr[..., 3] > 200) & (s_arr[..., 0] > 220) & (s_arr[..., 1] > 220)
+    assert int(bright_stroke_px.sum()) > 100
+
+    # (c) 균일하게 밝은 배경에서는 불필요한 외곽선을 추가하지 않음
+    clean_plate = Image.new("RGB", (512, 256), (235, 232, 225))
+    layer_c, _ = poster_ad.render_guide_layer(clean_plate, [{
+        "role": "price", "text": "34,000원", "box": [0.22, 0.35, 0.72, 0.65],
+        "align": "left", "color": "#29211B", "badge": "none", "font": "pretendard_bold",
+    }])
+    c_arr = np.asarray(layer_c)
+    bright_on_clean = (c_arr[..., 3] > 200) & (c_arr[..., 0] > 200)
+    assert int(bright_on_clean.sum()) == 0
+
+    # (d) badge='pill'에서는 사진 배경이 아니라 불투명 pill 배경색 대비로 accent_color 허용 여부를 결정
+    dark_plate = Image.new("RGB", (512, 256), (20, 20, 20))
+    layer_p, _ = poster_ad.render_guide_layer(dark_plate, [{
+        "role": "price", "text": "4,800원", "box": [0.20, 0.35, 0.80, 0.65],
+        "align": "center", "color": "#1E1B18", "bg_color": "#FAF4E8", "accent_color": "#FFFDF8",
+        "badge": "pill", "font": "pretendard_bold",
+    }])
+    # 밝은 pill(#FAF4E8) 위 밝은 accent(#FFFDF8)는 대비 부족으로 기각되어 어두운 숫자색(#1E1B18)으로 그려져야 함
+    p_arr = np.asarray(layer_p)
+    dark_glyph_right = (p_arr[:, 290:, 3] > 200) & (p_arr[:, 290:, 0] < 80)
+    assert int(dark_glyph_right.sum()) > 50

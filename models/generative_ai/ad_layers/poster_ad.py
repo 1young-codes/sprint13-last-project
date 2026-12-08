@@ -276,10 +276,23 @@ def _draws_product_divider(item: dict) -> bool:
     return role == "product" and badge not in ("pill", "ribbon", "outline") and divider in ("underline", "left_bar")
 
 
+def _local_contrast_gaps(patch: np.ndarray, fg_luma: float) -> tuple[float, float]:
+    """배경 패치 평균 밝기 대비(mean_gap)와 글자 극성 쪽 최악 10% 경계 대비(worst_gap)를 구합니다."""
+    bg_mean = float(patch.mean())
+    mean_gap = abs(fg_luma - bg_mean)
+    worst_gap = (
+        float(np.percentile(patch, 10)) - fg_luma
+        if fg_luma < bg_mean
+        else fg_luma - float(np.percentile(patch, 90))
+    )
+    return mean_gap, worst_gap
+
+
 def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Image, list[np.ndarray]]:
     """정해진 자리·정렬·2D 그래픽 배지(pill/ribbon/outline)에 맞는 한글 밑그림을 투명 층으로 그립니다."""
     width, height = plate.size
     plate_arr = np.asarray(plate.convert("RGB"), dtype=np.float32)
+    plate_luma = 0.299 * plate_arr[..., 0] + 0.587 * plate_arr[..., 1] + 0.114 * plate_arr[..., 2]
     canvas = Image.new("RGBA", plate.size, (0, 0, 0, 0))
     item_masks: list[np.ndarray] = []
     for item in items:
@@ -305,11 +318,6 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
         rgba = _hex_to_rgba(item.get("color", "#FFFFFF"))
         fg_luma = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
 
-        rx1, ry1 = max(0, int(x1 * width)), max(0, int(y1 * height))
-        rx2, ry2 = min(width, max(rx1 + 1, int(x2 * width))), min(height, max(ry1 + 1, int(y2 * height)))
-        bg_mean = plate_arr[ry1:ry2, rx1:rx2].mean(axis=(0, 1))
-        bg_luma = 0.299 * bg_mean[0] + 0.587 * bg_mean[1] + 0.114 * bg_mean[2]
-
         pad_x = max(16, round(best * 0.48)) if badge in ("pill", "ribbon", "outline") else max(12, round(28 * width / 1024))
         pad_y = max(10, round(best * 0.28)) if badge in ("pill", "ribbon", "outline") else max(12, round(28 * width / 1024))
         extra = 4
@@ -319,16 +327,48 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
         draw_stamp = ImageDraw.Draw(stamp)
         tx, ty = pad_x + extra, pad_y + extra
 
+        align = (item.get("align") or "center").strip().lower()
+        cy = int(((y1 + y2) / 2.0) * height)
+        if align == "left":
+            est_px = int(x1 * width) - extra
+        elif align == "right":
+            est_px = int(x2 * width) - stamp_w + extra
+        else:
+            est_px = int(((x1 + x2) / 2.0) * width) - stamp_w // 2
+        est_px = max(0, min(width - stamp_w, est_px))
+        est_py = max(0, min(height - stamp_h, cy - stamp_h // 2))
+
+        gx1 = max(0, est_px + tx - 4)
+        gy1 = max(0, est_py + ty - 4)
+        gx2 = min(width, max(gx1 + 1, est_px + tx + tw + 4))
+        gy2 = min(height, max(gy1 + 1, est_py + ty + th + 4))
+        text_patch = plate_luma[gy1:gy2, gx1:gx2]
+
+        bg_rgba = None
+        if badge in ("pill", "ribbon"):
+            bg_hex = item.get("bg_color") or ("#22201E" if fg_luma >= 128 else "#FAF4E8")
+            bg_rgba = _hex_to_rgba(bg_hex)
+
         unit_fill = None
         if role == "price" and item.get("accent_color"):
             cand_rgba = _hex_to_rgba(item["accent_color"])
             cand_luma = 0.299 * cand_rgba[0] + 0.587 * cand_rgba[1] + 0.114 * cand_rgba[2]
-            if abs(cand_luma - bg_luma) >= 55:
-                unit_fill = cand_rgba
+            if bg_rgba is not None:
+                pill_luma = 0.299 * bg_rgba[0] + 0.587 * bg_rgba[1] + 0.114 * bg_rgba[2]
+                if abs(cand_luma - pill_luma) >= 70:
+                    unit_fill = cand_rgba
+            else:
+                if info["split"]:
+                    ux1 = max(0, est_px + tx + info["nw"] + info["gap"] - 4)
+                    ux2 = min(width, max(ux1 + 1, est_px + tx + tw + 4))
+                    unit_patch = plate_luma[gy1:gy2, ux1:ux2]
+                else:
+                    unit_patch = text_patch
+                u_mean_gap, u_worst_gap = _local_contrast_gaps(unit_patch, cand_luma)
+                if u_mean_gap >= 70 and u_worst_gap >= 45:
+                    unit_fill = cand_rgba
 
         if badge in ("pill", "ribbon"):
-            bg_hex = item.get("bg_color") or ("#22201E" if fg_luma >= 128 else "#FAF4E8")
-            bg_rgba = _hex_to_rgba(bg_hex)
             rect = [extra, extra, stamp_w - extra - 1, stamp_h - extra - 1]
             radius = (stamp_h - extra * 2) // 2 if badge == "pill" else max(3, round(5 * width / 1024))
             draw_stamp.rounded_rectangle(rect, radius=radius, fill=bg_rgba)
@@ -342,8 +382,18 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
             draw_stamp.rounded_rectangle(rect, radius=radius, outline=out_rgba, width=border_w)
             _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, unit_fill=unit_fill)
         else:
-            stroke_w = max(2, round(4 * width / 1024)) if abs(fg_luma - bg_luma) < 70 else 0
+            t_mean_gap, t_worst_gap = _local_contrast_gaps(text_patch, fg_luma)
+            if t_mean_gap < 70:
+                stroke_w = max(2, round(4 * width / 1024))
+            elif t_worst_gap < 45:
+                stroke_w = max(2, round(3 * width / 1024))
+            else:
+                stroke_w = 0
             stroke_fill = (250, 245, 235, 255) if fg_luma < 128 else (25, 20, 18, 255)
+            if stroke_w and unit_fill is not None:
+                unit_luma = 0.299 * unit_fill[0] + 0.587 * unit_fill[1] + 0.114 * unit_fill[2]
+                if (unit_luma < 128) != (fg_luma < 128):
+                    unit_fill = None
             _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, stroke_w=stroke_w,
                               stroke_fill=stroke_fill if stroke_w else None, unit_fill=unit_fill)
             divider = (item.get("divider") or "none").strip().lower()
@@ -365,8 +415,6 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
             stamp = stamp.rotate(-angle, resample=Image.Resampling.BICUBIC, expand=True)
             text_only = text_only.rotate(-angle, resample=Image.Resampling.BICUBIC, expand=True)
 
-        align = (item.get("align") or "center").strip().lower()
-        cy = int(((y1 + y2) / 2.0) * height)
         if align == "left":
             px = int(x1 * width) - extra
         elif align == "right":
@@ -654,7 +702,7 @@ def _resolve_support_overlaps(support_boxes: list[dict], placed_xyxy: list[int] 
         return [], False
     width, height = size
     margin_y = max(4.0, round(12 * height / 1024))
-    min_y_px, max_y_px = 0.04 * height, 0.94 * height
+    min_y_px, max_y_px = 0.03 * height, 0.97 * height
 
     occupied: list[tuple[float, float, float, float]] = []
     if placed_xyxy:
@@ -751,24 +799,21 @@ def _avoid_subject_mask(support_boxes: list[dict], placed_xyxy: list[int] | None
     subj_pad = binary_dilation(subj, iterations=pad_px)
 
     margin_y = max(4.0, round(12 * h / 1024))
-    cur_boxes = [[float(v) for v in item["box"]] for item in support_boxes]
-    overlaps = [_mask_overlap_ratio(subj_pad, b) for b in cur_boxes]
+    orig_boxes = [[float(v) for v in item["box"]] for item in support_boxes]
+    cur_boxes = [list(b) for b in orig_boxes]
+    orig_overlaps = [_mask_overlap_ratio(subj_pad, b) for b in orig_boxes]
 
-    out: list[dict] = []
-    report: list[dict] = []
-    for idx, (item, orig_ov) in enumerate(zip(support_boxes, overlaps)):
-        copy_item = dict(item)
+    for idx, (item, orig_ov) in enumerate(zip(support_boxes, orig_overlaps)):
         x1, y1, x2, y2 = cur_boxes[idx]
-        new_box = [x1, y1, x2, y2]
-        moved = False
-        if orig_ov > 0.015:
+        cur_ov = _mask_overlap_ratio(subj_pad, cur_boxes[idx])
+        if cur_ov > 0.015:
             # 배치된 제목과 다른 모든 보조 문구의 현재 위치를 점유 영역으로 예약해 문구 간 새 충돌 차단
             occupied: list[tuple[float, float, float, float]] = [tuple(float(v) for v in placed_xyxy)] if placed_xyxy else []
             for other_i, ob in enumerate(cur_boxes):
                 if other_i != idx:
                     occupied.append((ob[0] * w, ob[1] * h, ob[2] * w, ob[3] * h))
 
-            best_score = (orig_ov, 0.0)
+            best_score = (cur_ov, 0.0)
             best_cand = [x1, y1, x2, y2]
             bw = x2 - x1
             min_w = 0.26 if item.get("role") == "price" else max(0.18, bw * 0.80)
@@ -785,7 +830,7 @@ def _avoid_subject_mask(support_boxes: list[dict], placed_xyxy: list[int] | None
                 for dy_step in range(-22, 23):
                     dy = dy_step * 0.01
                     ny1, ny2 = y1 + dy, y2 + dy
-                    if ny1 < 0.03 or ny2 > 0.965:
+                    if ny1 < 0.03 or ny2 > 0.975:
                         continue
                     for dx_step in (0, -1, 1, -2, 2, -4, 4, -6, 6):
                         dx = dx_step * 0.01
@@ -801,17 +846,75 @@ def _avoid_subject_mask(support_boxes: list[dict], placed_xyxy: list[int] | None
                         if score < best_score:
                             best_score = score
                             best_cand = [round(nx1, 4), round(ny1, 4), round(nx2, 4), round(ny2, 4)]
-            if _mask_overlap_ratio(subj_pad, best_cand) < orig_ov - 0.01:
-                new_box = best_cand
-                cur_boxes[idx] = new_box
-                moved = True
+            if _mask_overlap_ratio(subj_pad, best_cand) < cur_ov - 0.01:
+                cur_boxes[idx] = best_cand
+                cur_ov = _mask_overlap_ratio(subj_pad, cur_boxes[idx])
+
+            # 단독 이동만으로 못 피한 경우(예: 제품명+가격이 위아래로 붙어 서로 막는 경우) 인접 묶음을 함께 수직 보정
+            if cur_ov > 0.015:
+                bx1, by1, bx2, by2 = cur_boxes[idx]
+                group = [idx]
+                for other_i, ob in enumerate(cur_boxes):
+                    if other_i == idx:
+                        continue
+                    horiz_ov = min(bx2, ob[2]) > max(bx1, ob[0])
+                    v_gap = max(0.0, max(by1 - ob[3], ob[1] - by2))
+                    if horiz_ov and v_gap < 0.12:
+                        group.append(other_i)
+                if len(group) > 1:
+                    fixed_occ: list[tuple[float, float, float, float]] = [tuple(float(v) for v in placed_xyxy)] if placed_xyxy else []
+                    for other_i, ob in enumerate(cur_boxes):
+                        if other_i not in group:
+                            fixed_occ.append((ob[0] * w, ob[1] * h, ob[2] * w, ob[3] * h))
+                    cur_group_ovs = {g: _mask_overlap_ratio(subj_pad, cur_boxes[g]) for g in group}
+                    cur_sum_ov = sum(cur_group_ovs.values())
+                    best_joint_score = (cur_sum_ov, 0.0)
+                    best_joint_boxes: dict[int, list[float]] | None = None
+                    for dy_step in range(-16, 17):
+                        if dy_step == 0:
+                            continue
+                        dy = dy_step * 0.01
+                        shifted = {}
+                        valid = True
+                        for g in group:
+                            gx1, gy1, gx2, gy2 = cur_boxes[g]
+                            ny1, ny2 = gy1 + dy, gy2 + dy
+                            if ny1 < 0.03 or ny2 > 0.975:
+                                valid = False
+                                break
+                            grect = (gx1 * w, ny1 * h, gx2 * w, ny2 * h)
+                            if any(_rects_overlap(grect, occ, margin_y) for occ in fixed_occ):
+                                valid = False
+                                break
+                            shifted[g] = [round(gx1, 4), round(ny1, 4), round(gx2, 4), round(ny2, 4)]
+                        if not valid:
+                            continue
+                        cand_all = [{"box": shifted.get(i, cur_boxes[i])} for i in range(len(cur_boxes))]
+                        if _has_support_overlap(cand_all, placed_xyxy, size):
+                            continue
+                        new_ovs = {g: _mask_overlap_ratio(subj_pad, shifted[g]) for g in group}
+                        if any(cur_group_ovs[g] <= 0.015 and new_ovs[g] > 0.015 for g in group):
+                            continue
+                        sum_ov = sum(new_ovs.values())
+                        if sum_ov < cur_sum_ov - 0.01 and (sum_ov, abs(dy)) < best_joint_score:
+                            best_joint_score = (sum_ov, abs(dy))
+                            best_joint_boxes = shifted
+                    if best_joint_boxes is not None:
+                        for g, nb in best_joint_boxes.items():
+                            cur_boxes[g] = nb
+
+    out: list[dict] = []
+    report: list[dict] = []
+    for idx, (item, orig_ov) in enumerate(zip(support_boxes, orig_overlaps)):
+        copy_item = dict(item)
+        new_box = cur_boxes[idx]
         copy_item["box"] = new_box
         out.append(copy_item)
         report.append({
             "role": item.get("role"),
             "orig_ov": round(orig_ov, 4),
             "new_ov": round(_mask_overlap_ratio(subj_pad, new_box), 4),
-            "moved": moved,
+            "moved": new_box != orig_boxes[idx],
             "orig_box": item["box"],
             "new_box": new_box,
         })
