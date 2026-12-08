@@ -1541,14 +1541,11 @@ def _compute_subject_mask(mask_model, plate: Image.Image) -> np.ndarray | None:
     return m > 0.5
 
 
-def _max_glyph_occlusion_ratio(hl_mask: np.ndarray, subj: np.ndarray) -> float:
-    """제목의 각 줄·음절 단위 가로 세그먼트별 최대 피사체 가림 비율을 계산합니다.
-
-    전체 픽셀 평균 겹침(예: 0.083)은 작더라도 첫 음절 한 글자('한')가 통째로 지워지는 사례를 막습니다.
-    """
+def _glyph_occlusion_stats(hl_mask: np.ndarray, subj: np.ndarray) -> tuple[float, float]:
+    """음절(글자) 단위의 최대 전체 가림 비율과 하단 30%(한글 받침 영역) 최대 가림 비율을 함께 계산합니다."""
     row_has = hl_mask.any(axis=1)
     if not row_has.any():
-        return 0.0
+        return 0.0, 0.0
     # 수직 투영으로 줄(line) 구간 분리
     ys = np.nonzero(row_has)[0]
     line_bands: list[tuple[int, int]] = []
@@ -1563,6 +1560,7 @@ def _max_glyph_occlusion_ratio(hl_mask: np.ndarray, subj: np.ndarray) -> float:
     line_bands.append((start, prev + 1))
 
     max_loss = 0.0
+    max_bot_loss = 0.0
     for ly1, ly2 in line_bands:
         band_hl = hl_mask[ly1:ly2, :]
         band_subj = subj[ly1:ly2, :]
@@ -1602,10 +1600,25 @@ def _max_glyph_occlusion_ratio(hl_mask: np.ndarray, subj: np.ndarray) -> float:
             g_px = int(g_hl.sum())
             if g_px < 16:
                 continue
-            loss = float((g_hl & band_subj[:, gx1:gx2]).sum()) / g_px
+            g_subj = band_subj[:, gx1:gx2]
+            loss = float((g_hl & g_subj).sum()) / g_px
             if loss > max_loss:
                 max_loss = loss
-    return max_loss
+            gys = np.nonzero(g_hl.any(axis=1))[0]
+            if len(gys) >= 4:
+                gy1, gy2 = int(gys[0]), int(gys[-1]) + 1
+                bot_y1 = gy1 + int((gy2 - gy1) * 0.70)
+                bot_hl = g_hl[bot_y1:gy2, :]
+                bot_px = int(bot_hl.sum())
+                if bot_px >= 16:
+                    bot_loss = float((bot_hl & g_subj[bot_y1:gy2, :]).sum()) / bot_px
+                    if bot_loss > max_bot_loss:
+                        max_bot_loss = bot_loss
+    return max_loss, max_bot_loss
+
+
+def _max_glyph_occlusion_ratio(hl_mask: np.ndarray, subj: np.ndarray) -> float:
+    return _glyph_occlusion_stats(hl_mask, subj)[0]
 
 
 def _position_headline_with_subject(placed_headline: Image.Image, placement_info: dict,
@@ -1633,14 +1646,15 @@ def _position_headline_with_subject(placed_headline: Image.Image, placement_info
         return placed_headline, info
 
     orig_ov = float((hl_mask & subj).sum()) / hl_px
-    max_glyph_loss = _max_glyph_occlusion_ratio(hl_mask, subj)
+    max_glyph_loss, max_batchim_loss = _glyph_occlusion_stats(hl_mask, subj)
     info["headline_subject_ov"] = round(orig_ov, 4)
     info["max_glyph_occl_ratio"] = round(max_glyph_loss, 4)
+    info["max_batchim_occl_ratio"] = round(max_batchim_loss, 4)
     info["depth_behind_applied"] = False
     info["headline_nudged_dy_px"] = 0
     info["headline_nudged_dx_px"] = 0
 
-    if depth_behind_subject and 0.008 < orig_ov <= 0.12 and max_glyph_loss <= 0.25:
+    if depth_behind_subject and 0.008 < orig_ov <= 0.12 and max_glyph_loss <= 0.20 and max_batchim_loss <= 0.18:
         fg_soft = np.asarray(
             Image.fromarray(subj.astype(np.uint8) * 255, "L").filter(ImageFilter.GaussianBlur(1.0)),
             dtype=np.float32,
@@ -1650,7 +1664,7 @@ def _position_headline_with_subject(placed_headline: Image.Image, placement_info
         info["depth_behind_applied"] = True
         return Image.fromarray(out_arr, "RGBA"), info
 
-    if orig_ov > 0.025:
+    if orig_ov > 0.025 or max_batchim_loss > 0.18:
         px1, py1, px2, py2 = info["placed_xyxy"]
         crop = placed_headline.crop((px1, py1, px2, py2))
         crop_mask = np.asarray(crop.getchannel("A"), dtype=np.uint8) > 32
@@ -1666,7 +1680,8 @@ def _position_headline_with_subject(placed_headline: Image.Image, placement_info
             ov = float((crop_mask & subj[ny1:ny1 + ch, px1:px1 + cw]).sum()) / hl_px
             if ov < best_ov - 0.004 or (abs(ov - best_ov) <= 0.002 and abs(dy) < abs(best_dy)):
                 best_ov, best_dy = ov, dy
-        if best_dy != 0 and best_ov < orig_ov - 0.008:
+        min_gain = 0.004 if max_batchim_loss > 0.18 else 0.008
+        if best_dy != 0 and best_ov < orig_ov - min_gain:
             shifted = Image.new("RGBA", size, (0, 0, 0, 0))
             shifted.alpha_composite(crop, (px1, py1 + best_dy))
             info["placed_xyxy"] = [px1, py1 + best_dy, px2, py2 + best_dy]

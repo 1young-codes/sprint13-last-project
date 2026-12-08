@@ -756,17 +756,32 @@ def test_circle_badge_and_support_contrast_rescue():
 
 
 def test_position_headline_with_subject_depth_and_nudge():
-    # 1) 매거진 커버 깊이 레이어링: 전체 겹침(0.008..0.12) AND 음절별 최대 가림(<=0.25) 모두 통과할 때만 마스킹
+    # 1) 매거진 커버 깊이 레이어링: 전체 겹침(0.008..0.12) + 음절 전체(<=0.20) + 하단 30% 받침(<=0.18) 모두 통과할 때만 마스킹
     hl = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
     ImageDraw.Draw(hl).rectangle([20, 30, 236, 90], fill=(255, 240, 120, 255))
     subj = np.zeros((256, 256), dtype=bool)
-    subj[80:230, 108:148] = True  # 제목 하단 16%만 가볍게 겹치는 제품 상단 팁
+    subj[84:230, 118:134] = True  # 가느다란 소품 끝단(받침 30% 영역 가림 <= 0.15)
     pinfo = {"empty": False, "placed_xyxy": [20, 30, 236, 90]}
     out_hl, out_info = poster_ad._position_headline_with_subject(hl, pinfo, subj, (256, 256), depth_behind_subject=True)
-    assert out_info["depth_behind_applied"] is True and out_info["max_glyph_occl_ratio"] <= 0.25
+    assert out_info["depth_behind_applied"] is True and out_info["max_glyph_occl_ratio"] <= 0.20
+    assert out_info["max_batchim_occl_ratio"] <= 0.18
     out_a = np.asarray(out_hl.getchannel("A"))
-    assert int(out_a[85, 128]) == 0      # 피사체 팁 뒤쪽 제목 픽셀은 투명 처리되어 전경 피사체가 앞으로 나옴
+    assert int(out_a[88, 126]) == 0      # 피사체 끝단 뒤쪽 제목 픽셀은 투명 처리되어 전경 피사체가 앞으로 나옴
     assert int(out_a[50, 60]) == 255     # 나머지 제목은 온전
+
+    # 1b) 회귀 (poster43 serum/c3 '럼', poster44 bibimbap/c3 '물' 반례):
+    #     전체 겹침은 작아도(ov~0.015) 한 음절 하단 30% 받침이 >0.18 깎이면 깊이 마스킹을 차단하고 위로 밀어 받침을 보존해야 함
+    hl_bat = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+    ImageDraw.Draw(hl_bat).rectangle([20, 40, 236, 100], fill=(120, 200, 90, 255))
+    subj_bat = np.zeros((256, 256), dtype=bool)
+    subj_bat[90:230, 108:148] = True  # 스포이드 캡/돌솥 테두리가 중앙 음절 받침 하단 30%의 ~43%를 가림
+    _, info_bat = poster_ad._position_headline_with_subject(
+        hl_bat, {"empty": False, "placed_xyxy": [20, 40, 236, 100]}, subj_bat, (256, 256), depth_behind_subject=True,
+    )
+    assert info_bat["depth_behind_applied"] is False
+    assert info_bat["max_batchim_occl_ratio"] > 0.18
+    assert info_bat["headline_nudged_dy_px"] < 0
+    assert info_bat["headline_subject_ov_after"] <= 0.005
 
     # 2) 회귀 (Codex 독립 반례): 전체 겹침은 0.0833이지만 첫 음절 '한' 전체가 통째로 가려지면 깊이 합성을 거부해야 함
     size_c = (1600, 256)
