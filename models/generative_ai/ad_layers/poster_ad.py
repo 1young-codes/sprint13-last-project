@@ -320,7 +320,7 @@ def extract_text_layer(plate: Image.Image, styled: Image.Image, boxes: list[dict
 
     band = Image.new("L", (width, height), 0)
     draw = ImageDraw.Draw(band)
-    mx, my = max(16, round(96 * width / 1024)), max(12, round(60 * height / 1024))
+    mx, my = max(2, round(96 * width / 1024)), max(2, round(60 * height / 1024))
     for item in boxes:
         x1, y1, x2, y2 = [float(v) for v in item["box"]]
         draw.rectangle([max(0, int(x1 * width) - mx), max(0, int(y1 * height) - my),
