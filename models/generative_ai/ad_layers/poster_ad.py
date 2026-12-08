@@ -98,14 +98,9 @@ SUPPORT_TREATMENTS: tuple[tuple[str, str], ...] = (
     ("circle_stamp_price", "Bold flat matte 2D circular sticker/stamp callout (badge='circle', strictly flat 2D — ZERO 3D gold coin) highlighting the price"),
 )
 
-_RESTRAINED_COLORS = {"monochrome_restrained", "two_tone_editorial"}
-_CASUAL_COLORS = {"vibrant_multicolor_casual", "outlined_pop_contrast", "accent_callout_contrast"}
-_EDITORIAL_VOICES = {"high_contrast_editorial_serif", "crisp_architectural_geometric", "refined_literary_myeongjo", "expressive_korean_brush"}
-_CASUAL_VOICES = {"plump_rounded_pop", "ultra_heavy_blocky_poster", "playful_hand_lettered", "outlined_2d_pop_sticker"}
-
 
 def sample_creative_directions(count: int, seed_key: str) -> list[dict]:
-    """5개 직교 디자인 축에서 개념 간 겹침 없이 조합 방향을 샘플링합니다 (고정 템플릿 없이 12,000갈래 탐색)."""
+    """5개 디자인 축에서 시안 간 축 중복 없이 조합 방향을 샘플링합니다."""
     digest = hashlib.sha256(seed_key.encode("utf-8")).digest()
     rng = random.Random(int.from_bytes(digest[:8], "big"))
 
@@ -124,47 +119,22 @@ def sample_creative_directions(count: int, seed_key: str) -> list[dict]:
     backdrops = pick_unique(BACKDROP_WORLDS, count)
     layouts = pick_unique(MACRO_LAYOUTS, count)
     supports = pick_unique(SUPPORT_TREATMENTS, count)
-
-    # 최소 1개는 절제된 단색/투톤, 2개 이상이면 최소 1개는 캐주얼 멀티컬러/아웃라인/포인트 대비를 포함
     colors = pick_unique(COLOR_STRATEGIES, count)
-    if count >= 2:
-        c_keys = [k for k, _ in colors]
-        if not any(k in _RESTRAINED_COLORS for k in c_keys):
-            colors[0] = rng.choice([c for c in COLOR_STRATEGIES if c[0] in _RESTRAINED_COLORS])
-        c_keys = [k for k, _ in colors]
-        if not any(k in _CASUAL_COLORS for k in c_keys):
-            colors[-1] = rng.choice([c for c in COLOR_STRATEGIES if c[0] in _CASUAL_COLORS])
+    voices = pick_unique(TYPE_VOICES, count)
 
-    # 음성(type_voice)도 색상 전략과 자연스럽게 정합되도록 겹침 없이 배정 (outlined_pop은 outlined_2d_pop_sticker와 일치)
     voice_map = dict(TYPE_VOICES)
-    used_voices: set[str] = set()
-    chosen_voices: list[tuple[str, str]] = []
-    for c_key, _ in colors:
-        if c_key == "outlined_pop_contrast" and "outlined_2d_pop_sticker" not in used_voices:
-            vk = "outlined_2d_pop_sticker"
-        elif c_key in _RESTRAINED_COLORS:
-            avail = [k for k, _ in TYPE_VOICES if k in _EDITORIAL_VOICES and k not in used_voices]
-            if not avail:
-                avail = [k for k, _ in TYPE_VOICES if k not in used_voices] or [k for k, _ in TYPE_VOICES]
-            vk = rng.choice(avail)
-        else:
-            avail = [k for k, _ in TYPE_VOICES if k in _CASUAL_VOICES and k != "outlined_2d_pop_sticker" and k not in used_voices]
-            if not avail:
-                avail = [k for k, _ in TYPE_VOICES if k not in used_voices] or [k for k, _ in TYPE_VOICES]
-            vk = rng.choice(avail)
-        used_voices.add(vk)
-        chosen_voices.append((vk, voice_map[vk]))
-
-    # outlined_2d_pop_sticker가 뽑혔는데 색전략이 outlined가 아니면 둘의 일관성 보정
     color_map = dict(COLOR_STRATEGIES)
+    # outlined_pop_contrast와 outlined_2d_pop_sticker만 서로 충돌하지 않게 정합 유지 (강제 슬롯 할당 없음)
     directions: list[dict] = []
     for idx in range(count):
         b_key, b_desc = backdrops[idx]
         l_key, l_desc = layouts[idx]
-        v_key, v_desc = chosen_voices[idx]
+        v_key, v_desc = voices[idx]
         c_key, c_desc = colors[idx]
         s_key, s_desc = supports[idx]
-        if v_key == "outlined_2d_pop_sticker" and c_key != "outlined_pop_contrast":
+        if c_key == "outlined_pop_contrast" and v_key != "outlined_2d_pop_sticker":
+            v_key, v_desc = "outlined_2d_pop_sticker", voice_map["outlined_2d_pop_sticker"]
+        elif v_key == "outlined_2d_pop_sticker" and c_key != "outlined_pop_contrast":
             c_key, c_desc = "outlined_pop_contrast", color_map["outlined_pop_contrast"]
         directions.append({
             "slot": idx + 1,
@@ -711,38 +681,99 @@ def _hex_luma(value: str) -> float:
     return 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
 
 
-def _ensure_headline_presence(headline_boxes: list[dict], support_boxes: list[dict]) -> list[dict]:
-    """얕고 넓은 2줄 제목 상자(예: 높이 0.14)가 세로 병목으로 축소되지 않게 빈 수직 여백으로 확장합니다."""
-    if not headline_boxes:
-        return []
-    out = [dict(item, box=[float(v) for v in item["box"]]) for item in headline_boxes]
-    ux1 = min(item["box"][0] for item in out)
-    uy1 = min(item["box"][1] for item in out)
-    ux2 = max(item["box"][2] for item in out)
-    uy2 = max(item["box"][3] for item in out)
-    cur_h = uy2 - uy1
-    min_h = 0.23 if len(out) >= 2 else 0.13
-    if cur_h >= min_h:
-        return out
+def _ensure_headline_presence(headline_boxes: list[dict], support_boxes: list[dict],
+                              subject_mask: np.ndarray | None = None) -> tuple[list[dict], list[dict]]:
+    """얕고 넓은 2줄 제목 상자(예: 높이 0.15)가 세로 병목으로 축소되지 않게 확장합니다.
 
-    # 같은 가로 대역에 놓인 위/아래 보조 문구와 겹치지 않는 최대 수직 확장 한계 계산
-    top_limit, bot_limit = 0.04, 0.96
-    gap = 0.018
-    for sb in support_boxes:
-        sx1, sy1, sx2, sy2 = [float(v) for v in sb["box"]]
-        if min(ux2, sx2) > max(ux1, sx1):
-            if sy2 <= uy1 + 0.02:
-                top_limit = max(top_limit, sy2 + gap)
-            elif sy1 >= uy2 - 0.02:
-                bot_limit = min(bot_limit, sy1 - gap)
+    바로 인접한 보조 문구(product/price)가 확장을 막는 경우(예: poster33 lipstick/c1),
+    아래/위 빈 공간에 피사체 충돌 없이 함께 밀어낼 수 있으면 보조 문구 묶음도 같이 이동해 공간을 확보합니다.
+    """
+    if not headline_boxes:
+        return [], [dict(item) for item in support_boxes]
+    out_hl = [dict(item, box=[float(v) for v in item["box"]]) for item in headline_boxes]
+    out_sup = [dict(item, box=[float(v) for v in item["box"]]) for item in support_boxes]
+    ux1 = min(item["box"][0] for item in out_hl)
+    uy1 = min(item["box"][1] for item in out_hl)
+    ux2 = max(item["box"][2] for item in out_hl)
+    uy2 = max(item["box"][3] for item in out_hl)
+    cur_h = uy2 - uy1
+    min_h = 0.22 if len(out_hl) >= 2 else 0.13
+    if cur_h >= min_h:
+        return out_hl, out_sup
+
+    gap = 0.016
+
+    def _limits(sboxes: list[dict]) -> tuple[float, float]:
+        top_lim, bot_lim = 0.04, 0.96
+        for sb in sboxes:
+            sx1, sy1, sx2, sy2 = sb["box"]
+            if min(ux2, sx2) > max(ux1, sx1):
+                if sy2 <= uy1 + 0.02:
+                    top_lim = max(top_lim, sy2 + gap)
+                elif sy1 >= uy2 - 0.02:
+                    bot_lim = min(bot_lim, sy1 - gap)
+        return top_lim, bot_lim
+
+    top_limit, bot_limit = _limits(out_sup)
     avail_h = bot_limit - top_limit
+
+    # 바로 아래(또는 위) 보조 문구가 제목 확장을 막고 있으면, 빈 공간이 허락하는 범위 내에서 보조 문구 묶음을 함께 밀어 공간 확보
+    if avail_h < min_h:
+        shortfall = min_h - avail_h
+        subj_pad = None
+        if subject_mask is not None:
+            from scipy.ndimage import binary_dilation
+            subj = np.asarray(subject_mask, dtype=bool)
+            subj_pad = binary_dilation(subj, iterations=max(2, round(10 * min(subj.shape) / 1024)))
+        cy = 0.5 * (uy1 + uy2)
+        direction = 1.0 if cy <= 0.5 else -1.0
+        # 제목 바로 아래(direction>0) 또는 위(direction<0)에 붙어 있는 가로 겹침 보조 문구들 수집
+        blocking = [
+            i for i, sb in enumerate(out_sup)
+            if min(ux2, sb["box"][2]) > max(ux1, sb["box"][0])
+            and ((direction > 0 and sb["box"][1] >= uy2 - 0.02 and sb["box"][1] <= uy2 + 0.25)
+                 or (direction < 0 and sb["box"][3] <= uy1 + 0.02 and sb["box"][3] >= uy1 - 0.25))
+        ]
+        if blocking:
+            for frac in (1.0, 0.75, 0.5):
+                dy = direction * shortfall * frac
+                cand_sup = [dict(sb, box=list(sb["box"])) for sb in out_sup]
+                ok_shift = True
+                for i in blocking:
+                    bx1, by1, bx2, by2 = cand_sup[i]["box"]
+                    ny1, ny2 = by1 + dy, by2 + dy
+                    if ny1 < 0.03 or ny2 > 0.96:
+                        ok_shift = False
+                        break
+                    if subj_pad is not None and _mask_overlap_ratio(subj_pad, [bx1, ny1, bx2, ny2]) > 0.01:
+                        ok_shift = False
+                        break
+                    cand_sup[i]["box"] = [round(bx1, 4), round(ny1, 4), round(bx2, 4), round(ny2, 4)]
+                if not ok_shift:
+                    continue
+                # 이동한 보조 문구가 다른 보조 문구와 겹치지 않는지 확인
+                for a in range(len(cand_sup)):
+                    for b in range(a + 1, len(cand_sup)):
+                        ba, bb = cand_sup[a]["box"], cand_sup[b]["box"]
+                        if min(ba[2], bb[2]) > max(ba[0], bb[0]) and min(ba[3], bb[3]) + 0.01 > max(ba[1], bb[1]):
+                            ok_shift = False
+                            break
+                    if not ok_shift:
+                        break
+                if ok_shift:
+                    new_top, new_bot = _limits(cand_sup)
+                    if (new_bot - new_top) > avail_h + 0.01:
+                        out_sup = cand_sup
+                        top_limit, bot_limit = new_top, new_bot
+                        avail_h = bot_limit - top_limit
+                        break
+
     if avail_h <= cur_h + 0.005:
-        return out
+        return out_hl, out_sup
 
     target_h = min(min_h, avail_h)
     need = target_h - cur_h
     cy = 0.5 * (uy1 + uy2)
-    # 상단 제목은 아래로, 하단 제목은 위로 여유 있게 확장
     if cy < 0.45:
         ny1 = max(top_limit, uy1 - need * 0.25)
         ny2 = min(bot_limit, ny1 + target_h)
@@ -756,11 +787,11 @@ def _ensure_headline_presence(headline_boxes: list[dict], support_boxes: list[di
         ny2 = min(bot_limit, ny1 + target_h)
         ny1 = max(top_limit, ny2 - target_h)
 
-    step = (ny2 - ny1) / len(out)
-    for idx, item in enumerate(out):
+    step = (ny2 - ny1) / len(out_hl)
+    for idx, item in enumerate(out_hl):
         bx1, _, bx2, _ = item["box"]
         item["box"] = [round(bx1, 4), round(ny1 + idx * step, 4), round(bx2, 4), round(ny1 + (idx + 1) * step, 4)]
-    return out
+    return out_hl, out_sup
 
 
 def _rescue_headline_plate_contrast(plate: Image.Image, headline_boxes: list[dict],
@@ -801,7 +832,12 @@ def _rescue_headline_plate_contrast(plate: Image.Image, headline_boxes: list[dic
 
 
 def _choose_blueprint_bg(headline_boxes: list[dict]) -> tuple[list[dict], bool]:
-    """다색/아웃라인 제목의 모든 줄이 순수 검정/흰색 바탕 추출(extract_headline_bw)에서 사라지지 않게 극성을 보장합니다."""
+    """다색/아웃라인 제목의 추출 바탕(pure_black vs pure_white)을 고르며, 실제 포스터 대비 색상은 파괴하지 않습니다.
+
+    모든 줄이 단일 바탕에서 안전 추출(signal >= 95)되면 단일 극성을 반환합니다.
+    상단 흰 배경의 어두운 글자(#1A1A1A)와 하단 어두운 배경의 흰 글자(#FFFFFF)처럼 서로 반대 극성이 공존하면
+    억지로 한 색을 뒤집어 실제 배경 대비를 망가뜨리지 않고, 각 항목에 개별 `_bg_is_black`을 표시해 분리 추출합니다.
+    """
     if not headline_boxes:
         return [], True
     out = [dict(item) for item in headline_boxes]
@@ -822,26 +858,27 @@ def _choose_blueprint_bg(headline_boxes: list[dict]) -> tuple[list[dict], bool]:
 
     min_black = min(_sig_black(c) for c in all_colors)
     min_white = min(_sig_white(c) for c in all_colors)
-    bg_is_black = min_black >= min_white
+    if min_black >= 95 or min_white >= 95:
+        bg_is_black = min_black >= min_white
+        for item in out:
+            item["_bg_is_black"] = bg_is_black
+        return out, bg_is_black
 
-    # 선택된 캔버스에서 신호가 약한(< 95) 줄 색/외곽선이 있으면 안전 극성으로 보정
+    # 혼합 극성(예: 흰 상단 위 #1A1A1A + 어두운 하단 위 #FFFFFF): 색을 덮어써 대비를 깨지 않고 줄별 안전 극성 부여
     for item in out:
-        col = item.get("color", "#FFFFFF" if bg_is_black else "#1E1A18")
-        sig = _sig_black(col) if bg_is_black else _sig_white(col)
-        if sig < 95:
-            if item.get("outline_color") and not bg_is_black:
-                item["color"] = "#FFE55C"  # 흰 캔버스에서 어두운 외곽선과 함께 선명히 추출되는 밝은 옐로우 필
-            else:
-                item["color"] = "#FFF6D6" if bg_is_black else "#241D1A"
+        col = item.get("color", "#FFFFFF")
         out_c = item.get("outline_color")
-        if out_c:
-            osig = _sig_black(out_c) if bg_is_black else _sig_white(out_c)
-            if osig < 95:
-                if bg_is_black:
-                    item["outline_color"] = None
-                else:
-                    item["outline_color"] = "#1E1815"
-    return out, bg_is_black
+        cols = [col, out_c] if out_c else [col]
+        ib = min(_sig_black(c) for c in cols)
+        iw = min(_sig_white(c) for c in cols)
+        line_black = ib >= iw
+        item["_bg_is_black"] = line_black
+        # 단일 줄 내부에서 fill+outline이 서로 충돌해 둘 다 신호<95인 극단 케이스만 outline 정리
+        if out_c and (min(_sig_black(col), _sig_black(out_c)) if line_black else min(_sig_white(col), _sig_white(out_c))) < 95:
+            item["outline_color"] = None
+            item["_bg_is_black"] = _sig_black(col) >= _sig_white(col)
+    primary_black = sum(1 for it in out if it["_bg_is_black"]) >= (len(out) / 2.0)
+    return out, primary_black
 
 
 def render_headline_blueprint(headline_boxes: list[dict], size: tuple[int, int], bg_is_black: bool,
@@ -1338,13 +1375,80 @@ def _compute_subject_mask(mask_model, plate: Image.Image) -> np.ndarray | None:
     return m > 0.5
 
 
+def _max_glyph_occlusion_ratio(hl_mask: np.ndarray, subj: np.ndarray) -> float:
+    """제목의 각 줄·음절 단위 가로 세그먼트별 최대 피사체 가림 비율을 계산합니다.
+
+    전체 픽셀 평균 겹침(예: 0.083)은 작더라도 첫 음절 한 글자('한')가 통째로 지워지는 사례를 막습니다.
+    """
+    row_has = hl_mask.any(axis=1)
+    if not row_has.any():
+        return 0.0
+    # 수직 투영으로 줄(line) 구간 분리
+    ys = np.nonzero(row_has)[0]
+    line_bands: list[tuple[int, int]] = []
+    start = int(ys[0])
+    prev = start
+    for y in ys[1:]:
+        yi = int(y)
+        if yi > prev + 3:
+            line_bands.append((start, prev + 1))
+            start = yi
+        prev = yi
+    line_bands.append((start, prev + 1))
+
+    max_loss = 0.0
+    for ly1, ly2 in line_bands:
+        band_hl = hl_mask[ly1:ly2, :]
+        band_subj = subj[ly1:ly2, :]
+        line_h = max(1, ly2 - ly1)
+        col_has = band_hl.any(axis=0)
+        xs = np.nonzero(col_has)[0]
+        if len(xs) == 0:
+            continue
+        # 한글 자모(초성/중성) 사이의 좁은 틈은 한 음절로 묶고, 음절 간 띄어쓰기/간격은 분리
+        jamo_gap = max(2, round(line_h * 0.11))
+        segs: list[tuple[int, int]] = []
+        sx = int(xs[0])
+        sp = sx
+        for x in xs[1:]:
+            xi = int(x)
+            if xi > sp + jamo_gap:
+                segs.append((sx, sp + 1))
+                sx = xi
+            sp = xi
+        segs.append((sx, sp + 1))
+
+        # 붙어 있는 넓은 세그먼트(붙여쓴 글자열)도 음절 폭(0.85 * line_h) 단위로 세분화해 한 글자 통삭제를 차단
+        slice_w = max(8, round(line_h * 0.85))
+        glyph_spans: list[tuple[int, int]] = []
+        for gx1, gx2 in segs:
+            if (gx2 - gx1) <= slice_w * 1.4:
+                glyph_spans.append((gx1, gx2))
+            else:
+                cur = gx1
+                while cur < gx2:
+                    nxt = min(gx2, cur + slice_w)
+                    glyph_spans.append((cur, nxt))
+                    cur = nxt
+
+        for gx1, gx2 in glyph_spans:
+            g_hl = band_hl[:, gx1:gx2]
+            g_px = int(g_hl.sum())
+            if g_px < 16:
+                continue
+            loss = float((g_hl & band_subj[:, gx1:gx2]).sum()) / g_px
+            if loss > max_loss:
+                max_loss = loss
+    return max_loss
+
+
 def _position_headline_with_subject(placed_headline: Image.Image, placement_info: dict,
                                     subject_mask: np.ndarray | None, size: tuple[int, int],
                                     *, depth_behind_subject: bool = False) -> tuple[Image.Image, dict]:
     """배치된 제목과 피사체 마스크의 상호작용을 처리합니다.
 
-    - depth_behind_subject=True이고 가벼운 겹침(0.008 < ov <= 0.14)이면 매거진 커버 깊이 레이어링으로
-      피사체 최상단이 제목 앞으로 나오게 알파만 정교하게 마스킹합니다 (plate + text_layer == ad 불변 유지).
+    - depth_behind_subject=True이고 전체 겹침(0.008..0.12)과 음절별 최대 가림(<= 0.25)을 모두 만족할 때만
+      매거진 커버 깊이 레이어링으로 피사체 최상단이 앞으로 나오게 알파를 마스킹합니다 (한 글자 통삭제 차단).
     - 일반 비겹침 모드에서 제목이 주변 소품/그릇과 스치면(ov > 0.025) 수직 ±8% 범위 내 최소 겹침 자리로 보정합니다.
     """
     info = dict(placement_info)
@@ -1363,11 +1467,13 @@ def _position_headline_with_subject(placed_headline: Image.Image, placement_info
         return placed_headline, info
 
     orig_ov = float((hl_mask & subj).sum()) / hl_px
+    max_glyph_loss = _max_glyph_occlusion_ratio(hl_mask, subj)
     info["headline_subject_ov"] = round(orig_ov, 4)
+    info["max_glyph_occl_ratio"] = round(max_glyph_loss, 4)
     info["depth_behind_applied"] = False
     info["headline_nudged_dy_px"] = 0
 
-    if depth_behind_subject and 0.008 < orig_ov <= 0.14:
+    if depth_behind_subject and 0.008 < orig_ov <= 0.12 and max_glyph_loss <= 0.25:
         fg_soft = np.asarray(
             Image.fromarray(subj.astype(np.uint8) * 255, "L").filter(ImageFilter.GaussianBlur(1.0)),
             dtype=np.float32,
@@ -1377,7 +1483,7 @@ def _position_headline_with_subject(placed_headline: Image.Image, placement_info
         info["depth_behind_applied"] = True
         return Image.fromarray(out_arr, "RGBA"), info
 
-    if not depth_behind_subject and orig_ov > 0.025:
+    if (not depth_behind_subject and orig_ov > 0.025) or (depth_behind_subject and max_glyph_loss > 0.25):
         px1, py1, px2, py2 = info["placed_xyxy"]
         crop = placed_headline.crop((px1, py1, px2, py2))
         crop_mask = np.asarray(crop.getchannel("A"), dtype=np.uint8) > 32
@@ -1417,29 +1523,43 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     raw_headline_boxes = [item for item in boxes if item.get("role") == "headline"]
     support_boxes = [item for item in boxes if item.get("role") != "headline"]
 
-    headline_boxes = _ensure_headline_presence(raw_headline_boxes, support_boxes)
+    headline_boxes, support_boxes = _ensure_headline_presence(raw_headline_boxes, support_boxes, plate_subject_mask)
     headline_boxes = _rescue_headline_plate_contrast(plate, headline_boxes, plate_subject_mask)
     headline_boxes, bg_is_black = _choose_blueprint_bg(headline_boxes)
-    bg_name = "black" if bg_is_black else "white"
+    polarities = {bool(it.get("_bg_is_black", bg_is_black)) for it in headline_boxes}
+    split_polarity = len(polarities) > 1
 
-    target_aspect = None
-    if headline_boxes:
-        ux1 = min(float(item["box"][0]) for item in headline_boxes) * size[0]
-        uy1 = min(float(item["box"][1]) for item in headline_boxes) * size[1]
-        ux2 = max(float(item["box"][2]) for item in headline_boxes) * size[0]
-        uy2 = max(float(item["box"][3]) for item in headline_boxes) * size[1]
-        target_aspect = max(0.5, (ux2 - ux1) / max(1.0, uy2 - uy1))
+    def _aspect_for(hboxes: list[dict]) -> float | None:
+        if not hboxes:
+            return None
+        ux1 = min(float(item["box"][0]) for item in hboxes) * size[0]
+        uy1 = min(float(item["box"][1]) for item in hboxes) * size[1]
+        ux2 = max(float(item["box"][2]) for item in hboxes) * size[0]
+        uy2 = max(float(item["box"][3]) for item in hboxes) * size[1]
+        return max(0.5, (ux2 - ux1) / max(1.0, uy2 - uy1))
 
-    blueprint, blueprint_geom = render_headline_blueprint(
-        headline_boxes, size, bg_is_black, target_aspect=target_aspect,
-    )
     fallback_style = concept.get("lettering", "")
-    lines_formatted = "\n".join(f'  Line {i + 1}: "{item["text"]}"' for i, item in enumerate(headline_boxes))
-    headline_prompt = rule["headline_block_prompt"].format(
-        headline_style=concept.get("headline_style") or fallback_style,
-        lines_formatted=lines_formatted,
-        bg_name=bg_name,
-    )
+    if split_polarity:
+        polarity_groups = [
+            (grp_black, [it for it in headline_boxes if bool(it.get("_bg_is_black", bg_is_black)) is grp_black])
+            for grp_black in (True, False)
+        ]
+        polarity_groups = [(gb, grp) for gb, grp in polarity_groups if grp]
+    else:
+        polarity_groups = [(bg_is_black, headline_boxes)]
+
+    group_specs = []
+    for grp_black, grp_boxes in polarity_groups:
+        gbp, ggeom = render_headline_blueprint(grp_boxes, size, grp_black, target_aspect=_aspect_for(grp_boxes))
+        g_lines_fmt = "\n".join(f'  Line {i + 1}: "{item["text"]}"' for i, item in enumerate(grp_boxes))
+        g_prompt = rule["headline_block_prompt"].format(
+            headline_style=concept.get("headline_style") or fallback_style,
+            lines_formatted=g_lines_fmt,
+            bg_name="black" if grp_black else "white",
+        )
+        group_specs.append((grp_black, grp_boxes, gbp, ggeom, g_prompt))
+
+    blueprint, blueprint_geom, headline_prompt = group_specs[0][2], group_specs[0][3], group_specs[0][4]
     axes = concept.get("creative_axes") if isinstance(concept.get("creative_axes"), dict) else {}
     depth_behind_subject = bool(axes.get("depth_behind_subject"))
 
@@ -1456,15 +1576,55 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     for attempt in range(rule["tries"]):
         used_seed = base_seed + attempt
         raw_name = f"raw_s{used_seed}.png"
-        raw = model.edit(blueprint, headline_prompt, used_seed, steps, size=size).resize(size)
-        raw.save(folder / raw_name)
-        noop_guide, guide_diff_max = is_exact_noop(blueprint, raw)
-        raw_alpha, ext_meta = extract_headline_bw(raw, bg_is_black=bg_is_black)
-        placed_headline, placement_info = place_headline_block(raw_alpha, headline_boxes, size)
+        if not split_polarity:
+            raw = model.edit(blueprint, headline_prompt, used_seed, steps, size=size).resize(size)
+            raw.save(folder / raw_name)
+            noop_guide, guide_diff_max = is_exact_noop(blueprint, raw)
+            raw_alpha, ext_meta = extract_headline_bw(raw, bg_is_black=bg_is_black)
+            placed_headline, placement_info = place_headline_block(raw_alpha, headline_boxes, size)
+            raw_for_ocr = [([texts[0]], raw)]
+        else:
+            placed_headline = Image.new("RGBA", size, (0, 0, 0, 0))
+            noop_guide, guide_diff_max = False, 0.0
+            max_bp99, min_fg, all_xyxy = 0.0, 1.0, []
+            raw_for_ocr = []
+            for gi, (grp_black, grp_boxes, gbp, _, g_prompt) in enumerate(group_specs):
+                g_raw = model.edit(gbp, g_prompt, used_seed, steps, size=size).resize(size)
+                g_raw.save(folder / (raw_name if gi == 0 else f"raw_s{used_seed}_p{gi}.png"))
+                g_noop, g_diff = is_exact_noop(gbp, g_raw)
+                noop_guide = noop_guide or g_noop
+                guide_diff_max = max(guide_diff_max, g_diff)
+                g_alpha, g_meta = extract_headline_bw(g_raw, bg_is_black=grp_black)
+                max_bp99 = max(max_bp99, g_meta["border_p99"])
+                min_fg = min(min_fg, g_meta["fg_ratio"])
+                g_placed, g_pinfo = place_headline_block(g_alpha, grp_boxes, size)
+                if not g_pinfo.get("empty") and g_pinfo.get("placed_xyxy"):
+                    placed_headline = Image.alpha_composite(placed_headline, g_placed)
+                    all_xyxy.append(g_pinfo["placed_xyxy"])
+                raw_for_ocr.append(([it["text"] for it in grp_boxes], g_raw))
+            ext_meta = {"bg_mode": "split_bw", "border_p99": max_bp99, "fg_ratio": min_fg}
+            if all_xyxy:
+                uxy = [
+                    min(p[0] for p in all_xyxy), min(p[1] for p in all_xyxy),
+                    max(p[2] for p in all_xyxy), max(p[3] for p in all_xyxy),
+                ]
+                placement_info = {"empty": False, "placed_xyxy": uxy, "split_polarity": True}
+            else:
+                placement_info = {"empty": True, "split_polarity": True}
+
         placed_headline, placement_info = _position_headline_with_subject(
             placed_headline, placement_info, plate_subject_mask, size,
             depth_behind_subject=depth_behind_subject,
         )
+        # 실제 배치된 제목 픽셀과 바로 뒤 plate 픽셀 간의 실측 밝기 대비 기록
+        if not placement_info.get("empty"):
+            hl_a = np.asarray(placed_headline.getchannel("A"), dtype=np.uint8) > 128
+            if hl_a.any():
+                hl_rgb = np.asarray(placed_headline.convert("RGB"), dtype=np.float32)[hl_a]
+                pl_rgb = np.asarray(plate.convert("RGB"), dtype=np.float32)[hl_a]
+                hl_l = 0.299 * hl_rgb[:, 0] + 0.587 * hl_rgb[:, 1] + 0.114 * hl_rgb[:, 2]
+                pl_l = 0.299 * pl_rgb[:, 0] + 0.587 * pl_rgb[:, 1] + 0.114 * pl_rgb[:, 2]
+                placement_info["actual_placed_contrast_gap"] = round(float(np.abs(hl_l - pl_l).mean()), 1)
         last_placement = placement_info
 
         adj_support_boxes, overlap_unresolved = _resolve_support_overlaps(
@@ -1529,9 +1689,16 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             misreads.append(wrong)
             attempts.append(entry)
             continue
-        raw_wrong, raw_ocr_seen = _check_lettering(ai, raw, [texts[0]], rule)
+        raw_wrong = None
+        raw_ocr_seen_all: list[str] = []
+        for expected_texts, ocr_img in raw_for_ocr:
+            gw, gseen = _check_lettering(ai, ocr_img, expected_texts, rule)
+            if gseen:
+                raw_ocr_seen_all.extend(gseen)
+            if gw is not None and raw_wrong is None:
+                raw_wrong = gw
         entry["raw_ocr_checked"] = True
-        entry["raw_ocr_lettering"] = raw_ocr_seen
+        entry["raw_ocr_lettering"] = raw_ocr_seen_all if raw_ocr_seen_all else None
         entry["raw_ocr_ok"] = raw_wrong is None
         if raw_wrong is not None:
             wrong = f"(원본 제목 오독: {raw_wrong})"

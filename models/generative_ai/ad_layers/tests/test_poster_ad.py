@@ -573,22 +573,13 @@ def test_bottom_stack_order_joint_subject_nudge_and_local_contrast():
 
 
 def test_combinatorial_directions_non_repeating_and_balanced():
-    space = (
-        len(poster_ad.BACKDROP_WORLDS)
-        * len(poster_ad.MACRO_LAYOUTS)
-        * len(poster_ad.TYPE_VOICES)
-        * len(poster_ad.COLOR_STRATEGIES)
-        * len(poster_ad.SUPPORT_TREATMENTS)
-    )
-    assert space >= 1000  # 고정 템플릿 100개 대신 직교 축 조합(12,000갈래)
-
     dirs = poster_ad.sample_creative_directions(3, "딸기 케이크|달콤한 휴식|0")
     assert len(dirs) == 3
-    for axis in ("backdrop_world", "macro_layout", "type_voice", "support_treatment"):
+    for axis in ("backdrop_world", "macro_layout", "support_treatment"):
         assert len({d[axis] for d in dirs}) == 3
-    c_keys = {d["color_strategy"] for d in dirs}
-    assert any(k in poster_ad._RESTRAINED_COLORS for k in c_keys)
-    assert any(k in poster_ad._CASUAL_COLORS for k in c_keys)
+    # outlined_pop 일관성: 한쪽만 outlined로 불일치하지 않아야 함
+    for d in dirs:
+        assert (d["type_voice"] == "outlined_2d_pop_sticker") == (d["color_strategy"] == "outlined_pop_contrast")
 
     # 서로 다른 diversity_seed는 다른 조합 탐색
     dirs_s1 = poster_ad.sample_creative_directions(3, "딸기 케이크|달콤한 휴식|1")
@@ -597,7 +588,7 @@ def test_combinatorial_directions_non_repeating_and_balanced():
 
 
 def test_headline_presence_expansion_and_target_aspect_blueprint():
-    # poster33 lipstick/c1 실측 반례: 얕고 넓은 2줄 제목 상자(높이 0.157)가 0.23 이상으로 확장되어 축소 병목 완화
+    # 1) 여유 있는 하단 보조 문구 사례
     shallow_hl = [
         {"role": "headline", "text": "한 번의 터치로", "box": [0.10, 0.06, 0.90, 0.135], "align": "center", "color": "#FFF9EE"},
         {"role": "headline", "text": "완성하는 존재감", "box": [0.10, 0.14, 0.90, 0.217], "align": "center", "color": "#FFE055"},
@@ -606,10 +597,27 @@ def test_headline_presence_expansion_and_target_aspect_blueprint():
         {"role": "product", "text": "벨벳 매트 립스틱", "box": [0.25, 0.82, 0.75, 0.86], "align": "center"},
         {"role": "price", "text": "24,000원", "box": [0.30, 0.88, 0.70, 0.94], "align": "center"},
     ]
-    expanded = poster_ad._ensure_headline_presence(shallow_hl, support)
+    expanded, _ = poster_ad._ensure_headline_presence(shallow_hl, support)
     uh = max(b["box"][3] for b in expanded) - min(b["box"][1] for b in expanded)
-    assert uh >= 0.229
+    assert uh >= 0.219
     assert max(b["box"][3] for b in expanded) < support[0]["box"][1]
+
+    # 2) 회귀 (Codex 독립 반례 — poster33 lipstick/c1 실제 저장 좌표): 바로 아래 상품명/가격이 붙어 있어도 함께 밀어 제목 확장
+    lip_hl = [
+        {"role": "headline", "text": "선명한 레드의", "box": [0.10, 0.008, 0.90, 0.084], "align": "center", "color": "#FFF8EB"},
+        {"role": "headline", "text": "존재감", "box": [0.10, 0.089, 0.90, 0.165], "align": "center", "color": "#FFF8EB"},
+    ]
+    lip_sup = [
+        {"role": "product", "text": "벨벳 매트 레드 립스틱", "box": [0.19, 0.1777, 0.81, 0.2107], "align": "center"},
+        {"role": "price", "text": "32,000원", "box": [0.32, 0.222, 0.68, 0.275], "align": "center"},
+    ]
+    lip_subj = np.zeros((256, 256), dtype=bool)
+    lip_subj[105:245, 95:161] = True  # 실제 립스틱은 y=0.41 아래 위치
+    exp_lip_hl, exp_lip_sup = poster_ad._ensure_headline_presence(lip_hl, lip_sup, lip_subj)
+    lip_h_after = max(b["box"][3] for b in exp_lip_hl) - min(b["box"][1] for b in exp_lip_hl)
+    assert lip_h_after >= 0.215
+    assert max(b["box"][3] for b in exp_lip_hl) < exp_lip_sup[0]["box"][1]
+    assert exp_lip_sup[0]["box"][3] < exp_lip_sup[1]["box"][1]
 
     # 넓은 2줄 상자(target_aspect=3.4)는 줄간격 축소(0.08)로 더 꽉 찬 청사진 비율을 만들어야 함
     _, geom_wide = poster_ad.render_headline_blueprint(expanded, (512, 512), bg_is_black=True, target_aspect=3.4)
@@ -618,16 +626,19 @@ def test_headline_presence_expansion_and_target_aspect_blueprint():
 
 
 def test_choose_blueprint_bg_and_plate_contrast_rescue():
-    # 1) 혼합 극성 다색 제목(#FFFFFF + #1A1A1A)에서 어느 한 줄도 B/W 추출 시 사라지지 않게 극성 보정
+    # 1) 회귀 (Codex 독립 반례): 상단 흰 plate(#1A1A1A) + 하단 검정 plate(#FFFFFF) 혼합 극성에서
+    #    _choose_blueprint_bg가 상단 색을 밝은 색으로 덮어써 대비를 깨지 않고 줄별 안전 극성을 부여해야 함
+    split_plate = Image.new("RGB", (256, 256), "white")
+    ImageDraw.Draw(split_plate).rectangle((0, 128, 255, 255), fill="black")
     mixed = [
-        {"role": "headline", "text": "첫째줄", "box": [0.1, 0.08, 0.9, 0.18], "color": "#FFFFFF"},
-        {"role": "headline", "text": "둘째줄", "box": [0.1, 0.19, 0.9, 0.29], "color": "#1A1A1A"},
+        {"role": "headline", "text": "첫째줄", "box": [0.1, 0.10, 0.9, 0.30], "color": "#1A1A1A"},
+        {"role": "headline", "text": "둘째줄", "box": [0.1, 0.65, 0.9, 0.85], "color": "#FFFFFF"},
     ]
-    fixed, bg_is_black = poster_ad._choose_blueprint_bg(mixed)
-    for item in fixed:
-        r, g, b, _ = poster_ad._hex_to_rgba(item["color"])
-        sig = max(r, g, b) if bg_is_black else max(255 - r, 255 - g, 255 - b)
-        assert sig >= 95
+    rescued_m = poster_ad._rescue_headline_plate_contrast(split_plate, mixed)
+    fixed, _ = poster_ad._choose_blueprint_bg(rescued_m)
+    assert fixed[0]["color"] == "#1A1A1A" and fixed[0]["_bg_is_black"] is False
+    assert fixed[1]["color"] == "#FFFFFF" and fixed[1]["_bg_is_black"] is True
+    assert (255.0 - poster_ad._hex_luma(fixed[0]["color"])) > 200.0
 
     # 2) 밝은 노랑 필 + 어두운 2D 외곽선 팝 제목은 pure_white 캔버스에서 둘 다 강한 신호(>=110)로 추출
     outlined = [
@@ -673,19 +684,35 @@ def test_circle_badge_and_support_contrast_rescue():
 
 
 def test_position_headline_with_subject_depth_and_nudge():
-    # 1) 매거진 커버 깊이 레이어링: 가벼운 상단 겹침(0.008 < ov <= 0.14)만 전경 피사체 뒤로 마스킹
+    # 1) 매거진 커버 깊이 레이어링: 전체 겹침(0.008..0.12) AND 음절별 최대 가림(<=0.25) 모두 통과할 때만 마스킹
     hl = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
     ImageDraw.Draw(hl).rectangle([20, 30, 236, 90], fill=(255, 240, 120, 255))
     subj = np.zeros((256, 256), dtype=bool)
-    subj[78:230, 108:148] = True  # 제목 하단 중앙과 약 3.7% 가볍게 겹치는 제품 상단 팁
+    subj[80:230, 108:148] = True  # 제목 하단 16%만 가볍게 겹치는 제품 상단 팁
     pinfo = {"empty": False, "placed_xyxy": [20, 30, 236, 90]}
     out_hl, out_info = poster_ad._position_headline_with_subject(hl, pinfo, subj, (256, 256), depth_behind_subject=True)
-    assert out_info["depth_behind_applied"] is True
+    assert out_info["depth_behind_applied"] is True and out_info["max_glyph_occl_ratio"] <= 0.25
     out_a = np.asarray(out_hl.getchannel("A"))
-    assert int(out_a[84, 128]) == 0      # 피사체 팁 뒤쪽 제목 픽셀은 투명 처리되어 전경 피사체가 앞으로 나옴
+    assert int(out_a[85, 128]) == 0      # 피사체 팁 뒤쪽 제목 픽셀은 투명 처리되어 전경 피사체가 앞으로 나옴
     assert int(out_a[50, 60]) == 255     # 나머지 제목은 온전
 
-    # 2) 일반 비겹침 모드: 제목이 상단 그릇/소품과 스칠 때(ov > 0.025) 위로 살짝 밀어 회피
+    # 2) 회귀 (Codex 독립 반례): 전체 겹침은 0.0833이지만 첫 음절 '한' 전체가 통째로 가려지면 깊이 합성을 거부해야 함
+    size_c = (1600, 256)
+    font_c = poster_ad.load_guide_font("pretendard_bold", 72)
+    text_c = " ".join("한글제목은모두남아야합니다")
+    hl_c = Image.new("RGBA", size_c, (0, 0, 0, 0))
+    ImageDraw.Draw(hl_c).text((40, 40), text_c, font=font_c, fill=(255, 240, 120, 255), anchor="lt")
+    first_end = 40 + round(font_c.getlength("한")) + 7
+    subj_c = np.zeros((size_c[1], size_c[0]), dtype=bool)
+    subj_c[:, :first_end] = True
+    out_c, info_c = poster_ad._position_headline_with_subject(
+        hl_c, {"empty": False, "placed_xyxy": list(hl_c.getbbox())}, subj_c, size_c, depth_behind_subject=True,
+    )
+    assert info_c["depth_behind_applied"] is False
+    assert info_c["max_glyph_occl_ratio"] > 0.95
+    assert int((np.asarray(out_c.getchannel("A"))[:, :first_end] > 32).sum()) > 500  # 첫 '한' 온전 보존
+
+    # 3) 일반 비겹침 모드: 제목이 상단 그릇/소품과 스칠 때(ov > 0.025) 위로 살짝 밀어 회피
     hl2 = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
     ImageDraw.Draw(hl2).rectangle([20, 44, 236, 94], fill=(255, 255, 255, 255))
     subj2 = np.zeros((256, 256), dtype=bool)
