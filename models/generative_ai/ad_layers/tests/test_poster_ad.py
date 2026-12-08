@@ -302,6 +302,16 @@ def test_extract_headline_bw_preserves_multicolor_and_interior_opacity():
     assert meta_w["bg_mode"] == "pure_white" and meta_w["border_p99"] == 0.0
     assert int(aw[0, 0]) == 0 and int(aw[64, 40]) == 255 and int(aw[64, 90]) == 255
 
+    # 테두리 모서리(0,0)에 border_max=10 잡음이 있어도 floor가 border_max+2로 차단해 crop이 [0,0,...]으로 붕괴하지 않아야 함
+    white_noisy = Image.new("RGB", (128, 128), (255, 255, 255))
+    white_noisy.putpixel((0, 0), (245, 245, 245))  # border_max = 10
+    ImageDraw.Draw(white_noisy).rectangle([40, 48, 88, 80], fill=(35, 30, 28))
+    rgba_n, meta_n = poster_ad.extract_headline_bw(white_noisy, bg_is_black=False)
+    assert meta_n["border_max"] == 10.0 and meta_n["floor"] >= 12.0
+    assert int(np.asarray(rgba_n.getchannel("A"))[0, 0]) == 0
+    _, pinfo = poster_ad.place_headline_block(rgba_n, [{"box": [0.1, 0.1, 0.9, 0.3], "align": "center"}], (128, 128))
+    assert pinfo["source_crop_xyxy"][0] >= 35 and pinfo["source_crop_xyxy"][1] >= 40
+
 
 def test_resolve_support_overlaps_pushes_colliding_product_below_headline():
     support = [

@@ -451,16 +451,16 @@ def _hex_luma(value: str) -> float:
 
 def render_headline_blueprint(headline_boxes: list[dict], size: tuple[int, int], bg_is_black: bool,
                               gap_ratio: float = 0.14) -> tuple[Image.Image, dict]:
-    """히어로 제목 1~2줄을 순수 검정(#000000) 또는 순수 흰색(#FFFFFF) 중앙에 중립 구조 밑그림으로 크게 그립니다.
+    """히어로 제목 1~2줄을 순수 검정(#000000) 또는 순수 흰색(#FFFFFF) 중앙에 얇은 중립 뼈대 밑그림으로 크게 그립니다.
 
-    각 줄의 기획 color와 align을 개별 보존하며, 입력 폰트 복사(무변환)를 줄이기 위해 구조 가이드 폰트(pretendard_bold)를 씁니다.
+    각 줄의 기획 color와 align을 개별 보존하며, 입력 굵기 복사(약변환)를 줄이기 위해 얇은 구조 뼈대(pretendard_light)를 씁니다.
     """
     width, height = size
     bg_rgb = (0, 0, 0) if bg_is_black else (255, 255, 255)
     canvas = Image.new("RGBA", size, bg_rgb + (255,))
     draw = ImageDraw.Draw(canvas)
 
-    font_key = "pretendard_bold"
+    font_key = "pretendard_light"
     lines = [item["text"] for item in headline_boxes]
     colors = [_hex_to_rgba(item.get("color", "#FFFFFF" if bg_is_black else "#1C1A18")) for item in headline_boxes]
     aligns = [(item.get("align") or "center").strip().lower() for item in headline_boxes]
@@ -531,7 +531,7 @@ def extract_headline_bw(raw: Image.Image, bg_is_black: bool) -> tuple[Image.Imag
     border[:, -b:] = True
     border_p99 = float(np.percentile(peak_ch[border], 99))
     border_max = float(peak_ch[border].max())
-    floor = max(4.0, border_p99 * 1.5)
+    floor = max(4.0, border_p99 * 1.5, border_max + 2.0)
 
     peak_u8 = np.clip(np.rint(peak_ch), 0, 255).astype(np.uint8)
     m_local = np.asarray(Image.fromarray(peak_u8, "L").filter(ImageFilter.MaxFilter(9)), dtype=np.float32)
@@ -572,13 +572,15 @@ def place_headline_block(raw_alpha: Image.Image, headline_boxes: list[dict],
     """추출된 제목 블록 전체를 가로·세로 비례 1:1로 통합 제목 상자 안에 배치합니다."""
     width, height = size
     a_u8 = np.asarray(raw_alpha.getchannel("A"), dtype=np.uint8)
-    fg_any = a_u8 >= 16
+    fg_any = a_u8 >= 48
+    if not fg_any.any():
+        fg_any = a_u8 >= 16
     placed = Image.new("RGBA", size, (0, 0, 0, 0))
     if not fg_any.any() or not headline_boxes:
         return placed, {"empty": True}
 
     ys, xs = np.nonzero(fg_any)
-    pad = max(2, round(6 * width / 1024))
+    pad = max(2, round(8 * width / 1024))
     sx1, sy1 = max(0, int(xs.min()) - pad), max(0, int(ys.min()) - pad)
     sx2, sy2 = min(raw_alpha.width, int(xs.max()) + 1 + pad), min(raw_alpha.height, int(ys.max()) + 1 + pad)
     crop = raw_alpha.crop((sx1, sy1, sx2, sy2))
@@ -827,7 +829,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         misreads.append(wrong)
         attempts.append(entry)
 
-    ok = bool(plate_clean and wrong is None)
+    ok = bool(plate_clean and wrong is None and not last_overlap_unresolved)
     ad_path, failed_path = folder / "ad.png", folder / "failed_ad.png"
     if ok:
         final.save(ad_path)
