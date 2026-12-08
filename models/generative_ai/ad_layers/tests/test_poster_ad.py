@@ -688,11 +688,18 @@ def test_choose_blueprint_bg_and_plate_contrast_rescue():
         assert float(np.median(alpha_j[core_j])) == 255.0
         assert float((alpha_j[core_j] < 250).mean()) == 0.0
 
-    # 5) 보이스별 청사진 서체 분화 검증 (모두 pretendard_medium 하나로 고정되지 않아야 함)
+    # 5) 보이스별 청사진 서체 분화 검증 (복잡 받침 뭉개짐 방지를 위해 ultra_heavy/outlined는 open-counter pretendard_bold 사용)
     assert poster_ad._blueprint_font_for_voice("refined_literary_myeongjo") == "gowun_batang"
     assert poster_ad._blueprint_font_for_voice("high_contrast_editorial_serif") == "noto_serif_kr"
-    assert poster_ad._blueprint_font_for_voice("ultra_heavy_blocky_poster") == "black_han_sans"
+    assert poster_ad._blueprint_font_for_voice("ultra_heavy_blocky_poster") == "pretendard_bold"
+    assert poster_ad._blueprint_font_for_voice("outlined_2d_pop_sticker") == "pretendard_bold"
     assert poster_ad._blueprint_font_for_voice("plump_rounded_pop") == "do_hyeon"
+
+    # 6) 회귀 (poster36 eggs/c1, kimchistew/c2 반례): 아웃라인 2줄 제목은 넓은 target_aspect에서도 줄간격 >= 0.24 보장
+    _, geom_out2 = poster_ad.render_headline_blueprint(
+        fixed_jap, (512, 512), jap_is_black, target_aspect=3.4, blueprint_font="pretendard_bold",
+    )
+    assert geom_out2["has_outline"] is True and geom_out2["gap_ratio"] >= 0.24
 
 
 def test_circle_badge_and_support_contrast_rescue():

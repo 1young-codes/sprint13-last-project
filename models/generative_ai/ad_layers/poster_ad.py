@@ -843,12 +843,12 @@ def _rescue_headline_plate_contrast(plate: Image.Image, headline_boxes: list[dic
 # 2D 타이포 보이스별 청사진 기본 서체 (모든 보이스를 pretendard_medium 하나로 고정해 자형 변형이 약해지던 병목 완화)
 VOICE_BLUEPRINT_FONTS: dict[str, str] = {
     "plump_rounded_pop": "do_hyeon",
-    "ultra_heavy_blocky_poster": "black_han_sans",
+    "ultra_heavy_blocky_poster": "pretendard_bold",
     "high_contrast_editorial_serif": "noto_serif_kr",
     "expressive_korean_brush": "gowun_batang",
     "crisp_architectural_geometric": "pretendard_medium",
     "playful_hand_lettered": "do_hyeon",
-    "outlined_2d_pop_sticker": "do_hyeon",
+    "outlined_2d_pop_sticker": "pretendard_bold",
     "refined_literary_myeongjo": "gowun_batang",
 }
 
@@ -950,6 +950,7 @@ def render_headline_blueprint(headline_boxes: list[dict], size: tuple[int, int],
     outlines = [_hex_to_rgba(item["outline_color"]) if item.get("outline_color") else None for item in headline_boxes]
     aligns = [(item.get("align") or "center").strip().lower() for item in headline_boxes]
 
+    has_any_outline = any(o is not None for o in outlines)
     eff_gap = gap_ratio
     max_w_ratio, max_h_ratio = 0.86, 0.56
     if target_aspect is not None and target_aspect > 0:
@@ -958,6 +959,9 @@ def render_headline_blueprint(headline_boxes: list[dict], size: tuple[int, int],
             max_w_ratio = 0.90
         elif target_aspect <= 1.8:
             max_h_ratio = 0.68
+    # 아웃라인 팝 2줄 제목은 테두리 두께가 위아래로 더해지므로 줄간격 최소 0.24를 보장해 1·2줄 외곽선 충돌 방지 (poster36 eggs/c1, kimchistew/c2 반례)
+    if has_any_outline and len(lines) >= 2:
+        eff_gap = max(eff_gap, 0.24)
     max_w = max(24, int(width * max_w_ratio))
     max_h = max(16, int(height * max_h_ratio))
 
@@ -988,7 +992,7 @@ def render_headline_blueprint(headline_boxes: list[dict], size: tuple[int, int],
             x = x_left + (tot_w - tw)
         else:
             x = (width - tw) // 2
-        sw = max(4, round(best * 0.075)) if outline_fill is not None else 0
+        sw = max(3, round(best * 0.055)) if outline_fill is not None else 0
         _draw_styled_text(draw, x, y_cur, text, info, fill, stroke_w=sw, stroke_fill=outline_fill)
         y_cur += th + line_gap
 
