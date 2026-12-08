@@ -885,7 +885,7 @@ def _rescue_headline_plate_contrast(plate: Image.Image, headline_boxes: list[dic
 #   모델이 기존 굵은 폰트를 그대로 복제하지 않고 확실한 자형·굵기·곡선 변형을 수행할 여지를 확보합니다.
 VOICE_BLUEPRINT_FONTS: dict[str, str] = {
     "plump_rounded_pop": "pretendard_medium",
-    "ultra_heavy_blocky_poster": "pretendard_medium",
+    "ultra_heavy_blocky_poster": "pretendard_bold",
     "high_contrast_editorial_serif": "noto_serif_kr",
     "expressive_korean_brush": "gowun_batang",
     "crisp_architectural_geometric": "pretendard_medium",
@@ -1585,6 +1585,7 @@ def _position_headline_with_subject(placed_headline: Image.Image, placement_info
     info["max_glyph_occl_ratio"] = round(max_glyph_loss, 4)
     info["depth_behind_applied"] = False
     info["headline_nudged_dy_px"] = 0
+    info["headline_nudged_dx_px"] = 0
 
     if depth_behind_subject and 0.008 < orig_ov <= 0.12 and max_glyph_loss <= 0.25:
         fg_soft = np.asarray(
@@ -1623,7 +1624,32 @@ def _position_headline_with_subject(placed_headline: Image.Image, placement_info
             placed_headline = shifted
             px1, py1, px2, py2 = info["placed_xyxy"]
             orig_ov = best_ov
-        # 수직 이동만으로 그릇/제품 테두리 접촉(ov > 0.025, 예: salad/c2)이 남으면,
+        # 대각선 배치 피사체(예: poster40 candle/c2 우측 상단 캔들)로 수직 이동 후에도 겹침이 남으면,
+        # 축소 전에 먼저 안전 여백(4%..96%) 안에서 수평 이동(±14%)으로 크기를 유지한 채 겹침을 피함
+        if orig_ov > 0.025:
+            min_x, max_x = int(0.04 * w), int(0.96 * w) - cw
+            best_dx, best_x_ov = 0, orig_ov
+            max_x_shift = max(8, round(0.14 * w))
+            x_step = max(4, round(0.015 * w))
+            for dx in range(-max_x_shift, max_x_shift + 1, x_step):
+                nx1 = px1 + dx
+                if nx1 < min_x or nx1 > max_x:
+                    continue
+                ov = float((crop_mask & subj[py1:py1 + ch, nx1:nx1 + cw]).sum()) / hl_px
+                if ov < best_x_ov - 0.004 or (abs(ov - best_x_ov) <= 0.002 and abs(dx) < abs(best_dx)):
+                    best_x_ov, best_dx = ov, dx
+            if best_dx != 0 and best_x_ov < orig_ov - 0.008:
+                shifted_x = Image.new("RGBA", size, (0, 0, 0, 0))
+                shifted_x.alpha_composite(crop, (px1 + best_dx, py1))
+                info["placed_xyxy"] = [px1 + best_dx, py1, px2 + best_dx, py2]
+                info["headline_nudged_dx_px"] = best_dx
+                info["headline_subject_ov_after"] = round(best_x_ov, 4)
+                if best_x_ov <= 0.025:
+                    return shifted_x, info
+                placed_headline = shifted_x
+                px1, py1, px2, py2 = info["placed_xyxy"]
+                orig_ov = best_x_ov
+        # 수직·수평 이동만으로 그릇/제품 테두리 접촉(ov > 0.025, 예: salad/c2)이 남으면,
         # 바깥쪽 가장자리(상단 제목은 위쪽, 하단 제목은 아래쪽)에 고정한 부드러운 축소(0.92..0.78)로 깔끔하게 분리
         if orig_ov > 0.025 and ch >= round(0.14 * h):
             align = (info.get("align") or "center").strip().lower()

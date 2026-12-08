@@ -710,7 +710,7 @@ def test_choose_blueprint_bg_and_plate_contrast_rescue():
     # 5) 보이스별 청사진 서체 전략 검증: 세리프/붓캘리는 명조 뼈대, 팝/블록/손글씨/아웃라인은 변형 여지가 큰 pretendard_medium 사용
     assert poster_ad._blueprint_font_for_voice("refined_literary_myeongjo") == "gowun_batang"
     assert poster_ad._blueprint_font_for_voice("high_contrast_editorial_serif") == "noto_serif_kr"
-    assert poster_ad._blueprint_font_for_voice("ultra_heavy_blocky_poster") == "pretendard_medium"
+    assert poster_ad._blueprint_font_for_voice("ultra_heavy_blocky_poster") == "pretendard_bold"
     assert poster_ad._blueprint_font_for_voice("outlined_2d_pop_sticker") == "pretendard_medium"
     assert poster_ad._blueprint_font_for_voice("plump_rounded_pop") == "pretendard_medium"
 
@@ -810,6 +810,19 @@ def test_position_headline_with_subject_depth_and_nudge():
     assert out_info3["depth_behind_applied"] is False
     assert out_info3.get("headline_clearance_scale") in (0.92, 0.85, 0.78)
     assert out_info3["headline_subject_ov_after"] <= 0.015
+
+    # 5) 회귀 (poster40 candle/c2 실측 반례): 대각선 우측 상단 캔들이 제목 우측 끝만 스칠 때,
+    #    축소하지 않고 좌측 수평 이동(headline_nudged_dx_px < 0)으로 원래 크기를 유지한 채 겹침을 해소해야 함
+    hl4 = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+    ImageDraw.Draw(hl4).rectangle([64, 10, 192, 72], fill=(230, 80, 40, 255))
+    subj4 = np.zeros((256, 256), dtype=bool)
+    subj4[48:180, 174:235] = True  # 우측 상단 돌출 캔들
+    pinfo4 = {"empty": False, "align": "center", "placed_xyxy": [64, 10, 192, 72]}
+    _, out_info4 = poster_ad._position_headline_with_subject(hl4, pinfo4, subj4, (256, 256), depth_behind_subject=True)
+    assert out_info4["depth_behind_applied"] is False
+    assert out_info4["headline_nudged_dx_px"] < 0
+    assert out_info4.get("headline_clearance_scale") is None
+    assert out_info4["headline_subject_ov_after"] <= 0.015
 
 
 def test_split_polarity_saves_per_group_guides_prompts_and_raw_files(tmp_path, monkeypatch):
