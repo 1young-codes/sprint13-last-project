@@ -74,25 +74,26 @@ def test_wrong_or_extra_lettering_is_caught():
     assert poster_ad.wrong_lettering(FakeAI({"wrong_key": []}), poster, TEXTS, rule) == "(판독 응답 오류)"
 
 
-def test_plate_first_pipeline_styles_all_roles_and_rejects_shifted_or_eroded(tmp_path, monkeypatch):
+def test_plate_first_pipeline_highcontrast_headline_and_rejects_polluted_or_empty(tmp_path, monkeypatch):
     settings = load_settings()
     plate = Image.new("RGB", (64, 64), (160, 20, 20))
-    shifted = Image.new("RGB", (64, 64), (20, 20, 200))  # 배경이 통째로 밀린 실패 출력
-    eroded = plate.copy()  # 글자가 거의 안 그려져 깎인 실패 출력
-    aligned = plate.copy()
-    ImageDraw.Draw(aligned).rectangle([6, 4, 58, 26], fill=(255, 250, 235))
-    ImageDraw.Draw(aligned).rectangle([6, 48, 58, 60], fill=(255, 240, 180))
+    polluted_bg = Image.new("RGB", (64, 64), (120, 120, 120))  # 순수 검정 바탕이 오염된 실패 출력
+    empty_black = Image.new("RGB", (64, 64), (0, 0, 0))        # 글자가 사라진 빈 출력
+    styled_headline = Image.new("RGB", (64, 64), (0, 0, 0))
+    ImageDraw.Draw(styled_headline).rectangle([10, 18, 54, 46], fill=(255, 245, 225))
 
-    def fake_guide(im, items):
+    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14):
+        bp = Image.new("RGB", size, (0, 0, 0) if bg_is_black else (255, 255, 255))
+        ImageDraw.Draw(bp).rectangle([12, 20, 52, 44], fill=(255, 245, 225) if bg_is_black else (30, 25, 20))
+        return bp, {"blueprint_font": "pretendard_bold", "bg_rgb": [0, 0, 0] if bg_is_black else [255, 255, 255]}
+
+    def fake_support(im, items):
         layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
-        ImageDraw.Draw(layer).rectangle([8, 6, 56, 20], fill=(255, 250, 235, 255))
         ImageDraw.Draw(layer).rectangle([8, 50, 56, 58], fill=(255, 240, 180, 255))
-        masks = [
-            np.asarray(layer.getchannel("A"), dtype=np.uint8) > 20,
-        ]
-        return layer, masks
+        return layer, [np.asarray(layer.getchannel("A"), dtype=np.uint8) > 20]
 
-    monkeypatch.setattr(poster_ad, "render_guide_layer", fake_guide)
+    monkeypatch.setattr(poster_ad, "render_headline_blueprint", fake_blueprint)
+    monkeypatch.setattr(poster_ad, "render_guide_layer", fake_support)
     boxes = {"items": [
         {"role": "headline", "text": "커피 겹의", "box": [0.1, 0.08, 0.9, 0.22], "angle": 0, "color": "#FFF5E0", "font": "noto_serif_kr"},
         {"role": "headline", "text": "딸기 달콤함", "box": [0.1, 0.24, 0.9, 0.36], "angle": 0, "color": "#FFF5E0", "font": "noto_serif_kr"},
@@ -103,25 +104,28 @@ def test_plate_first_pipeline_styles_all_roles_and_rejects_shifted_or_eroded(tmp
         {"lettering": ["SALE"]},  # 첫 번째 바탕에 엉뚱한 글자 → 바탕 재시도
         {"lettering": []},        # 두 번째 바탕 깨끗함 확인
         boxes,                    # 깨끗한 바탕 위 밑그림 배치 (오타·좁은 가격 상자 자동 보정 확인)
-        {"lettering": TEXTS},     # 시드 2 검수 통과 (시드 0 배경 이동, 시드 1 글자 깎임으로 건너뜀)
+        {"lettering": TEXTS},     # 시드 2 검수 통과 (시드 0 바탕 오염, 시드 1 빈 제목으로 건너뜀)
     )
-    model = FakeModel([plate, plate, shifted, eroded, aligned])
+    model = FakeModel([plate, plate, polluted_bg, empty_black, styled_headline])
 
     assert poster_ad.make_poster(model, ai, Image.new("RGB", (8, 8)), CONCEPT, TEXTS, (64, 64), settings, tmp_path / "c1")
     record = json.loads((tmp_path / "c1" / "poster.json").read_text(encoding="utf-8"))
     assert record["ok"] and record["status"] == "ok" and record["plate_clean"] is True
+    assert record["headline_render_mode"] == "qwen_highcontrast_block"
+    assert record["support_render_mode"] == "pil_vector_2d"
+    assert record["bg_mode"] == "pure_black"
     assert record["text_ok"] and record["seed"] == settings["generation"]["seed"] + 2
     assert len(record["attempts"]) == 3
     assert [a["raw_file"] for a in record["attempts"]] == ["raw_s0.png", "raw_s1.png", "raw_s2.png"]
     assert all((tmp_path / "c1" / a["raw_file"]).is_file() for a in record["attempts"])
     assert record["attempts"][0]["ocr_checked"] is False and record["attempts"][2]["ocr_checked"] is True
-    assert any("배경 이동" in reason for reason in record["misreads"])
-    assert any("글자 깎임" in reason for reason in record["misreads"])
+    assert any("바탕 오염" in reason for reason in record["misreads"])
+    assert any("제목 추출 부족" in reason for reason in record["misreads"])
     assert [item["text"] for item in record["boxes"]] == ["커피 곁의", "딸기 달콤함", FIELDS["product_name"], "6,500원"]
     price_box = [item["box"] for item in record["boxes"] if item["role"] == "price"][0]
     assert (price_box[2] - price_box[0]) >= 0.259
     assert "Berry Stack" not in record["plate_prompt"] and "Twosome" not in record["plate_prompt"]
-    assert "oversized gold numerals" in record["restyle_prompt"] and "embossed cream tracked serif" in record["restyle_prompt"]
+    assert "champagne gold foil editorial serif" in record["headline_prompt"]
     assert (tmp_path / "c1" / "ad.png").is_file()
     assert not (tmp_path / "c1" / "failed_ad.png").is_file()
     assert poster_ad.is_poster_completed(tmp_path / "c1")
@@ -135,9 +139,14 @@ def test_noop_guide_return_is_rejected_and_not_marked_completed(tmp_path, monkey
     settings = load_settings()
     plate = Image.new("RGB", (64, 64), (40, 30, 30))
 
-    def fake_guide(im, items):
+    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14):
+        bp = Image.new("RGB", size, (0, 0, 0))
+        ImageDraw.Draw(bp).rectangle([10, 18, 54, 46], fill=(255, 250, 235))
+        return bp, {"blueprint_font": "pretendard_bold"}
+
+    def fake_support(im, items):
         layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
-        ImageDraw.Draw(layer).rectangle([8, 6, 56, 20], fill=(255, 250, 235, 255))
+        ImageDraw.Draw(layer).rectangle([8, 50, 56, 58], fill=(255, 250, 235, 255))
         return layer, [np.asarray(layer.getchannel("A"), dtype=np.uint8) > 20]
 
     class NoOpModel:
@@ -146,7 +155,8 @@ def test_noop_guide_return_is_rejected_and_not_marked_completed(tmp_path, monkey
                 return plate.resize(size)
             return image.resize(size)  # guide 그대로 반환(무변환)
 
-    monkeypatch.setattr(poster_ad, "render_guide_layer", fake_guide)
+    monkeypatch.setattr(poster_ad, "render_headline_blueprint", fake_blueprint)
+    monkeypatch.setattr(poster_ad, "render_guide_layer", fake_support)
     boxes = {"items": [
         {"role": "headline", "text": BRIEF["headline"], "box": [0.1, 0.1, 0.9, 0.25], "font": "do_hyeon"},
         {"role": "product", "text": FIELDS["product_name"], "box": [0.2, 0.3, 0.8, 0.4], "font": "pretendard_bold"},
@@ -200,14 +210,20 @@ def test_make_plate_checks_third_attempt_and_rejects_parse_error(tmp_path, monke
     assert tries == 3 and len(ai_dirty.requests) == 3 and clean is False and seen is None
 
     # plate가 깨끗하지 않으면 리스타일 글자가 맞아도 최종 ok=False(실패)로 남아야 함
-    aligned = plate.copy()
-    ImageDraw.Draw(aligned).rectangle([6, 4, 58, 26], fill=(255, 250, 235))
+    styled_headline = Image.new("RGB", (64, 64), (0, 0, 0))
+    ImageDraw.Draw(styled_headline).rectangle([10, 18, 54, 46], fill=(255, 250, 235))
+
+    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14):
+        bp = Image.new("RGB", size, (0, 0, 0))
+        ImageDraw.Draw(bp).rectangle([12, 20, 52, 44], fill=(255, 250, 235))
+        return bp, {"blueprint_font": "pretendard_bold"}
 
     def fake_guide(im, items):
         layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
-        ImageDraw.Draw(layer).rectangle([8, 6, 56, 20], fill=(255, 250, 235, 255))
+        ImageDraw.Draw(layer).rectangle([8, 50, 56, 58], fill=(255, 250, 235, 255))
         return layer, [np.asarray(layer.getchannel("A"), dtype=np.uint8) > 20]
 
+    monkeypatch.setattr(poster_ad, "render_headline_blueprint", fake_blueprint)
     monkeypatch.setattr(poster_ad, "render_guide_layer", fake_guide)
     boxes = {"items": [
         {"role": "headline", "text": BRIEF["headline"], "box": [0.1, 0.08, 0.9, 0.25], "font": "do_hyeon"},
@@ -215,7 +231,7 @@ def test_make_plate_checks_third_attempt_and_rejects_parse_error(tmp_path, monke
         {"role": "price", "text": "6,500원", "box": [0.5, 0.8, 0.9, 0.9], "font": "pretendard_bold"},
     ]}
     ai_full = FakeAI({"lettering": ["A"]}, {"lettering": ["B"]}, {"lettering": ["C"]}, boxes, {"lettering": TEXTS})
-    model_full = FakeModel([plate, plate, plate, aligned])
+    model_full = FakeModel([plate, plate, plate, styled_headline])
     ok = poster_ad.make_poster(model_full, ai_full, plate, CONCEPT, TEXTS, (64, 64), settings, tmp_path / "dirty_plate")
     assert ok is False
     rec = json.loads((tmp_path / "dirty_plate" / "poster.json").read_text(encoding="utf-8"))
@@ -263,3 +279,36 @@ def test_multiline_box_splits_and_distant_smudge_is_blocked():
     alpha = np.asarray(text_layer.getchannel("A"))
     assert min_cov > 0.9
     assert int(alpha[10:40, 4:20].max()) == 0
+
+
+def test_extract_headline_bw_preserves_multicolor_and_interior_opacity():
+    # 순수 검정 바탕: 밝은 크림 + 빨간 포인트 모두 추출, 테두리 alpha=0, 내부 alpha=255
+    black_canvas = Image.new("RGB", (128, 128), (0, 0, 0))
+    draw = ImageDraw.Draw(black_canvas)
+    draw.rectangle([20, 40, 60, 88], fill=(255, 243, 220))
+    draw.rectangle([72, 40, 108, 88], fill=(214, 38, 42))
+    rgba_b, meta_b = poster_ad.extract_headline_bw(black_canvas, bg_is_black=True)
+    ab = np.asarray(rgba_b.getchannel("A"))
+    assert meta_b["bg_mode"] == "pure_black" and meta_b["border_p99"] == 0.0
+    assert int(ab[0, 0]) == 0 and int(ab[64, 40]) == 255 and int(ab[64, 90]) == 255
+
+    # 순수 흰 바탕: 어두운 에스프레소 + 버건디 모두 추출, 내부 코어 불투명 유지
+    white_canvas = Image.new("RGB", (128, 128), (255, 255, 255))
+    draw_w = ImageDraw.Draw(white_canvas)
+    draw_w.rectangle([20, 40, 60, 88], fill=(53, 36, 28))
+    draw_w.rectangle([72, 40, 108, 88], fill=(155, 28, 42))
+    rgba_w, meta_w = poster_ad.extract_headline_bw(white_canvas, bg_is_black=False)
+    aw = np.asarray(rgba_w.getchannel("A"))
+    assert meta_w["bg_mode"] == "pure_white" and meta_w["border_p99"] == 0.0
+    assert int(aw[0, 0]) == 0 and int(aw[64, 40]) == 255 and int(aw[64, 90]) == 255
+
+
+def test_resolve_support_overlaps_pushes_colliding_product_below_headline():
+    support = [
+        {"role": "product", "text": "상품명", "box": [0.2, 0.16, 0.8, 0.21]},
+        {"role": "price", "text": "6,500원", "box": [0.2, 0.85, 0.8, 0.92]},
+    ]
+    adjusted = poster_ad._resolve_support_overlaps(support, [200, 40, 800, 200], (1024, 1024))
+    # 제목 하단(200px) + 여백(12px) 아래로 밀려야 하며, 안 겹치는 가격은 유지
+    assert adjusted[0]["box"][1] * 1024 >= 211.0
+    assert adjusted[1]["box"] == support[1]["box"]

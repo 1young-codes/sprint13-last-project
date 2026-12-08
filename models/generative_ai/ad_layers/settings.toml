@@ -214,8 +214,10 @@ prompt = "Show the same scene from a very low camera angle at table height, look
 [poster]
 concepts = 3            # 상품마다 디자인이 다른 시안 수
 tries = 3               # 밑그림 레터링 재시도 횟수
-max_shift_noise = 110   # 글자 밖 배경 차이(p92)가 이 값을 넘으면 구도가 밀린 것으로 보고 다음 시드를 시도
-min_box_coverage = 0.35 # 밑그림 글자 픽셀 중 최종 글자 층에 살아남아야 할 최소 비율 (글자 잘림·깎임 방지)
+max_shift_noise = 110   # (레거시 extract_text_layer용) 글자 밖 배경 차이(p92) 상한
+min_box_coverage = 0.35 # (레거시 extract_text_layer용) 밑그림 글자 최소 커버리지
+max_border_noise = 28.0 # 고대비 흑/백 제목 캔버스 테두리 p99 상한 (배경/사진 환각 차단)
+min_headline_px_ratio = 0.004 # 추출된 제목 전경 픽셀 최소 비율 (빈 출력 차단)
 # 글자 검수 전용 모델. 기획에 쓰는 gpt-6-luna는 틀린 글자("달기", "겹의")를 뜻에 맞게 고쳐 읽어 통과시켰습니다(12/7, 4장 중 4장).
 check_model = "gpt-6.1-terra"
 concept_prompt = """You are an award-winning Creative Director at a leading Korean brand design agency creating publishable, real-company commercial advertising posters (at the craft level of flagship Korean brand campaigns on official Instagram and print — pure product-focused still-life campaigns, never amateur banners).
@@ -248,9 +250,9 @@ Return JSON {{"concepts": [...]}} where each concept has:
 - headline_lines: the headline split into 1 or 2 natural poster display lines, characters unchanged
 - scene_layout: ONLY how the hero product and minimal authentic props are framed and which broad area of the frame stays open and calm (NEVER mention text, headline, product name, price, poster, badge, or typography in this field!)
 - type_layout: the bespoke spatial arrangement and alignment of headline, product name, and price within that open composition (varied across concepts — centered hero, flush-left/right editorial, split top/bottom balance, etc.)
-- headline_style: specific 2D Korean display typography craft, finish, ink colour(s), weight/contrast, and personality (NO 3D/bevel/emboss)
-- product_style: cohesive 2D typographic or graphic treatment for the product name that harmonises with the headline (unboxed styled type, hairline/slash lockup, or crisp flat 2D tag/pill ONLY when fitting the concept)
-- price_style: cohesive 2D horizontal price treatment (oversized bold numerals + smaller 원 on one wide horizontal line, styled to match the poster's graphic system — NO 3D, NO round coin)
+- headline_style: concrete bespoke FLAT MATTE 2D Korean display lettering craft — specify stroke thickness contrast, curves, calligraphic/brush/flared-serif/custom-display terminals, ink colour(s), and visual rhythm (NEVER ask for plain generic system fonts, NEVER use 3D/bevel/emboss/sculpted shading, and NEVER ask for literal fruit/object clipart stickers stuck on letters)
+- product_style: cohesive 2D typographic or graphic treatment for the product name that harmonises with the headline (unboxed styled type, hairline/left-bar accent rule, or crisp flat 2D tag/pill ONLY when fitting the concept)
+- price_style: cohesive 2D horizontal price treatment (oversized bold numerals + smaller 원 on one wide horizontal line, optionally with a harmonious accent colour on 원 — NO 3D, NO round coin)
 - palette: 3-5 harmonious colours in plain words derived organically from the product and mood
 - backdrop: rich, dimensional commercial studio or editorial setting with real material texture, natural lighting depth, and generous uncluttered negative space (NO flat single-colour wall, NO harsh HDR grit, NO people/hands)
 - accents: minimal authentic photographic lighting/prop details appropriate to the product, or "none"
@@ -271,7 +273,7 @@ Typography direction: {style}
 
 GENERAL COMMERCIAL LAYOUT PRINCIPLES:
 1. FOLLOW THE CONCEPT & PHOTOGRAPH ORGANICALLY: Do NOT force one fixed template! Use centered symmetry, flush-left editorial, flush-right editorial, or split top/bottom balance according to where this photograph naturally breathes and what the concept specifies.
-2. COMMANDING SCALE & BREATHING ROOM: Give the headline genuine poster presence (never cramped tiny text) with generous line height, keep every box over calm high-contrast pixels, leave comfortable breathing clearance from the hero product's focal details, and NEVER overlap two boxes.
+2. COMMANDING SCALE & BREATHING ROOM: Give the headline genuine poster presence (never cramped tiny text — for a 2-line headline, allocate generous combined vertical height ~0.18..0.28 and wide horizontal span over open space), keep every box over calm high-contrast pixels, leave comfortable breathing clearance from the hero product's focal details, and NEVER overlap two boxes.
 3. SPLIT MULTI-LINE HEADLINES: Always put each line of a multi-line headline in its own separate JSON entry (NEVER put `\n` inside a `text` value). Align multi-line headlines consistently (`align: "center"`, `"left"`, or `"right"`).
 4. PURPOSEFUL 2D GRAPHIC STYLING:
    - Choose `badge: "none"` for clean editorial/luxury/minimal unboxed typography, `badge: "pill"` or `"ribbon"` ONLY when the concept calls for a crisp flat 2D graphic tag/callout (with a `bg_color` that clearly contrasts against the photo behind it), and `badge: "outline"` ONLY for playful/pop outlined display concepts.
@@ -290,8 +292,19 @@ Return JSON {{"items": [...]}} with one entry per line (NEVER use `\n` in `text`
 - color: hex colour like "#FFF9EE" or "#1D1A18" with STRONG luminance contrast against its background or badge
 - badge: "none" | "pill" | "ribbon" | "outline"
 - bg_color: hex colour for pill/ribbon fill or outline stroke (only needed when badge != "none"; must contrast clearly against the photo behind it)
+- divider: optional flat 2D hairline accent for product role ONLY — "none" | "underline" | "left_bar" (use only when fitting the concept)
+- accent_color: optional harmonious hex colour for product divider or price 원 unit (only when fitting the concept)
 - font: one of "gasoek_one", "do_hyeon", "black_han_sans", "gowun_batang", "nanum_myeongjo", "noto_serif_kr", "noto_sans_kr", "pretendard_bold", "pretendard_light"
 """
+headline_block_prompt = """Redesign and transform the plain structural Korean text blueprint in this image into bespoke, agency-grade flat 2D commercial poster display lettering:
+- Bespoke 2D lettering craft: {headline_style}
+- Exact lines to preserve (keep exact line breaks, character order, strokes, and spacing unchanged):
+{lines_formatted}
+RULES:
+1. GENUINELY REDESIGN THE LETTERFORMS: Do NOT copy the plain input sans-serif font — actively reshape stroke thickness contrast, curves, terminals, and display rhythm to match the bespoke craft description while keeping every Korean character instantly legible.
+2. EXACT KOREAN SPELLING: Keep every single Korean character, stroke, line break, alignment, and order 100% exact — do NOT alter any syllable, add extra characters, slashes, clipart illustrations, stickers, symbols, logos, or photographs.
+3. STRICTLY FLAT MATTE 2D GRAPHIC INK ONLY: Clean flat matte 2D ink — NO 3D extrusion, NO bevels, NO emboss, NO internal pillow shading, NO drop shadows, NO outer glows.
+4. Keep the solid pure {bg_name} background completely uniform and unchanged everywhere outside the strokes."""
 restyle_prompt = """Refine and elevate ONLY the Korean lettering (and any 2D graphic badges if present) IN PLACE on this photograph into razor-sharp, publishable Korean commercial 2D poster typography:
 - Headline craft: {headline_style}
 - Product name craft: {product_style}

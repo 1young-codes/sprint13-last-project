@@ -254,13 +254,14 @@ def _measure_styled_text(text: str, font_key: str, size: int, role: str) -> tupl
 
 def _draw_styled_text(draw: ImageDraw.ImageDraw, x: int, y: int, text: str, info: dict,
                       fill: tuple[int, int, int, int], stroke_w: int = 0,
-                      stroke_fill: tuple[int, int, int, int] | None = None) -> None:
+                      stroke_fill: tuple[int, int, int, int] | None = None,
+                      unit_fill: tuple[int, int, int, int] | None = None) -> None:
     kwargs = {"stroke_width": stroke_w, "stroke_fill": stroke_fill} if stroke_w else {}
     if info["split"]:
         draw.text((x - info["nl"], y - info["nt"]), info["num"], font=info["main_font"], fill=fill, **kwargs)
         unit_y = y + max(0, info["nh"] - info["uh"] - max(1, round(info["nh"] * 0.04)))
         draw.text((x + info["nw"] + info["gap"] - info["ul"], unit_y - info["ut"]),
-                  info["unit"], font=info["unit_font"], fill=fill, **kwargs)
+                  info["unit"], font=info["unit_font"], fill=unit_fill or fill, **kwargs)
     else:
         draw.text((x - info["left"], y - info["top"]), text, font=info["main_font"], fill=fill, **kwargs)
 
@@ -308,24 +309,42 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
         draw_stamp = ImageDraw.Draw(stamp)
         tx, ty = pad_x + extra, pad_y + extra
 
+        unit_fill = None
+        if role == "price" and item.get("accent_color"):
+            cand_rgba = _hex_to_rgba(item["accent_color"])
+            cand_luma = 0.299 * cand_rgba[0] + 0.587 * cand_rgba[1] + 0.114 * cand_rgba[2]
+            if abs(cand_luma - bg_luma) >= 55:
+                unit_fill = cand_rgba
+
         if badge in ("pill", "ribbon"):
             bg_hex = item.get("bg_color") or ("#22201E" if fg_luma >= 128 else "#FAF4E8")
             bg_rgba = _hex_to_rgba(bg_hex)
             rect = [extra, extra, stamp_w - extra - 1, stamp_h - extra - 1]
             radius = (stamp_h - extra * 2) // 2 if badge == "pill" else max(3, round(5 * width / 1024))
             draw_stamp.rounded_rectangle(rect, radius=radius, fill=bg_rgba)
-            _draw_styled_text(draw_stamp, tx, ty, text, info, rgba)
+            _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, unit_fill=unit_fill)
         elif badge == "outline":
             out_hex = item.get("bg_color") or ("#1E1B18" if fg_luma >= 128 else "#FFFDF8")
             out_rgba = _hex_to_rgba(out_hex)
             stroke_w = max(4, round(9 * width / 1024))
             sh_dx, sh_dy = max(2, round(4 * width / 1024)), max(3, round(6 * width / 1024))
             _draw_styled_text(draw_stamp, tx + sh_dx, ty + sh_dy, text, info, out_rgba, stroke_w=stroke_w, stroke_fill=out_rgba)
-            _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, stroke_w=stroke_w, stroke_fill=out_rgba)
+            _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, stroke_w=stroke_w, stroke_fill=out_rgba, unit_fill=unit_fill)
         else:
             stroke_w = max(2, round(4 * width / 1024)) if abs(fg_luma - bg_luma) < 70 else 0
             stroke_fill = (250, 245, 235, 255) if fg_luma < 128 else (25, 20, 18, 255)
-            _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, stroke_w=stroke_w, stroke_fill=stroke_fill if stroke_w else None)
+            _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, stroke_w=stroke_w,
+                              stroke_fill=stroke_fill if stroke_w else None, unit_fill=unit_fill)
+            divider = (item.get("divider") or "none").strip().lower()
+            if role == "product" and divider in ("underline", "left_bar"):
+                acc_rgba = _hex_to_rgba(item["accent_color"]) if item.get("accent_color") else rgba
+                rule_t = max(2, round(3 * width / 1024))
+                if divider == "underline":
+                    ry = min(stamp_h - rule_t - 1, ty + th + max(5, round(8 * height / 1024)))
+                    draw_stamp.rectangle([tx, ry, tx + tw, ry + rule_t], fill=acc_rgba)
+                else:
+                    rx = max(2, tx - max(8, round(12 * width / 1024)))
+                    draw_stamp.rectangle([rx, ty + 2, rx + rule_t, ty + th - 2], fill=acc_rgba)
 
         _draw_styled_text(ImageDraw.Draw(text_only), tx, ty, text, info, rgba)
 
@@ -424,6 +443,200 @@ def extract_text_layer(plate: Image.Image, styled: Image.Image, boxes: list[dict
     return final, Image.fromarray(layer_arr, "RGBA"), bg_noise, min_cov
 
 
+def _hex_luma(value: str) -> float:
+    rgba = _hex_to_rgba(value)
+    return 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
+
+
+def render_headline_blueprint(headline_boxes: list[dict], size: tuple[int, int], bg_is_black: bool,
+                              gap_ratio: float = 0.14) -> tuple[Image.Image, dict]:
+    """히어로 제목 1~2줄을 순수 검정(#000000) 또는 순수 흰색(#FFFFFF) 중앙에 중립 구조 밑그림으로 크게 그립니다.
+
+    각 줄의 기획 color와 align을 개별 보존하며, 입력 폰트 복사(무변환)를 줄이기 위해 구조 가이드 폰트(pretendard_bold)를 씁니다.
+    """
+    width, height = size
+    bg_rgb = (0, 0, 0) if bg_is_black else (255, 255, 255)
+    canvas = Image.new("RGBA", size, bg_rgb + (255,))
+    draw = ImageDraw.Draw(canvas)
+
+    font_key = "pretendard_bold"
+    lines = [item["text"] for item in headline_boxes]
+    colors = [_hex_to_rgba(item.get("color", "#FFFFFF" if bg_is_black else "#1C1A18")) for item in headline_boxes]
+    aligns = [(item.get("align") or "center").strip().lower() for item in headline_boxes]
+
+    max_w = max(24, int(width * 0.80))
+    max_h = max(16, int(height * 0.46))
+
+    lo, hi, best = 12, min(240, max(24, height // 2)), 24
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        dims = [_measure_styled_text(text, font_key, mid, "headline")[:2] for text in lines]
+        tot_w = max(tw for tw, _ in dims)
+        line_gap = round(mid * gap_ratio) if len(lines) > 1 else 0
+        tot_h = sum(th for _, th in dims) + line_gap * (len(lines) - 1)
+        if tot_w <= max_w and tot_h <= max_h:
+            best = mid
+            lo = mid + 1
+        else:
+            hi = mid - 1
+
+    measured = [_measure_styled_text(text, font_key, best, "headline") for text in lines]
+    tot_w = max(tw for tw, _, _ in measured)
+    line_gap = round(best * gap_ratio) if len(lines) > 1 else 0
+    tot_h = sum(th for _, th, _ in measured) + line_gap * (len(lines) - 1)
+
+    x_left = (width - tot_w) // 2
+    y_cur = (height - tot_h) // 2
+    for text, (tw, th, info), fill, align in zip(lines, measured, colors, aligns):
+        if align == "left":
+            x = x_left
+        elif align == "right":
+            x = x_left + (tot_w - tw)
+        else:
+            x = (width - tw) // 2
+        _draw_styled_text(draw, x, y_cur, text, info, fill)
+        y_cur += th + line_gap
+
+    return canvas.convert("RGB"), {
+        "blueprint_font": font_key,
+        "bg_rgb": list(bg_rgb),
+        "aligns": aligns,
+        "gap_ratio": gap_ratio,
+        "fitted_font_size_px": best,
+        "block_wh": [int(tot_w), int(tot_h)],
+    }
+
+
+def extract_headline_bw(raw: Image.Image, bg_is_black: bool) -> tuple[Image.Image, dict]:
+    """순수 검정(#000000) 또는 순수 흰색(#FFFFFF) 바탕에서 국소 피크 휴리스틱으로 투명 제목 층을 분리합니다.
+
+    단일 RGB 관측으로 물리적 참 alpha를 일반 식별할 수는 없으므로 휴리스틱 추정치임을 전제로 합니다:
+    - 테두리(b=16) p99 기반 잡음 바닥(floor = max(4.0, border_p99 * 1.5)) 이하는 alpha=0으로 제거.
+    - 9x9 국소 최대 신호(m_local) 대비 비율로 외곽 1~2px 반투명 alpha를 추정하고 반투명 경계만 단순 역산.
+    - MinFilter(5)(약 2px 안쪽) 내부 코어 중 peak_ch >= 0.72 * m_local인 화소는 alpha=1.0으로 유지해
+      어두운 획 내부의 미세 톤 차이로 인한 반투명 얼룩을 방지합니다.
+    - 한계: 검정 바탕의 아주 어두운 잉크나 흰 바탕의 아주 밝은 잉크는 신호가 약해 식별되지 않습니다.
+    """
+    arr = np.asarray(raw.convert("RGB"), dtype=np.float32)
+    height, width = arr.shape[:2]
+    sig = arr if bg_is_black else (255.0 - arr)
+    peak_ch = sig.max(axis=-1)
+
+    b = max(2, min(16, min(width, height) // 8))
+    border = np.zeros((height, width), dtype=bool)
+    border[:b, :] = True
+    border[-b:, :] = True
+    border[:, :b] = True
+    border[:, -b:] = True
+    border_p99 = float(np.percentile(peak_ch[border], 99))
+    border_max = float(peak_ch[border].max())
+    floor = max(4.0, border_p99 * 1.5)
+
+    peak_u8 = np.clip(np.rint(peak_ch), 0, 255).astype(np.uint8)
+    m_local = np.asarray(Image.fromarray(peak_u8, "L").filter(ImageFilter.MaxFilter(9)), dtype=np.float32)
+
+    denom = np.maximum(16.0, m_local - floor)
+    alpha = np.clip((peak_ch - floor) / denom, 0.0, 1.0)
+    alpha[peak_ch <= floor] = 0.0
+
+    fg_bin = Image.fromarray(((peak_ch > floor).astype(np.uint8) * 255), "L")
+    erode_k = 5 if min(width, height) >= 64 else 3
+    interior_mask = (np.asarray(fg_bin.filter(ImageFilter.MinFilter(erode_k))) > 0) & (peak_ch >= 0.72 * m_local)
+    alpha[interior_mask] = 1.0
+
+    a_u8 = np.rint(alpha * 255.0).astype(np.uint8)
+    out_rgb = np.clip(np.rint(arr), 0, 255).astype(np.uint8)
+    semi = (a_u8 > 0) & (a_u8 < 255)
+    if semi.any():
+        as_col = (a_u8[semi].astype(np.float32) / 255.0)[:, None]
+        recovered = (arr[semi] / as_col) if bg_is_black else (255.0 - (255.0 - arr[semi]) / as_col)
+        out_rgb[semi] = np.rint(np.clip(recovered, 0.0, 255.0)).astype(np.uint8)
+
+    fg_px = int((a_u8 >= 16).sum())
+    rgba = np.concatenate([out_rgb, a_u8[..., None]], axis=-1)
+    return Image.fromarray(rgba, "RGBA"), {
+        "bg_mode": "pure_black" if bg_is_black else "pure_white",
+        "border_p99": round(border_p99, 2),
+        "border_max": round(border_max, 2),
+        "floor": round(floor, 2),
+        "solid_px": int((a_u8 == 255).sum()),
+        "semi_px": int(semi.sum()),
+        "zero_px": int((a_u8 == 0).sum()),
+        "fg_ratio": round(fg_px / max(1, height * width), 5),
+    }
+
+
+def place_headline_block(raw_alpha: Image.Image, headline_boxes: list[dict],
+                         size: tuple[int, int]) -> tuple[Image.Image, dict]:
+    """추출된 제목 블록 전체를 가로·세로 비례 1:1로 통합 제목 상자 안에 배치합니다."""
+    width, height = size
+    a_u8 = np.asarray(raw_alpha.getchannel("A"), dtype=np.uint8)
+    fg_any = a_u8 >= 16
+    placed = Image.new("RGBA", size, (0, 0, 0, 0))
+    if not fg_any.any() or not headline_boxes:
+        return placed, {"empty": True}
+
+    ys, xs = np.nonzero(fg_any)
+    pad = max(2, round(6 * width / 1024))
+    sx1, sy1 = max(0, int(xs.min()) - pad), max(0, int(ys.min()) - pad)
+    sx2, sy2 = min(raw_alpha.width, int(xs.max()) + 1 + pad), min(raw_alpha.height, int(ys.max()) + 1 + pad)
+    crop = raw_alpha.crop((sx1, sy1, sx2, sy2))
+
+    ux1 = min(float(item["box"][0]) for item in headline_boxes) * width
+    uy1 = min(float(item["box"][1]) for item in headline_boxes) * height
+    ux2 = max(float(item["box"][2]) for item in headline_boxes) * width
+    uy2 = max(float(item["box"][3]) for item in headline_boxes) * height
+    tw, th = max(1.0, ux2 - ux1), max(1.0, uy2 - uy1)
+    sw, sh = float(crop.width), float(crop.height)
+    scale = min(tw / sw, th / sh)
+    nw, nh = max(1, round(sw * scale)), max(1, round(sh * scale))
+    resized = crop.resize((nw, nh), Image.Resampling.LANCZOS)
+
+    align = (headline_boxes[0].get("align") or "center").strip().lower()
+    if align == "left":
+        px = round(ux1)
+    elif align == "right":
+        px = round(ux2 - nw)
+    else:
+        px = round((ux1 + ux2 - nw) / 2.0)
+    py = round((uy1 + uy2 - nh) / 2.0)
+    px = max(0, min(width - nw, px))
+    py = max(0, min(height - nh, py))
+    placed.alpha_composite(resized, (px, py))
+    return placed, {
+        "empty": False,
+        "align": align,
+        "source_crop_xyxy": [sx1, sy1, sx2, sy2],
+        "unified_headline_box_xyxy": [round(ux1, 1), round(uy1, 1), round(ux2, 1), round(uy2, 1)],
+        "placed_xyxy": [px, py, px + nw, py + nh],
+        "scale": round(scale, 4),
+    }
+
+
+def _resolve_support_overlaps(support_boxes: list[dict], placed_xyxy: list[int] | None,
+                              size: tuple[int, int]) -> list[dict]:
+    """실제 배치된 제목 블록과 제품명·가격 상자가 겹치면 보조 문구 상자를 아래로 살짝 밀어 겹침을 막습니다."""
+    if not placed_xyxy:
+        return support_boxes
+    width, height = size
+    hx1, hy1, hx2, hy2 = placed_xyxy
+    margin_y = max(4, round(12 * height / 1024))
+    adjusted = []
+    for item in support_boxes:
+        copy_item = dict(item)
+        x1, y1, x2, y2 = [float(v) for v in item["box"]]
+        sx1, sy1, sx2, sy2 = x1 * width, y1 * height, x2 * width, y2 * height
+        horiz_overlap = min(hx2, sx2) > max(hx1, sx1)
+        vert_overlap = sy1 < hy2 + margin_y and sy2 > hy1
+        if horiz_overlap and vert_overlap and sy1 >= hy1:
+            shift = (hy2 + margin_y - sy1) / height
+            bh = y2 - y1
+            ny1 = min(0.94 - bh, y1 + shift)
+            copy_item["box"] = [round(x1, 4), round(ny1, 4), round(x2, 4), round(ny1 + bh, 4)]
+        adjusted.append(copy_item)
+    return adjusted
+
+
 def is_exact_noop(guide: Image.Image, raw: Image.Image) -> tuple[bool, float]:
     """리스타일 결과(raw)가 밑그림(guide)과 화소 단위로 완전히 같은지 검사합니다.
 
@@ -477,35 +690,54 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     plate, plate_clean, plate_lettering, plate_tries = make_plate(model, ai, photo, concept, size, settings)
     boxes = plan_guide_boxes(ai, plate, concept, texts, rule)
     fallback_roles = sorted({item["role"] for item in boxes if item.get("fallback")})
-    guide_layer, item_masks = render_guide_layer(plate, boxes)
-    guide = Image.alpha_composite(plate.convert("RGBA"), guide_layer).convert("RGB")
-    guide_alpha = guide_layer.getchannel("A")
+    headline_boxes = [item for item in boxes if item.get("role") == "headline"]
+    support_boxes = [item for item in boxes if item.get("role") != "headline"]
 
+    mean_hl_luma = float(np.mean([_hex_luma(item.get("color", "#FFFFFF")) for item in headline_boxes])) if headline_boxes else 255.0
+    bg_is_black = mean_hl_luma >= 128.0
+    bg_name = "black" if bg_is_black else "white"
+
+    blueprint, blueprint_geom = render_headline_blueprint(headline_boxes, size, bg_is_black)
     fallback_style = concept.get("lettering", "")
-    restyle = rule["restyle_prompt"].format(
+    lines_formatted = "\n".join(f'  Line {i + 1}: "{item["text"]}"' for i, item in enumerate(headline_boxes))
+    headline_prompt = rule["headline_block_prompt"].format(
         headline_style=concept.get("headline_style") or fallback_style,
-        product_style=concept.get("product_style") or "styled commercial product title matching the headline",
-        price_style=concept.get("price_style") or "styled horizontal commercial price callout matching the headline",
-        lines=" / ".join(f'"{item["text"]}"' for item in boxes),
+        lines_formatted=lines_formatted,
+        bg_name=bg_name,
     )
 
     folder.mkdir(parents=True, exist_ok=True)
-    final, text_layer, used_seed, wrong = guide, guide_layer, base_seed, "미실행"
+    support_layer_base, _ = render_guide_layer(plate, support_boxes)
+    final, text_layer, used_seed, wrong = plate.copy(), support_layer_base, base_seed, "미실행"
+    last_placement: dict = {"empty": True}
+    max_border_noise = float(rule.get("max_border_noise", 28.0))
+    min_fg_ratio = float(rule.get("min_headline_px_ratio", 0.004))
+
     for attempt in range(rule["tries"]):
         used_seed = base_seed + attempt
         raw_name = f"raw_s{used_seed}.png"
-        raw = model.edit(guide, restyle, used_seed, steps, size=size).resize(size)
+        raw = model.edit(blueprint, headline_prompt, used_seed, steps, size=size).resize(size)
         raw.save(folder / raw_name)
-        noop_guide, guide_diff_max = is_exact_noop(guide, raw)
-        candidate, candidate_layer, bg_noise, min_cov = extract_text_layer(plate, raw, boxes, guide_alpha, item_masks)
+        noop_guide, guide_diff_max = is_exact_noop(blueprint, raw)
+        raw_alpha, ext_meta = extract_headline_bw(raw, bg_is_black=bg_is_black)
+        placed_headline, placement_info = place_headline_block(raw_alpha, headline_boxes, size)
+        last_placement = placement_info
+
+        adj_support_boxes = _resolve_support_overlaps(support_boxes, placement_info.get("placed_xyxy"), size)
+        support_layer, _ = render_guide_layer(plate, adj_support_boxes)
+        candidate_layer = Image.alpha_composite(placed_headline, support_layer)
+        candidate = Image.alpha_composite(plate.convert("RGBA"), candidate_layer).convert("RGB")
         final, text_layer = candidate, candidate_layer
+
         entry: dict = {
             "seed": used_seed,
             "raw_file": raw_name,
-            "bg_noise": round(bg_noise, 2),
-            "min_cov": round(min_cov, 3),
+            "bg_mode": ext_meta["bg_mode"],
+            "border_p99": ext_meta["border_p99"],
+            "fg_ratio": ext_meta["fg_ratio"],
             "guide_diff_max": round(guide_diff_max, 2),
             "noop_guide": noop_guide,
+            "placement_1to1": placement_info,
             "ocr_checked": False,
             "ocr_lettering": None,
             "ocr_ok": False,
@@ -518,14 +750,14 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             misreads.append(wrong)
             attempts.append(entry)
             continue
-        if bg_noise > rule["max_shift_noise"]:
-            wrong = f"(배경 이동 {bg_noise:.0f})"
+        if ext_meta["border_p99"] > max_border_noise:
+            wrong = f"(바탕 오염 {ext_meta['border_p99']:.1f})"
             entry["reason"] = wrong
             misreads.append(wrong)
             attempts.append(entry)
             continue
-        if min_cov < rule["min_box_coverage"]:
-            wrong = f"(글자 깎임 {min_cov:.2f})"
+        if placement_info.get("empty") or ext_meta["fg_ratio"] < min_fg_ratio:
+            wrong = f"(제목 추출 부족 {ext_meta['fg_ratio']:.4f})"
             entry["reason"] = wrong
             misreads.append(wrong)
             attempts.append(entry)
@@ -552,9 +784,12 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         ad_path.unlink(missing_ok=True)
     plate.save(folder / "plate.png")
     text_layer.save(folder / "text_layer.png")
-    guide.save(folder / "guide.png")
+    blueprint.save(folder / "guide.png")
     (folder / "poster.json").write_text(json.dumps(
-        {"concept": concept, "texts": texts, "plate_prompt": plate_request(concept, rule), "restyle_prompt": restyle,
+        {"concept": concept, "texts": texts, "plate_prompt": plate_request(concept, rule),
+         "headline_prompt": headline_prompt, "headline_render_mode": "qwen_highcontrast_block",
+         "support_render_mode": "pil_vector_2d", "bg_mode": "pure_black" if bg_is_black else "pure_white",
+         "blueprint_geom": blueprint_geom, "placement_1to1": last_placement,
          "seed": used_seed, "steps": steps, "ok": ok, "status": "ok" if ok else "failed",
          "plate_clean": plate_clean, "plate_lettering": plate_lettering, "plate_tries": plate_tries,
          "text_ok": wrong is None, "style_verified": False, "fallback_roles": fallback_roles,
