@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from models.generative_ai.llm.hashtags import generate_hashtags  # noqa: E402
 from models.generative_ai.llm.product_captions import generate_product_captions, rewrite_product_captions  # noqa: E402
+from models.generative_ai.llm.store_bios import generate_store_bios  # noqa: E402
 from models.generative_ai.llm.usage_suggestions import generate_usage_suggestions_with_reasons  # noqa: E402
 from instagram_photo import delete_from_instagram_bucket, upload_for_instagram  # noqa: E402
 from instagram_publish import MAX_PHOTOS, InstagramError, publish_carousel, publish_photo  # noqa: E402
@@ -46,6 +47,8 @@ USAGE_TIMEOUT = 900  # 활용 예시 한 개당. 최대 세 번의 문장 인코
 REDO_PHOTO_FAILED = "사진을 다시 만들지 못했습니다. 이전 사진은 그대로입니다."
 REDO_CAPTION_FAILED = "문구를 다시 쓰지 못했습니다. 이전 문구는 그대로입니다."
 MAX_REQUEST = 200
+MAX_STORE_NAME = 30  # 인스타그램 이름 칸 길이. 화면의 가게 이름 제한과 같다
+MAX_STORE_TEXT = 150  # 업종, 분위기, 사장님이 쓴 소개(인스타그램 소개 칸 길이)
 PUBLISH_FAILED = "인스타그램에 올리지 못했습니다. 다시 시도해 주세요."
 CANCELLED = "만들기를 그만두었습니다."
 POSTS = ("product_photo", "usage_example")
@@ -640,6 +643,16 @@ def create_app() -> FastAPI:
         # 모델은 한 번만 부른다. suggestions(이름만)는 이유를 아직 안 읽는 화면을 위해 그대로 둔다
         items = generate_usage_suggestions_with_reasons(product_name)
         return {"suggestions": [item["name"] for item in items], "items": items}
+
+    @app.get("/store/bio-suggestions")
+    def store_bio_suggestions(store_name: str = "", category: str = "", mood: str = "", note: str = ""):
+        # 인스타그램 API로는 프로필을 바꿀 수 없어서, 소개글 후보를 돌려주고 사장님이 복사해 붙여 넣는다.
+        # 그래픽 카드를 쓰지 않는다. 실패하면 빈 목록을 돌려준다(화면은 직접 쓴 소개만 보여 준다).
+        if not store_name.strip():
+            bad("가게 이름을 입력해 주세요.")
+        if len(store_name.strip()) > MAX_STORE_NAME or any(len(value.strip()) > MAX_STORE_TEXT for value in (category, mood, note)):
+            bad(f"가게 이름은 {MAX_STORE_NAME}자, 나머지 칸은 {MAX_STORE_TEXT}자 이하로 적어 주세요.")
+        return {"bios": generate_store_bios(store_name, category=category, mood=mood, note=note)}
 
     return app
 

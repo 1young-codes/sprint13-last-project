@@ -196,6 +196,36 @@ def test_usage_suggestions_failure_is_empty_list(client, monkeypatch):
     assert res.status_code == 200 and res.json() == {"suggestions": [], "items": []}
 
 
+def test_store_bio_suggestions_passes_fields_and_returns_bios(client, monkeypatch):
+    seen = []
+
+    def fake(store_name, category="", mood="", note=""):
+        seen.append((store_name, category, mood, note))
+        return ["매일 새벽 들여오는 동네 수산입니다."]
+
+    monkeypatch.setattr(api, "generate_store_bios", fake)
+    res = client.get("/store/bio-suggestions", params={"store_name": " 바다수산 ", "category": "수산물 가게", "note": "영업 9시~20시"})
+    assert res.status_code == 200 and res.json() == {"bios": ["매일 새벽 들여오는 동네 수산입니다."]}
+    assert seen == [(" 바다수산 ", "수산물 가게", "", "영업 9시~20시")]  # 공백 정리는 소개글 함수가 한다
+
+
+def test_store_bio_suggestions_bad_input_is_422(client, monkeypatch):
+    monkeypatch.setattr(api, "generate_store_bios", lambda *a, **k: pytest.fail("모델을 부르면 안 됩니다"))
+    for params in ({"store_name": ""}, {"store_name": "  "}, {"category": "빵집"}):
+        res = client.get("/store/bio-suggestions", params=params)
+        assert res.status_code == 422 and res.json() == {"detail": "가게 이름을 입력해 주세요."}
+    too_long = "가게 이름은 30자, 나머지 칸은 150자 이하로 적어 주세요."
+    for params in ({"store_name": "가" * 31}, {"store_name": "바다수산", "mood": "가" * 151}):
+        res = client.get("/store/bio-suggestions", params=params)
+        assert res.status_code == 422 and res.json() == {"detail": too_long}
+
+
+def test_store_bio_suggestions_failure_is_empty_list(client, monkeypatch):
+    monkeypatch.setattr(api, "generate_store_bios", lambda *a, **k: [])
+    res = client.get("/store/bio-suggestions", params={"store_name": "바다수산"})
+    assert res.status_code == 200 and res.json() == {"bios": []}
+
+
 def fake_usage(folder, usages, seed=0):
     # 활용 예시마다 한 장. 순서를 초록색 값으로 표시한다
     return [Image.new("RGB", (1216, 832), (0, 255, i)) for i in range(len(usages))]
