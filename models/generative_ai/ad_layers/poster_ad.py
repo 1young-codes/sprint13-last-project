@@ -424,16 +424,16 @@ def extract_text_layer(plate: Image.Image, styled: Image.Image, boxes: list[dict
     return final, Image.fromarray(layer_arr, "RGBA"), bg_noise, min_cov
 
 
-def is_exact_noop(guide: Image.Image, raw: Image.Image, guide_alpha: Image.Image) -> tuple[bool, float]:
-    """리스타일 결과(raw)가 밑그림(guide)을 그대로 돌려준 무변환 상태인지 최소 검사합니다."""
-    guide_arr = np.asarray(guide.convert("RGB"), dtype=np.float32)
-    raw_arr = np.asarray(raw.convert("RGB").resize(guide.size, Image.Resampling.LANCZOS), dtype=np.float32)
-    diff = np.linalg.norm(raw_arr - guide_arr, axis=-1)
-    guide_zone = guide_alpha.resize(guide.size).filter(ImageFilter.MaxFilter(15))
-    mask = np.asarray(guide_zone, dtype=np.uint8) > 20
-    sample = diff[mask] if mask.any() else diff
-    p99 = float(np.percentile(sample, 99))
-    return p99 <= 2.0, p99
+def is_exact_noop(guide: Image.Image, raw: Image.Image) -> tuple[bool, float]:
+    """리스타일 결과(raw)가 밑그림(guide)과 화소 단위로 완전히 같은지 검사합니다.
+
+    최대 차(guide_diff_max)는 진단 기록용 지표이며, 성공/실패 판정에는 오직 정확한 화소 동일성만 씁니다.
+    """
+    guide_arr = np.asarray(guide.convert("RGB"), dtype=np.uint8)
+    raw_arr = np.asarray(raw.convert("RGB").resize(guide.size, Image.Resampling.LANCZOS), dtype=np.uint8)
+    exact = bool(np.array_equal(guide_arr, raw_arr))
+    max_diff = 0.0 if exact else float(np.abs(raw_arr.astype(np.int16) - guide_arr.astype(np.int16)).max())
+    return exact, max_diff
 
 
 def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, int],
@@ -459,6 +459,8 @@ def is_poster_completed(folder: Path) -> bool:
     try:
         record = json.loads(meta_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        return False
+    if not isinstance(record, dict):
         return False
     if "ok" in record:
         return record["ok"] is True
@@ -494,7 +496,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         raw_name = f"raw_s{used_seed}.png"
         raw = model.edit(guide, restyle, used_seed, steps, size=size).resize(size)
         raw.save(folder / raw_name)
-        noop_guide, guide_diff_p99 = is_exact_noop(guide, raw, guide_alpha)
+        noop_guide, guide_diff_max = is_exact_noop(guide, raw)
         candidate, candidate_layer, bg_noise, min_cov = extract_text_layer(plate, raw, boxes, guide_alpha, item_masks)
         final, text_layer = candidate, candidate_layer
         entry: dict = {
@@ -502,7 +504,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             "raw_file": raw_name,
             "bg_noise": round(bg_noise, 2),
             "min_cov": round(min_cov, 3),
-            "guide_diff_p99": round(guide_diff_p99, 2),
+            "guide_diff_max": round(guide_diff_max, 2),
             "noop_guide": noop_guide,
             "ocr_checked": False,
             "ocr_lettering": None,

@@ -165,6 +165,15 @@ def test_noop_guide_return_is_rejected_and_not_marked_completed(tmp_path, monkey
     assert (tmp_path / "noop" / "failed_ad.png").is_file()
     assert not poster_ad.is_poster_completed(tmp_path / "noop")
 
+    # 작은 획 변화(4x4 픽셀)는 exact no-op로 오판하지 않아야 함
+    guide_img = Image.new("RGB", (128, 128), (0, 0, 0))
+    ImageDraw.Draw(guide_img).rectangle([30, 30, 70, 70], fill=(255, 255, 255))
+    edited_img = guide_img.copy()
+    ImageDraw.Draw(edited_img).rectangle([30, 30, 33, 33], fill=(0, 0, 0))
+    assert poster_ad.is_exact_noop(guide_img, guide_img.copy()) == (True, 0.0)
+    is_noop, max_diff = poster_ad.is_exact_noop(guide_img, edited_img)
+    assert is_noop is False and max_diff == 255.0
+
 
 def test_plan_guide_boxes_recovers_missing_headline_without_duplicating_product():
     ai = FakeAI({"items": [
@@ -220,6 +229,9 @@ def test_is_poster_completed_rejects_stale_ad_with_failed_metadata(tmp_path):
     cdir = tmp_path / "stale"
     cdir.mkdir()
     Image.new("RGB", (8, 8)).save(cdir / "ad.png")
+    for raw_meta in ("null", "[]", "123", '"ok"', "{bad json"):
+        (cdir / "poster.json").write_text(raw_meta, encoding="utf-8")
+        assert poster_ad.is_poster_completed(cdir) is False
     (cdir / "poster.json").write_text(json.dumps({"text_ok": False}), encoding="utf-8")
     assert poster_ad.is_poster_completed(cdir) is False
     (cdir / "poster.json").write_text(json.dumps({"ok": False, "text_ok": True}), encoding="utf-8")
