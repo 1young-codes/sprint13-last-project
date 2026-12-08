@@ -411,3 +411,31 @@ def test_raw_headline_ocr_rejects_typo_before_full_poster_ocr(tmp_path, monkeypa
     assert rec["attempts"][0]["raw_ocr_checked"] is True and rec["attempts"][0]["raw_ocr_ok"] is False
     assert rec["attempts"][0]["ocr_checked"] is False and "원본 제목 오독" in rec["attempts"][0]["reason"]
     assert rec["attempts"][1]["raw_ocr_ok"] is True and rec["attempts"][1]["ocr_ok"] is True
+
+
+def test_blueprint_uses_medium_weight_and_outline_badge_is_flat_2d_frame():
+    hboxes = [{"role": "headline", "text": "두툼한 차슈", "color": "#FFFFFF", "align": "center"}]
+    bp_med, geom = poster_ad.render_headline_blueprint(hboxes, (512, 512), bg_is_black=True)
+    assert geom["blueprint_font"] == "pretendard_medium"
+    # Medium 가변 축이 실제로 적용되어 Light보다 잉크 픽셀이 많아야 함
+    med_img = Image.new("L", (256, 128), 0)
+    light_img = Image.new("L", (256, 128), 0)
+    ImageDraw.Draw(med_img).text((16, 16), "두툼한", font=poster_ad.load_guide_font("pretendard_medium", 64), fill=255)
+    ImageDraw.Draw(light_img).text((16, 16), "두툼한", font=poster_ad.load_guide_font("pretendard_light", 64), fill=255)
+    assert (np.asarray(med_img) > 128).sum() > (np.asarray(light_img) > 128).sum() * 1.2
+
+    # badge="outline"은 두꺼운 9px 그림자 버블 외곽선 대신 얇은 평면 2D 테두리 프레임이어야 함
+    plate = Image.new("RGB", (512, 512), (20, 45, 55))
+    layer, _ = poster_ad.render_guide_layer(plate, [{
+        "role": "product", "text": "수제 마카롱 4구", "box": [0.25, 0.72, 0.75, 0.80],
+        "align": "center", "color": "#FFF9EE", "bg_color": "#E86F5C", "badge": "outline", "font": "pretendard_bold",
+    }])
+    arr = np.asarray(layer)
+    coral_px = (arr[..., 3] > 200) & (arr[..., 0] > 200) & (arr[..., 1] < 140)
+    cream_px = (arr[..., 3] > 200) & (arr[..., 0] > 220) & (arr[..., 1] > 220)
+    assert coral_px.sum() > 200 and cream_px.sum() > 200
+    # 얇은 테두리 프레임이므로 코랄 면적이 글자 면적의 2.5배를 넘지 않고, 프레임 내부 빈 공간(alpha=0)이 존재해야 함
+    assert coral_px.sum() < cream_px.sum() * 2.5
+    ys, xs = np.nonzero(coral_px)
+    box_alpha = arr[ys.min() + 4:ys.max() - 4, xs.min() + 4:xs.max() - 4, 3]
+    assert (box_alpha == 0).mean() > 0.35

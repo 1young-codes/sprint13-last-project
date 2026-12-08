@@ -33,6 +33,7 @@ GUIDE_FONTS = {
     "noto_serif_kr": ("noto_serif_kr", "Bold"),
     "noto_sans_kr": ("noto_sans_kr", "Bold"),
     "pretendard_light": ("pretendard", "Light"),
+    "pretendard_medium": ("pretendard", "Medium"),
     "pretendard_bold": ("pretendard", "Bold"),
     "pretendard": ("pretendard", "Bold"),
 }
@@ -280,8 +281,8 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
         x1, y1, x2, y2 = [float(v) for v in item["box"]]
         bw = max(24, int((x2 - x1) * width))
         bh = max(16, int((y2 - y1) * height))
-        pad_x_ratio = 0.82 if badge in ("pill", "ribbon") else 0.96
-        pad_y_ratio = 0.68 if badge in ("pill", "ribbon") else 0.92
+        pad_x_ratio = 0.82 if badge in ("pill", "ribbon", "outline") else 0.96
+        pad_y_ratio = 0.68 if badge in ("pill", "ribbon", "outline") else 0.92
         font_key = item.get("font", "do_hyeon")
         lo, hi, best = 12, min(bh * 2, 260), 24
         while lo <= hi:
@@ -301,9 +302,9 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
         bg_mean = plate_arr[ry1:ry2, rx1:rx2].mean(axis=(0, 1))
         bg_luma = 0.299 * bg_mean[0] + 0.587 * bg_mean[1] + 0.114 * bg_mean[2]
 
-        pad_x = max(16, round(best * 0.48)) if badge in ("pill", "ribbon") else max(12, round(28 * width / 1024))
-        pad_y = max(10, round(best * 0.28)) if badge in ("pill", "ribbon") else max(12, round(28 * width / 1024))
-        extra = max(8, round(14 * width / 1024)) if badge == "outline" else 4
+        pad_x = max(16, round(best * 0.48)) if badge in ("pill", "ribbon", "outline") else max(12, round(28 * width / 1024))
+        pad_y = max(10, round(best * 0.28)) if badge in ("pill", "ribbon", "outline") else max(12, round(28 * width / 1024))
+        extra = 4
         stamp_w, stamp_h = tw + (pad_x + extra) * 2, th + (pad_y + extra) * 2
         stamp = Image.new("RGBA", (stamp_w, stamp_h), (0, 0, 0, 0))
         text_only = Image.new("RGBA", (stamp_w, stamp_h), (0, 0, 0, 0))
@@ -325,12 +326,13 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
             draw_stamp.rounded_rectangle(rect, radius=radius, fill=bg_rgba)
             _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, unit_fill=unit_fill)
         elif badge == "outline":
-            out_hex = item.get("bg_color") or ("#1E1B18" if fg_luma >= 128 else "#FFFDF8")
+            out_hex = item.get("bg_color") or item.get("accent_color") or item.get("color", "#FFFFFF")
             out_rgba = _hex_to_rgba(out_hex)
-            stroke_w = max(4, round(9 * width / 1024))
-            sh_dx, sh_dy = max(2, round(4 * width / 1024)), max(3, round(6 * width / 1024))
-            _draw_styled_text(draw_stamp, tx + sh_dx, ty + sh_dy, text, info, out_rgba, stroke_w=stroke_w, stroke_fill=out_rgba)
-            _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, stroke_w=stroke_w, stroke_fill=out_rgba, unit_fill=unit_fill)
+            rect = [extra, extra, stamp_w - extra - 1, stamp_h - extra - 1]
+            radius = (stamp_h - extra * 2) // 2
+            border_w = max(2, round(2.5 * width / 1024))
+            draw_stamp.rounded_rectangle(rect, radius=radius, outline=out_rgba, width=border_w)
+            _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, unit_fill=unit_fill)
         else:
             stroke_w = max(2, round(4 * width / 1024)) if abs(fg_luma - bg_luma) < 70 else 0
             stroke_fill = (250, 245, 235, 255) if fg_luma < 128 else (25, 20, 18, 255)
@@ -451,24 +453,26 @@ def _hex_luma(value: str) -> float:
 
 def render_headline_blueprint(headline_boxes: list[dict], size: tuple[int, int], bg_is_black: bool,
                               gap_ratio: float = 0.14) -> tuple[Image.Image, dict]:
-    """히어로 제목 1~2줄을 순수 검정(#000000) 또는 순수 흰색(#FFFFFF) 중앙에 얇은 중립 뼈대 밑그림으로 크게 그립니다.
+    """히어로 제목 1~2줄을 순수 검정(#000000) 또는 순수 흰색(#FFFFFF) 중앙에 중립 뼈대 밑그림으로 크게 그립니다.
 
-    각 줄의 기획 color와 align을 개별 보존하며, 입력 굵기 복사(약변환)를 줄이기 위해 얇은 구조 뼈대(pretendard_light)를 씁니다.
+    각 줄의 기획 color와 align을 개별 보존하며, 다획 자모(예: ㅌ) 가독성과 스타일 변형 여지를 함께 확보하기 위해
+    중간 굵기 중립 고딕(pretendard_medium)과 넉넉한 중앙 영역(0.86x0.56)을 씁니다.
+    (참고: 드문 복합 겹받침 ㄺ 등은 베이스 모델 한계로 여전히 왜곡될 수 있어 raw OCR 선행 검사와 병행합니다.)
     """
     width, height = size
     bg_rgb = (0, 0, 0) if bg_is_black else (255, 255, 255)
     canvas = Image.new("RGBA", size, bg_rgb + (255,))
     draw = ImageDraw.Draw(canvas)
 
-    font_key = "pretendard_light"
+    font_key = "pretendard_medium"
     lines = [item["text"] for item in headline_boxes]
     colors = [_hex_to_rgba(item.get("color", "#FFFFFF" if bg_is_black else "#1C1A18")) for item in headline_boxes]
     aligns = [(item.get("align") or "center").strip().lower() for item in headline_boxes]
 
-    max_w = max(24, int(width * 0.80))
-    max_h = max(16, int(height * 0.46))
+    max_w = max(24, int(width * 0.86))
+    max_h = max(16, int(height * 0.56))
 
-    lo, hi, best = 12, min(240, max(24, height // 2)), 24
+    lo, hi, best = 12, min(260, max(24, height // 2)), 24
     while lo <= hi:
         mid = (lo + hi) // 2
         dims = [_measure_styled_text(text, font_key, mid, "headline")[:2] for text in lines]

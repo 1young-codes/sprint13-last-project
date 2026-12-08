@@ -276,8 +276,8 @@ GENERAL COMMERCIAL LAYOUT PRINCIPLES:
 2. COMMANDING SCALE & BREATHING ROOM: Give the headline genuine poster presence (never cramped tiny text — for a 2-line headline, allocate generous combined vertical height ~0.18..0.28 and wide horizontal span over open space), keep every box over calm high-contrast pixels, leave comfortable breathing clearance from the hero product's focal details, and NEVER overlap two boxes.
 3. SPLIT MULTI-LINE HEADLINES: Always put each line of a multi-line headline in its own separate JSON entry (NEVER put `\n` inside a `text` value). Align multi-line headlines consistently (`align: "center"`, `"left"`, or `"right"`).
 4. PURPOSEFUL 2D GRAPHIC STYLING:
-   - Choose `badge: "none"` for clean editorial/luxury/minimal unboxed typography, `badge: "pill"` or `"ribbon"` ONLY when the concept calls for a crisp flat 2D graphic tag/callout (with a `bg_color` that clearly contrasts against the photo behind it), and `badge: "outline"` ONLY for playful/pop outlined display concepts.
-   - Choose a clear, expressive display guide font that matches the concept's voice (never spindly handwriting):
+   - Choose `badge: "none"` for clean editorial/luxury/minimal unboxed typography, `badge: "pill"` or `"ribbon"` ONLY when the concept calls for a crisp flat 2D graphic tag/callout (with a `bg_color` that clearly contrasts against the photo behind it), and `badge: "outline"` ONLY when a thin flat 2D hairline-outlined pill tag fits the concept.
+   - Choose a clear, legible font that matches the concept's voice (never spindly handwriting; for small `product` and `price` text, prefer crisp readable faces like `"pretendard_bold"`, `"noto_sans_kr"`, `"noto_serif_kr"`, `"gowun_batang"`, `"nanum_myeongjo"`, or `"do_hyeon"` rather than overly condensed heavy display fonts):
      * Bold display / pop / impact / brush-restyle base: `"gasoek_one"`, `"do_hyeon"`, `"black_han_sans"`
      * Editorial / refined / literary serif: `"gowun_batang"`, `"nanum_myeongjo"`, `"noto_serif_kr"`
      * Modern clean grotesk / tags / price numerals: `"pretendard_bold"`, `"pretendard_light"`, `"noto_sans_kr"`
@@ -303,7 +303,7 @@ headline_block_prompt = """Redesign and transform the plain structural Korean te
 RULES:
 1. DRAMATICALLY REDESIGN THE LETTERFORM SILHOUETTE: The input image is ONLY a neutral structural spelling blueprint. Do NOT preserve or trace the plain sans-serif strokes — boldly transform the stroke-weight contrast, curves, terminals, serifs/brush tails, and display rhythm so the result is immediately recognizable as custom brand-agency display lettering, while keeping every Korean character effortless to read.
 2. EXACT KOREAN SPELLING: Keep every single Korean syllable, jamo, line break, alignment, and character order 100% exact — do NOT omit, swap, or alter any syllable, and do NOT add extra characters, slashes, clipart illustrations, stickers, symbols, logos, or photographs.
-3. STRICTLY FLAT MATTE 2D GRAPHIC INK ONLY: Clean flat matte 2D ink — NO 3D extrusion, NO bevels, NO emboss, NO internal pillow shading, NO drop shadows, NO outer glows.
+3. STRICTLY FLAT MATTE 2D GRAPHIC INK ONLY: Clean flat matte 2D ink — NO 3D extrusion, NO bevels, NO emboss, NO internal pillow shading, NO drop shadows, NO offset shadow duplicates, NO outer glows.
 4. Keep the solid pure {bg_name} background completely uniform and unchanged everywhere outside the strokes."""
 restyle_prompt = """Refine and elevate ONLY the Korean lettering (and any 2D graphic badges if present) IN PLACE on this photograph into razor-sharp, publishable Korean commercial 2D poster typography:
 - Headline craft: {headline_style}
