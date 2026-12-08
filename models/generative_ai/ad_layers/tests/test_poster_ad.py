@@ -651,12 +651,18 @@ def test_choose_blueprint_bg_and_plate_contrast_rescue():
     assert meta_ext["fg_ratio"] > 0.03
     assert int(np.asarray(rgba_ext.getchannel("A")).max()) == 255
 
-    # 3) 배경(plate)과 밝기가 비슷한 무외곽선 제목은 고대비 잉크로 자동 구제
+    # 3) 배경(plate)과 밝기+색상 모두 비슷한 무외곽선 제목은 고대비 잉크로 자동 구제하되,
+    #    회귀 (poster38 beef/c1 실측 반례): 중립 회색(#8A8A8A) 위 선명한 코랄(#F14F40)처럼 색대비가 뚜렷한 색은 덮어쓰지 않아야 함
     pale_plate = Image.new("RGB", (256, 256), (236, 232, 224))
     blended_hl = [{"role": "headline", "text": "안보임", "box": [0.1, 0.1, 0.9, 0.25], "color": "#ECE6DC"}]
     rescued = poster_ad._rescue_headline_plate_contrast(pale_plate, blended_hl)
     assert rescued[0].get("contrast_rescued") is True
     assert poster_ad._hex_luma(rescued[0]["color"]) < 60.0
+
+    gray_plate = Image.new("RGB", (256, 256), (138, 138, 138))
+    coral_hl = [{"role": "headline", "text": "마블링과", "box": [0.1, 0.1, 0.9, 0.25], "color": "#F14F40"}]
+    kept_coral = poster_ad._rescue_headline_plate_contrast(gray_plate, coral_hl)
+    assert not kept_coral[0].get("contrast_rescued") and kept_coral[0]["color"] == "#F14F40"
 
     # 4) 회귀 (poster35 japchae/c2 + Codex check_ff724f9_outline_fill 반례):
     #    어두운 테두리 + 밝은 채움이 pure_white에서 인접 테두리(m_local) 때문에 반투명(alpha≈143)으로 깎이지 않고

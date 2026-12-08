@@ -72,14 +72,14 @@ MACRO_LAYOUTS: tuple[tuple[str, str], ...] = (
 )
 
 TYPE_VOICES: tuple[tuple[str, str], ...] = (
-    ("plump_rounded_pop", "2x inflated plump soft-rounded flat 2D Korean bubble-pop display lettering with plush semicircular bulbous terminals, gently bouncy baseline rhythm, and friendly rounded counters (ZERO sharp serifs)"),
-    ("ultra_heavy_blocky_poster", "2.5x thickened monolithic ultra-heavy condensed flat 2D Korean poster display with razor-straight 90-degree flat-cut stroke ends, tight heroic letter rhythm, and massive blocky rectangular presence (ZERO serifs, ZERO tapered tails)"),
-    ("high_contrast_editorial_serif", "Dramatically tall (1.25x elongated) luxury magazine flat 2D Korean editorial serif with thick bold vertical stems, razor-fine horizontal hairlines, and sweeping flared serif terminals"),
+    ("plump_rounded_pop", "Bold plump soft-rounded flat 2D Korean pop display lettering with smooth semicircular rounded terminals and warm friendly rhythm while keeping square consonants (ㅁ/ㄷ/ㅂ) clearly recognizable (NEVER round ㅁ into ㅇ; ZERO sharp serifs)"),
+    ("ultra_heavy_blocky_poster", "Monolithic ultra-heavy condensed flat 2D Korean poster display with razor-straight 90-degree flat-cut stroke ends, strong bold weight, and crisp open counters so complex strokes never merge (ZERO serifs, ZERO tapered tails)"),
+    ("high_contrast_editorial_serif", "Gracefully tall (1.2x elongated) luxury magazine flat 2D Korean editorial serif with bold vertical stems, razor-fine horizontal hairlines, and sweeping flared serif terminals"),
     ("expressive_korean_brush", "Expressive controlled flat 2D Korean calligraphy brush lettering with dynamic thick-to-thin brush pressure, lively organic curves, and crisp feathered tapered ink tails"),
-    ("crisp_architectural_geometric", "Tall condensed (1.2x vertical) architectural flat 2D Korean geometric display with sharp 45-degree diagonal angled stroke cuts, clean open counters, and distinct vertical-vs-horizontal weight contrast"),
-    ("playful_hand_lettered", "Lively asymmetric flat 2D Korean brush-marker hand-lettering with expressive organic bounce, playful varied letter sizing, slight handmade slant, and warm blunt rounded marker tips (clearly handmade, NOT mechanical sans)"),
-    ("outlined_2d_pop_sticker", "Chunky bouncy 2x-bold flat 2D Korean pop sticker display lettering with plush rounded curves filled with vivid flat ink and framed by a crisp uniform flat dark 2D contour outline (strictly flat 2D graphic, ZERO 3D/shadow)"),
-    ("refined_literary_myeongjo", "Gracefully elongated (1.2x vertical) poetic Korean literary Myeongjo with prominent triangular beak terminals, delicate fine crossbars, and refined traditional ink-trap joints"),
+    ("crisp_architectural_geometric", "Tall condensed (1.15x vertical) architectural flat 2D Korean geometric display with sharp 45-degree diagonal angled stroke cuts, clean open counters, and distinct vertical-vs-horizontal weight contrast"),
+    ("playful_hand_lettered", "Lively asymmetric flat 2D Korean brush-marker hand-lettering with expressive organic bounce, gentle handmade rhythm, and warm blunt rounded marker tips (clearly handmade, NOT mechanical sans, while keeping every jamo cleanly readable)"),
+    ("outlined_2d_pop_sticker", "Chunky bouncy bold flat 2D Korean pop sticker display lettering with friendly rounded curves filled with vivid flat ink and framed by a crisp uniform flat dark 2D contour outline (strictly flat 2D graphic, ZERO 3D/shadow)"),
+    ("refined_literary_myeongjo", "Gracefully elongated (1.15x vertical) poetic Korean literary Myeongjo with prominent triangular beak terminals, delicate fine crossbars, and refined traditional ink-trap joints"),
 )
 
 COLOR_STRATEGIES: tuple[tuple[str, str], ...] = (
@@ -834,13 +834,19 @@ def _rescue_headline_plate_contrast(plate: Image.Image, headline_boxes: list[dic
         px1, py1 = max(0, int(x1 * width)), max(0, int(y1 * height))
         px2, py2 = min(width, max(px1 + 1, int(x2 * width))), min(height, max(py1 + 1, int(y2 * height)))
         patch = luma[py1:py2, px1:px2]
+        rgb_patch = arr[py1:py2, px1:px2]
         if subj is not None:
             calm = ~subj[py1:py2, px1:px2]
             if calm.sum() >= 32:
                 patch = patch[calm]
+                rgb_patch = rgb_patch[calm]
         bg_mean = float(patch.mean())
-        fg_luma = _hex_luma(copy_item.get("color", "#FFFFFF"))
-        if abs(fg_luma - bg_mean) < 42.0:
+        bg_rgb_mean = rgb_patch.reshape(-1, 3).mean(axis=0)
+        fg_rgba = _hex_to_rgba(copy_item.get("color", "#FFFFFF"))
+        fg_luma = 0.299 * fg_rgba[0] + 0.587 * fg_rgba[1] + 0.114 * fg_rgba[2]
+        rgb_dist = float(np.linalg.norm(np.array(fg_rgba[:3], dtype=np.float32) - bg_rgb_mean))
+        # 밝기 차이(<42)와 RGB 색거리(<65)가 모두 작을 때만 배경 동화로 판단 (중립 회색 위 선명한 코랄 #F14F40 등 보존)
+        if abs(fg_luma - bg_mean) < 42.0 and rgb_dist < 65.0:
             copy_item["color"] = "#FFF9EE" if bg_mean < 128.0 else "#1E1A18"
             copy_item["contrast_rescued"] = True
         out.append(copy_item)
@@ -1681,6 +1687,11 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             lines_formatted=g_lines_fmt,
             bg_name="black" if grp_black else "white",
         )
+        if split_polarity:
+            g_prompt += (
+                " CRITICAL: Render ONLY the exact line(s) drawn in this input image once "
+                "in their single color — do NOT duplicate or add any other lines."
+            )
         group_specs.append((grp_black, grp_boxes, gbp, ggeom, g_prompt))
 
     blueprint, blueprint_geom, headline_prompt = group_specs[0][2], group_specs[0][3], group_specs[0][4]
