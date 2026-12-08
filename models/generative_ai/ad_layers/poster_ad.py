@@ -1,14 +1,14 @@
 """언어모델이 상품군에 맞는 실제 상업 포스터 콘셉트를 짜고, Qwen-Image 2.1이 실사 장면(plate)과
-디자인 레터링 글자 층(text_layer)을 분리 생성해 합성합니다.
+고대비 단색 바탕의 히어로 제목 레터링을 분리 생성한 뒤, PIL 2D 보조 문구(제품명·가격)와 투명 글자 층(text_layer)으로 합성합니다.
 
     python -m models.generative_ai.ad_layers.poster_ad items.json 사진폴더 출력폴더
 
 상품마다 출력폴더/NN_이름/ 아래에 plan.json(기획과 콘셉트)과 c1/, c2/ ...(ad.png, plate.png,
-text_layer.png, guide.png, poster.json)을 만듭니다. 이미 있는 기획과 포스터는 다시 만들지 않습니다.
+text_layer.png, guide.png, poster.json)을 만듭니다. 이미 완료된(ok=True) 포스터는 다시 만들지 않습니다.
 
-복잡한 실사 배경에서 초안의 글자를 나중에 지우면 뭉개지거나 덜 지워져 오타가 남았습니다(12/7 poster5).
-그래서 처음부터 글자 없는 깨끗한 실사 상업 사진(plate)을 먼저 만든 뒤, 그 위 여백에 정확한 한글 밑그림을
-올려 제목·제품명·가격 전체를 디자인 레터링으로 스타일링하고 글자 영역만 투명 층으로 뽑아 합성합니다.
+복잡한 실사 배경 위에서 전체 글자를 한 번에 편집하면 제품 구도가 밀리거나 글자가 깎였습니다(poster12~13).
+그래서 (1) 글자 없는 실사 사진(plate)을 먼저 고정하고, (2) 히어로 제목 블록만 순수 검정/흰색 고대비 바탕에서
+Qwen-Image 2.1로 레터링 생성·추출해 1:1 배치하며, (3) 제품명·가격은 PIL 2D 래스터로 투명 층에 올려 합성합니다.
 """
 
 import argparse
@@ -613,28 +613,66 @@ def place_headline_block(raw_alpha: Image.Image, headline_boxes: list[dict],
     }
 
 
+def _rects_overlap(a: tuple[float, float, float, float], b: tuple[float, float, float, float], margin_y: float) -> bool:
+    return min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) + margin_y > max(a[1], b[1])
+
+
 def _resolve_support_overlaps(support_boxes: list[dict], placed_xyxy: list[int] | None,
                               size: tuple[int, int]) -> list[dict]:
-    """실제 배치된 제목 블록과 제품명·가격 상자가 겹치면 보조 문구 상자를 아래로 살짝 밀어 겹침을 막습니다."""
-    if not placed_xyxy:
-        return support_boxes
+    """실제 배치된 제목 블록 및 앞서 배치된 보조 문구끼리 겹치지 않도록 위/아래로 밀어 충돌을 해소합니다."""
+    if not support_boxes:
+        return []
     width, height = size
-    hx1, hy1, hx2, hy2 = placed_xyxy
-    margin_y = max(4, round(12 * height / 1024))
-    adjusted = []
-    for item in support_boxes:
+    margin_y = max(4.0, round(12 * height / 1024))
+    min_y_px, max_y_px = 0.04 * height, 0.94 * height
+
+    occupied: list[tuple[float, float, float, float]] = []
+    if placed_xyxy:
+        occupied.append(tuple(float(v) for v in placed_xyxy))
+
+    indexed = sorted(enumerate(support_boxes), key=lambda pair: float(pair[1]["box"][1]))
+    resolved: dict[int, dict] = {}
+    for idx, item in indexed:
         copy_item = dict(item)
         x1, y1, x2, y2 = [float(v) for v in item["box"]]
-        sx1, sy1, sx2, sy2 = x1 * width, y1 * height, x2 * width, y2 * height
-        horiz_overlap = min(hx2, sx2) > max(hx1, sx1)
-        vert_overlap = sy1 < hy2 + margin_y and sy2 > hy1
-        if horiz_overlap and vert_overlap and sy1 >= hy1:
-            shift = (hy2 + margin_y - sy1) / height
-            bh = y2 - y1
-            ny1 = min(0.94 - bh, y1 + shift)
-            copy_item["box"] = [round(x1, 4), round(ny1, 4), round(x2, 4), round(ny1 + bh, 4)]
-        adjusted.append(copy_item)
-    return adjusted
+        sx1, sx2 = x1 * width, x2 * width
+        bh_px = max(1.0, (y2 - y1) * height)
+        sy1 = y1 * height
+
+        def has_collision(cand_y1: float) -> bool:
+            cand = (sx1, cand_y1, sx2, cand_y1 + bh_px)
+            return any(_rects_overlap(cand, occ, margin_y) for occ in occupied)
+
+        if has_collision(sy1):
+            # 1) 아래쪽 후보 위치 탐색 (충돌하는 점유 영역들 아래로 순차 이동)
+            down_y1 = sy1
+            for _ in range(len(occupied) + 1):
+                hits = [occ for occ in occupied if _rects_overlap((sx1, down_y1, sx2, down_y1 + bh_px), occ, margin_y)]
+                if not hits:
+                    break
+                down_y1 = max(occ[3] for occ in hits) + margin_y
+            # 2) 아래쪽이 하단 한계를 넘어 다시 겹치면 위쪽 후보 위치 탐색
+            if down_y1 + bh_px <= max_y_px and not has_collision(down_y1):
+                sy1 = down_y1
+            else:
+                up_y1 = sy1
+                for _ in range(len(occupied) + 1):
+                    hits = [occ for occ in occupied if _rects_overlap((sx1, up_y1, sx2, up_y1 + bh_px), occ, margin_y)]
+                    if not hits:
+                        break
+                    up_y1 = min(occ[1] for occ in hits) - margin_y - bh_px
+                if up_y1 >= min_y_px and not has_collision(up_y1):
+                    sy1 = up_y1
+                else:
+                    sy1 = max(min_y_px, min(max_y_px - bh_px, down_y1))
+
+        ny1 = sy1 / height
+        ny2 = (sy1 + bh_px) / height
+        copy_item["box"] = [round(x1, 4), round(ny1, 4), round(x2, 4), round(ny2, 4)]
+        occupied.append((sx1, sy1, sx2, sy1 + bh_px))
+        resolved[idx] = copy_item
+
+    return [resolved[i] for i in range(len(support_boxes))]
 
 
 def is_exact_noop(guide: Image.Image, raw: Image.Image) -> tuple[bool, float]:
@@ -729,12 +767,18 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         candidate = Image.alpha_composite(plate.convert("RGBA"), candidate_layer).convert("RGB")
         final, text_layer = candidate, candidate_layer
 
+        pxy = placement_info.get("placed_xyxy")
+        placed_w_ratio = round((pxy[2] - pxy[0]) / size[0], 4) if pxy else 0.0
+        placed_h_ratio = round((pxy[3] - pxy[1]) / size[1], 4) if pxy else 0.0
+
         entry: dict = {
             "seed": used_seed,
             "raw_file": raw_name,
             "bg_mode": ext_meta["bg_mode"],
             "border_p99": ext_meta["border_p99"],
             "fg_ratio": ext_meta["fg_ratio"],
+            "placed_w_ratio": placed_w_ratio,
+            "placed_h_ratio": placed_h_ratio,
             "guide_diff_max": round(guide_diff_max, 2),
             "noop_guide": noop_guide,
             "placement_1to1": placement_info,
@@ -788,7 +832,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     (folder / "poster.json").write_text(json.dumps(
         {"concept": concept, "texts": texts, "plate_prompt": plate_request(concept, rule),
          "headline_prompt": headline_prompt, "headline_render_mode": "qwen_highcontrast_block",
-         "support_render_mode": "pil_vector_2d", "bg_mode": "pure_black" if bg_is_black else "pure_white",
+         "support_render_mode": "pil_raster_2d", "bg_mode": "pure_black" if bg_is_black else "pure_white",
          "blueprint_geom": blueprint_geom, "placement_1to1": last_placement,
          "seed": used_seed, "steps": steps, "ok": ok, "status": "ok" if ok else "failed",
          "plate_clean": plate_clean, "plate_lettering": plate_lettering, "plate_tries": plate_tries,

@@ -112,7 +112,7 @@ def test_plate_first_pipeline_highcontrast_headline_and_rejects_polluted_or_empt
     record = json.loads((tmp_path / "c1" / "poster.json").read_text(encoding="utf-8"))
     assert record["ok"] and record["status"] == "ok" and record["plate_clean"] is True
     assert record["headline_render_mode"] == "qwen_highcontrast_block"
-    assert record["support_render_mode"] == "pil_vector_2d"
+    assert record["support_render_mode"] == "pil_raster_2d"
     assert record["bg_mode"] == "pure_black"
     assert record["text_ok"] and record["seed"] == settings["generation"]["seed"] + 2
     assert len(record["attempts"]) == 3
@@ -312,3 +312,17 @@ def test_resolve_support_overlaps_pushes_colliding_product_below_headline():
     # 제목 하단(200px) + 여백(12px) 아래로 밀려야 하며, 안 겹치는 가격은 유지
     assert adjusted[0]["box"][1] * 1024 >= 211.0
     assert adjusted[1]["box"] == support[1]["box"]
+
+    # 회귀 1 (Codex 독립 재현): product가 아래로 밀려도 price와 포개지지 않아야 함
+    stacked = [
+        {"role": "product", "text": "제품명", "box": [0.2, 0.15, 0.8, 0.25]},
+        {"role": "price", "text": "6,500원", "box": [0.2, 0.32, 0.8, 0.42]},
+    ]
+    res_stacked = poster_ad._resolve_support_overlaps(stacked, [20, 10, 80, 30], (100, 100))
+    assert res_stacked[0]["box"][1] >= 0.339
+    assert res_stacked[1]["box"][1] >= res_stacked[0]["box"][3] + 0.039
+
+    # 회귀 2 (Codex 독립 재현): 하단 제목과 겹치는 price는 하단 클램프로 다시 겹치지 않고 위로 이동해야 함
+    bottom_case = [{"role": "price", "text": "6,500원", "box": [0.2, 0.88, 0.8, 0.94]}]
+    res_bottom = poster_ad._resolve_support_overlaps(bottom_case, [20, 85, 80, 93], (100, 100))
+    assert res_bottom[0]["box"][3] <= 0.811
