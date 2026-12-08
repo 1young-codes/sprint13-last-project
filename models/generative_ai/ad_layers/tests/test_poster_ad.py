@@ -881,6 +881,19 @@ def test_position_headline_with_subject_depth_and_nudge():
         assert bbox[0] >= px1_plan - 4, f"{align_mode}/{badge_mode}/{divider_mode}: left {bbox[0]} < {px1_plan}"
         assert bbox[2] <= px2_plan + 4, f"{align_mode}/{badge_mode}/{divider_mode}: right {bbox[2]} > {px2_plan}"
 
+    # 9) 회귀 (Codex 원형 배지 반례 — 비정사각 [0.1,0.1,0.32,0.24] 및 poster35 fruit/c2 [0.71,0.52,0.97,0.74]):
+    #    원형 배지 외곽 지름이 bw뿐 아니라 bh도 함께 지켜 가로·세로 모두 계획 상자 안에 들어야 함
+    for cbox in ([0.10, 0.10, 0.32, 0.24], [0.71, 0.52, 0.97, 0.74]):
+        layer_cir, masks_cir = poster_ad.render_guide_layer(plate_1024, [{
+            "role": "price", "text": "7,500원", "box": cbox, "align": "center",
+            "color": "#FFF9EE", "bg_color": "#B8293D", "badge": "circle", "font": "pretendard_bold",
+        }])
+        cb = layer_cir.getbbox()
+        assert cb is not None and int(masks_cir[0].sum()) > 120
+        cx1, cy1, cx2, cy2 = (int(round(v * 1024)) for v in cbox)
+        assert cb[0] >= cx1 - 2 and cb[2] <= cx2 + 2
+        assert cb[1] >= cy1 - 2 and cb[3] <= cy2 + 2
+
 
 def test_split_polarity_saves_per_group_guides_prompts_and_raw_files(tmp_path, monkeypatch):
     settings = load_settings()

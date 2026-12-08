@@ -458,21 +458,30 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
         bw = max(24, int((x2 - x1) * width))
         bh = max(16, int((y2 - y1) * height))
         if badge == "circle":
-            pad_x_ratio, pad_y_ratio = 0.76, 0.42
+            pad_x_ratio, pad_y_ratio = 0.80, 0.46
         elif badge in ("pill", "ribbon", "outline"):
             pad_x_ratio, pad_y_ratio = 0.82, 0.68
         else:
             pad_x_ratio, pad_y_ratio = 0.96, 0.92
+        circle_cap = max(24, min(bw, bh, int(min(width, height) * 0.28)))
         divider = (item.get("divider") or "none").strip().lower()
         has_left_bar = badge == "none" and _draws_product_divider(item) and divider != "underline"
         bar_offset = max(12, round(16 * width / 1024)) if has_left_bar else 0
         avail_bw = max(24, bw - bar_offset)
         font_key = item.get("font", "do_hyeon")
-        lo, hi, best = 12, min(bh * 2, 260), 24
+        lo, hi, best = 10, min(bh * 2, 260), 10
         while lo <= hi:
             mid = (lo + hi) // 2
             tw, th, _ = _measure_styled_text(text, font_key, mid, role)
-            if badge in ("pill", "ribbon", "outline"):
+            if badge == "circle":
+                c_pad = max(16, round(mid * 0.52))
+                fits = (
+                    (tw + c_pad <= circle_cap)
+                    and (th + c_pad <= circle_cap)
+                    and (tw <= circle_cap * pad_x_ratio)
+                    and (th <= circle_cap * pad_y_ratio)
+                )
+            elif badge in ("pill", "ribbon", "outline"):
                 req_px = max(12, round(mid * 0.42))
                 req_py = max(8, round(mid * 0.24))
                 fits = (tw + req_px * 2 <= bw) and (th + req_py * 2 <= bh) and (tw <= bw * pad_x_ratio) and (th <= bh * pad_y_ratio)
@@ -489,8 +498,8 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
 
         extra = 4
         if badge == "circle":
-            diam = max(tw + max(28, round(best * 0.72)), th + max(28, round(best * 0.72)))
-            diam = min(diam, max(tw + 20, min(bw, int(min(width, height) * 0.28))))
+            c_margin = max(16, round(best * 0.64))
+            diam = min(circle_cap, max(tw + c_margin, th + c_margin))
             stamp_w = stamp_h = diam + extra * 2
             tx = (stamp_w - tw) // 2
             ty = (stamp_h - th) // 2
