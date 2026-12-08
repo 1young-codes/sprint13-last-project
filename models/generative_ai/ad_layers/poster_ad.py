@@ -12,6 +12,7 @@ Qwen-Image 2.1로 레터링 생성·추출해 1:1 배치하며, (3) 제품명·�
 """
 
 import argparse
+import hashlib
 import json
 from itertools import permutations
 from pathlib import Path
@@ -618,10 +619,13 @@ def _rects_overlap(a: tuple[float, float, float, float], b: tuple[float, float, 
 
 
 def _resolve_support_overlaps(support_boxes: list[dict], placed_xyxy: list[int] | None,
-                              size: tuple[int, int]) -> list[dict]:
-    """실제 배치된 제목 블록 및 앞서 배치된 보조 문구끼리 겹치지 않도록 위/아래로 밀어 충돌을 해소합니다."""
+                              size: tuple[int, int]) -> tuple[list[dict], bool]:
+    """실제 배치된 제목 블록 및 앞서 배치된 보조 문구끼리 겹치지 않도록 위/아래로 밀어 충돌을 해소합니다.
+
+    위/아래 모두 빈자리가 없어 마지막 클램프 이후에도 충돌이 남으면 두 번째 반환값(unresolved)을 True로 돌려줍니다.
+    """
     if not support_boxes:
-        return []
+        return [], False
     width, height = size
     margin_y = max(4.0, round(12 * height / 1024))
     min_y_px, max_y_px = 0.04 * height, 0.94 * height
@@ -632,6 +636,7 @@ def _resolve_support_overlaps(support_boxes: list[dict], placed_xyxy: list[int] 
 
     indexed = sorted(enumerate(support_boxes), key=lambda pair: float(pair[1]["box"][1]))
     resolved: dict[int, dict] = {}
+    unresolved = False
     for idx, item in indexed:
         copy_item = dict(item)
         x1, y1, x2, y2 = [float(v) for v in item["box"]]
@@ -644,14 +649,12 @@ def _resolve_support_overlaps(support_boxes: list[dict], placed_xyxy: list[int] 
             return any(_rects_overlap(cand, occ, margin_y) for occ in occupied)
 
         if has_collision(sy1):
-            # 1) 아래쪽 후보 위치 탐색 (충돌하는 점유 영역들 아래로 순차 이동)
             down_y1 = sy1
             for _ in range(len(occupied) + 1):
                 hits = [occ for occ in occupied if _rects_overlap((sx1, down_y1, sx2, down_y1 + bh_px), occ, margin_y)]
                 if not hits:
                     break
                 down_y1 = max(occ[3] for occ in hits) + margin_y
-            # 2) 아래쪽이 하단 한계를 넘어 다시 겹치면 위쪽 후보 위치 탐색
             if down_y1 + bh_px <= max_y_px and not has_collision(down_y1):
                 sy1 = down_y1
             else:
@@ -665,6 +668,8 @@ def _resolve_support_overlaps(support_boxes: list[dict], placed_xyxy: list[int] 
                     sy1 = up_y1
                 else:
                     sy1 = max(min_y_px, min(max_y_px - bh_px, down_y1))
+                    if has_collision(sy1):
+                        unresolved = True
 
         ny1 = sy1 / height
         ny2 = (sy1 + bh_px) / height
@@ -672,7 +677,7 @@ def _resolve_support_overlaps(support_boxes: list[dict], placed_xyxy: list[int] 
         occupied.append((sx1, sy1, sx2, sy1 + bh_px))
         resolved[idx] = copy_item
 
-    return [resolved[i] for i in range(len(support_boxes))]
+    return [resolved[i] for i in range(len(support_boxes))], unresolved
 
 
 def is_exact_noop(guide: Image.Image, raw: Image.Image) -> tuple[bool, float]:
@@ -745,9 +750,11 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     )
 
     folder.mkdir(parents=True, exist_ok=True)
+    input_photo_sha256 = hashlib.sha256(photo.convert("RGB").tobytes()).hexdigest()
     support_layer_base, _ = render_guide_layer(plate, support_boxes)
     final, text_layer, used_seed, wrong = plate.copy(), support_layer_base, base_seed, "미실행"
     last_placement: dict = {"empty": True}
+    last_overlap_unresolved = False
     max_border_noise = float(rule.get("max_border_noise", 28.0))
     min_fg_ratio = float(rule.get("min_headline_px_ratio", 0.004))
 
@@ -761,7 +768,9 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         placed_headline, placement_info = place_headline_block(raw_alpha, headline_boxes, size)
         last_placement = placement_info
 
-        adj_support_boxes = _resolve_support_overlaps(support_boxes, placement_info.get("placed_xyxy"), size)
+        adj_support_boxes, overlap_unresolved = _resolve_support_overlaps(
+            support_boxes, placement_info.get("placed_xyxy"), size)
+        last_overlap_unresolved = overlap_unresolved
         support_layer, _ = render_guide_layer(plate, adj_support_boxes)
         candidate_layer = Image.alpha_composite(placed_headline, support_layer)
         candidate = Image.alpha_composite(plate.convert("RGBA"), candidate_layer).convert("RGB")
@@ -830,10 +839,12 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     text_layer.save(folder / "text_layer.png")
     blueprint.save(folder / "guide.png")
     (folder / "poster.json").write_text(json.dumps(
-        {"concept": concept, "texts": texts, "plate_prompt": plate_request(concept, rule),
+        {"concept": concept, "texts": texts, "input_photo_rgb_sha256": input_photo_sha256,
+         "plate_prompt": plate_request(concept, rule),
          "headline_prompt": headline_prompt, "headline_render_mode": "qwen_highcontrast_block",
          "support_render_mode": "pil_raster_2d", "bg_mode": "pure_black" if bg_is_black else "pure_white",
          "blueprint_geom": blueprint_geom, "placement_1to1": last_placement,
+         "support_overlap_unresolved": last_overlap_unresolved,
          "seed": used_seed, "steps": steps, "ok": ok, "status": "ok" if ok else "failed",
          "plate_clean": plate_clean, "plate_lettering": plate_lettering, "plate_tries": plate_tries,
          "text_ok": wrong is None, "style_verified": False, "fallback_roles": fallback_roles,

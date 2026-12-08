@@ -298,11 +298,11 @@ Return JSON {{"items": [...]}} with one entry per line (NEVER use `\n` in `text`
 """
 headline_block_prompt = """Redesign and transform the plain structural Korean text blueprint in this image into bespoke, agency-grade flat 2D commercial poster display lettering:
 - Bespoke 2D lettering craft: {headline_style}
-- Exact lines to preserve (keep exact line breaks, character order, strokes, and spacing unchanged):
+- Exact lines to preserve (keep exact line breaks, character order, and Korean syllables/jamo intact):
 {lines_formatted}
 RULES:
 1. DRAMATICALLY REDESIGN THE LETTERFORM SILHOUETTE: The input image is ONLY a neutral structural spelling blueprint. Do NOT preserve or trace the plain sans-serif strokes — boldly transform the stroke-weight contrast, curves, terminals, serifs/brush tails, and display rhythm so the result is immediately recognizable as custom brand-agency display lettering, while keeping every Korean character effortless to read.
-2. EXACT KOREAN SPELLING: Keep every single Korean character, stroke, line break, alignment, and order 100% exact — do NOT alter any syllable, add extra characters, slashes, clipart illustrations, stickers, symbols, logos, or photographs.
+2. EXACT KOREAN SPELLING: Keep every single Korean syllable, jamo, line break, alignment, and character order 100% exact — do NOT omit, swap, or alter any syllable, and do NOT add extra characters, slashes, clipart illustrations, stickers, symbols, logos, or photographs.
 3. STRICTLY FLAT MATTE 2D GRAPHIC INK ONLY: Clean flat matte 2D ink — NO 3D extrusion, NO bevels, NO emboss, NO internal pillow shading, NO drop shadows, NO outer glows.
 4. Keep the solid pure {bg_name} background completely uniform and unchanged everywhere outside the strokes."""
 restyle_prompt = """Refine and elevate ONLY the Korean lettering (and any 2D graphic badges if present) IN PLACE on this photograph into razor-sharp, publishable Korean commercial 2D poster typography:
