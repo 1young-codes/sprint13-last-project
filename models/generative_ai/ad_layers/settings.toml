@@ -239,7 +239,7 @@ UNIVERSAL COMMERCIAL POSTER QUALITY PRINCIPLES (abstract craft standards — ada
 3. CONTEXT-AWARE TEXT COLOUR STRATEGY (NO MONOTONY, NO LOW CONTRAST):
    - Every text colour MUST have crisp, effortless readability against the pixels behind it (never blend into a similar-coloured background).
    - For restrained/luxury/minimal directions (`monochrome_restrained`), use ONE timeless unified high-contrast ink colour across the poster.
-   - For lively/editorial/casual/pop directions (`two_tone_editorial`, `vibrant_multicolor_casual`, `outlined_pop_contrast`, `accent_callout_contrast`), embrace rich, intentional multi-colour overlay contrast: distinct harmonious high-contrast ink colours across Headline Line 1 vs Line 2, crisp flat 2D outlined pop lettering, and/or vivid contrasting flat 2D pill/ribbon/circle callout tags — tasteful Korean commercial design craft, never cluttered rainbow slop.
+   - For lively/editorial/casual/pop directions (`two_tone_editorial`, `vibrant_multicolor_casual`, `outlined_pop_contrast`, `accent_callout_contrast`), embrace rich, intentional multi-colour overlay contrast: distinct harmonious high-contrast ink colours across Headline Line 1 vs Line 2, crisp flat 2D outlined pop lettering, and/or vivid contrasting flat 2D pill/ribbon/circle callout tags — tasteful Korean commercial design craft derived harmoniously from THIS product's own colour world and complementary palette (NEVER slap random clashing neon cyan/magenta onto refined matte-black/wood/stone products, and never clutter with rainbow slop).
 4. COHESIVE, HIGH-CRAFT 2D GRAPHIC TYPOGRAPHY:
    - STRICTLY 2D GRAPHIC CRAFT: ZERO 3D extruded/beveled/glossy plastic WordArt, ZERO heavy blurry drop shadows, ZERO ornate gold coins/medallions, ZERO full-width 띠지 strips or boxed photo frames.
 5. EXACT COPY ONLY:
@@ -264,7 +264,7 @@ plate_prompt = """Transform this photograph into a publishable commercial brand 
 Setting: {backdrop}
 Composition: {scene_layout}
 Lighting and atmosphere: {accents}
-Keep the open negative space smooth, dimensional, and completely blank — no people, hands, faces, characters, writing, letters, numbers, logos, or marks anywhere."""
+Keep the open negative space smooth, dimensional, and completely blank — keep any minor side bowls or garnishes grouped neatly close to the main hero OUTSIDE the designated open negative space, with no people, hands, faces, characters, writing, letters, numbers, logos, or marks anywhere."""
 box_prompt = """Look at this commercial photograph (no text yet).
 Compose a high-craft Korean commercial poster layout tailored specifically to THIS photograph's negative space, visual weight, and intended concept direction:
 - Headline (characters unchanged, split across 1 or 2 impactful poster lines): "{headline}"
@@ -283,7 +283,7 @@ GENERAL COMMERCIAL LAYOUT PRINCIPLES:
    - Check the ACTUAL photo pixels behind each box: pick hex colours with STRONG contrast against the photo behind them (never blend into a similar colour!).
    - When the colour direction is restrained monochrome, keep headline, product, and price in one cohesive high-contrast colour family.
    - When the colour direction is two-tone editorial or vibrant multi-colour casual, give Headline Line 1 and Line 2 **two distinct, harmonious high-contrast hex colours** of the SAME luminance polarity (e.g., warm ivory `#FFF8EB` + sunny yellow `#FFE055` or coral `#FF7B6B` on dark/saturated backgrounds; OR deep ink `#1E1B18` + rich crimson `#B8293D` / cobalt `#1B459E` on bright backgrounds) and optionally pair a vivid contrasting `bg_color` badge on `product` or `price`!
-   - When the direction specifies `outlined_2d_pop_sticker` / `outlined_pop_contrast`, set `outline_color` on each headline line to a crisp dark/contrasting flat 2D contour hex (e.g. `#1E1815` with a vivid bright fill like `#FFE45C`, `#FF7799`, or `#7CF0C8`) so the flat 2D pop lettering jumps off colourful scenes!
+   - When the direction specifies `outlined_2d_pop_sticker` / `outlined_pop_contrast`, set `outline_color` on each headline line to a crisp dark/contrasting flat 2D contour hex paired with a vivid fill colour that harmonises with THIS product's palette (avoid garish clashing neon cyan/magenta on refined matte-black/wood/stone products) so the flat 2D pop lettering jumps off colourful scenes!
    - Choose `badge: "none"` for clean unboxed editorial typography, `badge: "pill"` or `"ribbon"` for crisp flat 2D graphic tags, `badge: "outline"` for a thin flat 2D hairline-outlined pill, and `badge: "circle"` ONLY for a bold flat matte 2D circular sticker/stamp price callout (casual/promo concepts — strictly flat 2D, never a 3D gold coin).
    - Choose a clear, legible font matching the concept's voice:
      * Bold display / pop / impact / brush-restyle base: `"gasoek_one"`, `"do_hyeon"`, `"black_han_sans"`
