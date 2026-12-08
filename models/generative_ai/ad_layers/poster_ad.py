@@ -346,7 +346,7 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
                     ry = min(stamp_h - rule_t - 1, ty + th + max(5, round(8 * height / 1024)))
                     draw_stamp.rectangle([tx, ry, tx + tw, ry + rule_t], fill=acc_rgba)
                 else:
-                    rx = max(2, tx - max(8, round(12 * width / 1024)))
+                    rx = max(2, tx - max(12, round(16 * width / 1024)))
                     draw_stamp.rectangle([rx, ty + 2, rx + rule_t, ty + th - 2], fill=acc_rgba)
 
         _draw_styled_text(ImageDraw.Draw(text_only), tx, ty, text, info, rgba)
