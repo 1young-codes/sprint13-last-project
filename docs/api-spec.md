@@ -385,7 +385,7 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 | 이름 | 설명 |
 | --- | --- |
 | `status` | `planned` → `queued` → `running` → `done` 또는 `failed` |
-| `queue_position` | `queued`일 때 앞에 있는 작업 수 |
+| `queue_position` | `queued`일 때 앞에 있는 작업 수. 게시글 만들기와 같은 작업 줄을 쓰므로 화면에 대기 순서를 함께 보여 주는 것을 권장합니다 |
 | `version` | 새로 만든 버전(`v1`, `v2` ...) |
 | `image_url` | 새 버전의 광고 그림 주소 |
 | `notes` | 사장님께 보여 줄 알림. 예: "제품이 실물과 달라 보일 수 있어요 ... 꼭 확인해 주세요." |

@@ -761,3 +761,27 @@ def test_background_keeps_redrawn_rim_when_product_matches(ad, monkeypatch):
     monkeypatch.setattr(mask_module, "product_mask", red_mask)
     photo_edit(ad, "image_background", fake_tools(qwen=Rim(), mask=object(), lama=holes), scene="a sunny beach")
     assert not holes and np.allclose(pixels(ad)[600, 580], [200, 40, 50], atol=3)  # 테두리는 지우지 않음
+
+
+def test_die_with_parent_sets_pdeathsig_on_linux(monkeypatch):
+    import ctypes
+    import os
+    import signal
+
+    calls = []
+
+    class FakeLib:
+        def prctl(self, option, arg):
+            calls.append((option, arg))
+
+    monkeypatch.setattr(run.sys, "platform", "linux")
+    monkeypatch.setattr(signal, "SIGKILL", 9, raising=False)
+    monkeypatch.setattr(ctypes, "CDLL", lambda name: FakeLib())
+    monkeypatch.setattr(os, "getppid", lambda: 1234)
+    run.die_with_parent()
+    assert calls == [(1, 9)]
+
+    monkeypatch.setattr(os, "getppid", lambda: 1)
+    with pytest.raises(SystemExit) as exited:
+        run.die_with_parent()
+    assert exited.value.code == 1

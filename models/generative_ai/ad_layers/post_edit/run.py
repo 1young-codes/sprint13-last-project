@@ -182,5 +182,20 @@ def main() -> None:
         print(done["version"], *done["notes"], sep="\n")
 
 
+def die_with_parent() -> None:
+    """서버가 어떻게 꺼지든(pkill, 오류) 후수정 프로세스도 같이 끝나게 합니다. 남으면 그래픽 메모리를 계속 잡습니다.
+    리눅스에서만 동작합니다."""
+    if sys.platform != "linux":
+        return
+    import ctypes
+    import os
+    import signal
+
+    ctypes.CDLL(None).prctl(1, signal.SIGKILL)  # 1 = PR_SET_PDEATHSIG
+    if os.getppid() == 1:  # 등록하기 전에 서버가 이미 꺼졌으면 바로 끝냅니다
+        sys.exit(1)
+
+
 if __name__ == "__main__":
+    die_with_parent()
     main()
