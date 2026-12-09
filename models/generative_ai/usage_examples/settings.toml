@@ -4,7 +4,7 @@
 
 [paths]
 output_dir = "outputs/usage_examples"     # USAGE_EXAMPLES_OUTPUT_DIR (가상 머신: /data/outputs/usage_examples)
-lora_dir = "models/loras"                 # USAGE_EXAMPLES_LORA_DIR (가상 머신: /data/models/loras)
+lora_dir = "models/loras"                 # USAGE_EXAMPLES_LORA_DIR (가상 머신: /data/models/lora)
 
 # ── 사진 해석 (OpenAI) ───────────────────────────────────
 [interpret]
