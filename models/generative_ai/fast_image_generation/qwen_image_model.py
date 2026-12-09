@@ -292,8 +292,9 @@ class QwenImageModel:
              size: tuple[int, int] | None = None, negative_prompt: str | None = None,
              true_cfg_scale: float = 1.0, preserve_alpha: bool = False) -> Image.Image:
         """이미지 한 장을 프롬프트대로 편집합니다. 크기를 생략하면 입력 비율을 따릅니다.
-        이 모델의 VAE는 투명도까지 4채널로 그리지만, 사진에는 투명도가 없으므로 RGB만 돌려줍니다
-        (투명한 채로 크기를 바꾸면 색이 깨집니다). preserve_alpha=True는 원본 알파를 보존합니다.
+        입력은 RGB로 변환해 넣습니다. 이 모델의 VAE는 투명도까지 4채널로 그리지만, 사진에는 투명도가 없으므로
+        기본값은 RGB만 돌려줍니다(투명한 채로 크기를 바꾸면 색이 깨집니다).
+        preserve_alpha=True는 모델이 그린 결과의 투명도(네이티브 알파)를 버리지 않고 RGBA로 돌려줍니다.
         부정 지시는 true_cfg_scale > 1일 때만 작동하므로, 비어 있지 않은 부정 지시와
         1 이하의 값을 함께 주면 오류를 냅니다. 로고 생성에서는 3.5 이상을 사용합니다."""
         if negative_prompt and true_cfg_scale <= 1:

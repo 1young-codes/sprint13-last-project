@@ -113,7 +113,7 @@ def run_generation(briefs_data: dict, output_dir: Path, *, models: tuple[str, ..
                     alpha = np.asarray(rgba.getchannel("A"))
                     diagnostic = {"native_alpha": True, "transparent_ratio": float((alpha == 0).mean()),
                                   "foreground_ratio": float((alpha > 8).mean()), "used_mask_hint": False}
-                    diagnostic.update(save_previews(rgba, directory, settings=settings))
+                    diagnostic.update(save_previews(rgba, directory, polarity=job["background_polarity"], settings=settings))
                     save_json(directory / "diagnostics.json", diagnostic)
                 else:
                     hint = mask_for_image(mask_model, raw) if mask_model is not None else None

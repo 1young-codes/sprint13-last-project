@@ -86,7 +86,16 @@ def test_background_estimation_process_and_bad_hint(tmp_path):
     result = process_logo_image(donut(), tmp_path, settings=settings)
     assert not result["empty"]
     assert {"transparent.png", "normalized.png", "checker.png", "on_light.png", "on_dark.png", "avatar_64.png",
-            "diagnostics.json"} <= {path.name for path in tmp_path.iterdir()}
+            "avatar_64_light.png", "avatar_64_dark.png", "diagnostics.json"} <= {path.name for path in tmp_path.iterdir()}
+    dark_dir = tmp_path / "dark_polarity"
+    process_logo_image(donut("black", "#fff5de"), dark_dir, polarity="black", settings=settings)
+    with Image.open(dark_dir / "avatar_64.png") as default_avatar:
+        # 검정 배경 극성의 기본 프로필은 어두운 원(#181818) 위에 그려 밝은 로고 시인성을 유지합니다.
+        assert default_avatar.getpixel((32, 32))[:3] == (24, 24, 24)
+    with Image.open(dark_dir / "avatar_64_light.png") as light_avatar:
+        assert light_avatar.getpixel((32, 32))[:3] == (255, 255, 255)
+    with Image.open(dark_dir / "avatar_64_dark.png") as dark_avatar:
+        assert dark_avatar.getpixel((32, 32))[:3] == (24, 24, 24)
     for hint in (np.ones((4, 4)), np.full((128, 128), np.nan), np.full((128, 128), 2.0)):
         with pytest.raises(ValueError):
             extract_logo_alpha(donut(), mask_hint=hint)

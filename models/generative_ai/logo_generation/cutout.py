@@ -118,13 +118,19 @@ def render_profile_avatar(rgba: Image.Image, *, size: int = 64, bg_color: str = 
     return image
 
 
-def save_previews(rgba: Image.Image, out_dir: Path, *, settings: dict | None = None) -> dict:
+def save_previews(rgba: Image.Image, out_dir: Path, *, polarity: str | None = None,
+                  settings: dict | None = None) -> dict:
     config = (settings or load_settings())["cutout"]
     normalized = normalize_logo_canvas(rgba, canvas_size=config["canvas_size"], padding_ratio=config["padding_ratio"])
+    avatar_light = render_profile_avatar(normalized, bg_color="#FFFFFF")
+    avatar_dark = render_profile_avatar(normalized, bg_color="#181818")
+    avatar_default = avatar_dark if polarity == "black" else avatar_light
     previews = {"normalized.png": normalized, "checker.png": render_checkerboard(normalized),
                 "on_light.png": render_on_solid(normalized, "#FFFFFF"),
                 "on_dark.png": render_on_solid(normalized, "#181818"),
-                "avatar_64.png": render_profile_avatar(normalized)}
+                "avatar_64.png": avatar_default,
+                "avatar_64_light.png": avatar_light,
+                "avatar_64_dark.png": avatar_dark}
     out_dir.mkdir(parents=True, exist_ok=True)
     for name, image in previews.items():
         image.save(out_dir / name)
@@ -136,6 +142,6 @@ def process_logo_image(raw: Image.Image, out_dir: Path, *, polarity: str | None 
     rgba, diagnostics = extract_logo_alpha(raw, polarity=polarity, mask_hint=mask_hint, settings=settings)
     out_dir.mkdir(parents=True, exist_ok=True)
     rgba.save(out_dir / "transparent.png")
-    diagnostics.update(save_previews(rgba, out_dir, settings=settings))
+    diagnostics.update(save_previews(rgba, out_dir, polarity=polarity, settings=settings))
     save_json(out_dir / "diagnostics.json", diagnostics)
     return diagnostics

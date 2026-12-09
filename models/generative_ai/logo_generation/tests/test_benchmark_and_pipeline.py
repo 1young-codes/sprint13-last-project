@@ -130,7 +130,8 @@ def test_mock_pipeline_resume_report_and_native_alpha(tmp_path, monkeypatch):
         for name in models:
             directory = tmp_path / job["id"] / name
             assert all((directory / file).is_file() for file in ["raw.png", "transparent.png", "checker.png",
-                        "on_light.png", "on_dark.png", "avatar_64.png", "diagnostics.json"])
+                        "on_light.png", "on_dark.png", "avatar_64.png", "avatar_64_light.png", "avatar_64_dark.png",
+                        "diagnostics.json"])
         with Image.open(tmp_path / job["id"] / "qwen_rgba" / "raw.png") as raw:
             with Image.open(tmp_path / job["id"] / "qwen_rgba" / "transparent.png") as transparent:
                 assert np.array_equal(np.asarray(raw), np.asarray(transparent))
@@ -140,12 +141,14 @@ def test_mock_pipeline_resume_report_and_native_alpha(tmp_path, monkeypatch):
     path = build_html_report(data, tmp_path, models)
     page = path.read_text(encoding="utf-8")
     assert "업종군 필터" in page and "negative" not in page and "부정 지시" in page
-    assert "avatar_64.png" in page and "data-group" in page
+    assert "avatar_64_light.png" in page and "avatar_64_dark.png" in page and "data-group" in page
     with Image.open(tmp_path / "boards" / "case-0.png") as board:
         assert board.width == 1024 and board.height > 500
-        # 프로필은 확대하지 않아 실제 64px 시인성을 비교할 수 있어야 합니다.
-        assert board.getpixel((896, 210)) != (238, 238, 238)
-        assert board.getpixel((936, 210)) == (238, 238, 238)
+        # 64px 프로필은 흰 원과 어두운 원 두 개를 확대하지 않고 나란히 배치합니다 (x=824..887, 간격 16px, x=904..967).
+        assert board.getpixel((856, 210)) != (238, 238, 238)
+        assert board.getpixel((896, 210)) == (238, 238, 238)
+        assert board.getpixel((936, 210)) != (238, 238, 238)
+        assert board.getpixel((980, 210)) == (238, 238, 238)
     assert json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))["complete_cases"] == 2
     assert build_comparison_board("missing", {}, {"qwen": tmp_path / "missing"}, tmp_path / "missing.png").exists()
 

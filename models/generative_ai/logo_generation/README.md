@@ -155,7 +155,7 @@ BiRefNet은 선택 사항입니다. 힌트가 강한 내부 밝은 요소는 보
 | `<case-id>/<model>/normalized.png` | 알파 8 초과 영역을 잘라 10% 여백으로 맞춘 정사각 캔버스 |
 | `<case-id>/<model>/checker.png` | 정규화한 로고의 체크무늬 배경 |
 | `<case-id>/<model>/on_light.png`, `on_dark.png` | 밝은 배경과 어두운 배경 |
-| `<case-id>/<model>/avatar_64.png` | 원형 64×64 RGBA 프로필 |
+| `<case-id>/<model>/avatar_64.png`, `avatar_64_light.png`, `avatar_64_dark.png` | 원형 64×64 RGBA 프로필 (기본값은 배경 극성에 맞춤, 밝은·어두운 원형 미리보기 함께 저장) |
 | `<case-id>/<model>/diagnostics.json` | 배경색·편차·전경/투명/가장자리 비율과 빈 결과 여부 |
 | `run_summary.json` | 모델별 이번 실행 시간, 생성·건너뜀 수, 최대 할당 그래픽 메모리, 조건과 진단 평균 |
 | `boards/<case-id>.png` | 모델별 원본·투명·다크·프로필 비교 보드 |

@@ -11,12 +11,41 @@ from PIL import Image, ImageDraw, ImageOps
 
 from ..photo_retouch.interpret import parse_json
 from .brief import case_id
-from .cutout import render_checkerboard
+from .cutout import render_checkerboard, render_profile_avatar
 from .settings import load_settings, read_toml, save_json
 
 PREVIEWS = (("raw.png", "Original"), ("checker.png", "Transparency"),
             ("on_dark.png", "Dark background"), ("avatar_64.png", "64px profile"))
+HTML_PREVIEWS = (("raw.png", "Original", "logo"), ("checker.png", "Transparency", "logo"),
+                 ("on_dark.png", "Dark background", "logo"),
+                 ("avatar_64_light.png", "64px profile (light)", "avatar"),
+                 ("avatar_64_dark.png", "64px profile (dark)", "avatar"))
 SCORES = ("industry_fit", "simplicity", "clean_background", "text_accuracy", "cutout_quality")
+
+
+def _load_avatar_pair(directory: Path) -> list[tuple[str, Image.Image]]:
+    avatars = []
+    light_path = directory / "avatar_64_light.png"
+    dark_path = directory / "avatar_64_dark.png"
+    fallback = directory / "avatar_64.png"
+    source_rgba = directory / "normalized.png"
+    if not source_rgba.is_file():
+        source_rgba = directory / "transparent.png"
+    if light_path.is_file():
+        with Image.open(light_path) as image:
+            avatars.append(("Light", image.convert("RGBA")))
+    elif fallback.is_file():
+        with Image.open(fallback) as image:
+            avatars.append(("Light", image.convert("RGBA")))
+    if dark_path.is_file():
+        with Image.open(dark_path) as image:
+            avatars.append(("Dark", image.convert("RGBA")))
+    elif source_rgba.is_file():
+        with Image.open(source_rgba) as image:
+            avatars.append(("Dark", render_profile_avatar(image.convert("RGBA"), bg_color="#181818")))
+    for _, image in avatars:
+        image.thumbnail((64, 64))
+    return avatars
 
 
 def build_comparison_board(case_id: str, brief: dict, model_dirs: dict[str, Path], out_path: Path) -> Path:
@@ -31,13 +60,24 @@ def build_comparison_board(case_id: str, brief: dict, model_dirs: dict[str, Path
             path = directory / filename
             x = column * cell
             draw.text((x + 12, y + 25), label, fill="black")
+            if filename == "avatar_64.png":
+                avatars = _load_avatar_pair(directory)
+                if not avatars:
+                    draw.text((x + 12, y + 80), "Missing", fill="#aa0000")
+                    continue
+                gap = 16
+                total_width = sum(image.width for _, image in avatars) + gap * (len(avatars) - 1)
+                cursor_x = x + (cell - total_width) // 2
+                top_y = y + 48 + (cell - 16 - 64) // 2
+                for variant, avatar in avatars:
+                    board.paste(avatar, (cursor_x, top_y), avatar.getchannel("A"))
+                    draw.text((cursor_x + 16, top_y + avatar.height + 6), variant, fill="#555555")
+                    cursor_x += avatar.width + gap
+                continue
             if path.is_file():
                 with Image.open(path) as source:
                     picture = render_checkerboard(source) if source.mode == "RGBA" else source.convert("RGB")
-                    if filename == "avatar_64.png":
-                        picture.thumbnail((64, 64))
-                    else:
-                        picture = ImageOps.contain(picture, (cell - 16, cell - 16))
+                    picture = ImageOps.contain(picture, (cell - 16, cell - 16))
                 board.paste(picture, (x + (cell - picture.width) // 2,
                                       y + 48 + (cell - 16 - picture.height) // 2))
             else:
@@ -62,11 +102,14 @@ def build_html_report(briefs_data: dict, output_dir: Path, models: tuple[str, ..
         rows = []
         for name, directory in directories.items():
             cells = []
-            for filename, label in PREVIEWS:
-                source = quote((directory / filename).relative_to(output_dir).as_posix())
-                if (directory / filename).exists():
+            for filename, label, css_class in HTML_PREVIEWS:
+                target = directory / filename
+                if filename == "avatar_64_light.png" and not target.exists():
+                    target = directory / "avatar_64.png"
+                source = quote(target.relative_to(output_dir).as_posix())
+                if target.exists():
                     cells.append(f'<figure><img src="{source}" alt="{escape(label)}" loading="lazy" '
-                                 f'class="{"avatar" if filename == "avatar_64.png" else "logo"}"><figcaption>{escape(label)}</figcaption></figure>')
+                                 f'class="{css_class}"><figcaption>{escape(label)}</figcaption></figure>')
                 else:
                     cells.append(f'<p>{escape(label)}: 생성 전</p>')
             rows.append(f'<div class="model"><h3>{escape(name)}</h3><div class="images">{"".join(cells)}</div></div>')
