@@ -1,0 +1,65 @@
+[paths]
+output_dir = "outputs/logo_generation"
+embeddings_dir = "outputs/logo_generation/embeddings"
+
+[interpret]
+model = "gpt-6-luna"
+review_model = "gpt-6-luna"
+timeout_seconds = 120
+
+[negative_prompts]
+quality = "worst quality, low quality, blurry, pixelated, jpeg artifacts, watermark, signature, draft, messy lines, uneven stroke weight, distorted geometry, noise, film grain"
+logo_domain = "photorealistic, photograph, 3d render, mockup, business card, storefront sign, wall texture, paper texture, embossed, drop shadow, cast shadow, complex background, gradient background, scenery, border frame, multiple logos, logo sheet, grid layout, color palette swatches, extra random text, gibberish letters"
+symbol_only = "text, letters, typography, words, alphabet, hangul, numbers, slogan, caption"
+
+[logo_types.symbol_only]
+label = "심볼 단독"
+direction = "One iconic symbol without any lettering"
+[logo_types.symbol_with_text]
+label = "심볼과 상호"
+direction = "One simple symbol integrated with the exact store name"
+[logo_types.wordmark]
+label = "글자 로고"
+direction = "Distinctive legible lettering of the exact store name"
+
+[moods.minimal]
+label = "간결한"
+direction = "Minimal geometric shapes, restrained palette, clean lines"
+[moods.warm_craft]
+label = "따뜻한 수공예"
+direction = "Warm handmade character, simple organic shapes, consistent strokes"
+[moods.retro]
+label = "복고풍"
+direction = "Bold nostalgic shapes and lettering, flat vintage colors"
+[moods.cute]
+label = "귀여운"
+direction = "Friendly rounded silhouette, playful simple character"
+[moods.luxury]
+label = "고급스러운"
+direction = "Refined restrained silhouette, elegant balanced spacing"
+
+[generation]
+size = 1024
+seed = 20261208
+[generation.qwen]
+steps = 25
+true_cfg_scale = 3.5
+preserve_alpha = false
+[generation.qwen_rgba]
+steps = 25
+true_cfg_scale = 3.5
+preserve_alpha = true
+[generation.moss]
+steps = 50
+cfg = 4.0
+
+[cutout]
+corner_patch_ratio = 0.06
+bg_distance_threshold = 14.0
+fg_distance_threshold = 72.0
+hole_bg_threshold = 10.0
+min_hole_area_px = 16
+edge_radius_px = 4
+padding_ratio = 0.10
+canvas_size = 1024
+birefnet_protect_threshold = 0.75
