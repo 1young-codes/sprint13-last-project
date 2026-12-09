@@ -56,7 +56,7 @@ async function errorMessage(response) {
 export async function createPostJob({
   photo, productName, unit, priceKrw, usageExample, usageSelections = [], usageNote = '', notes = '', angles = [],
 }) {
-  if (USE_SAMPLE) return createSampleJob({ photo, productName, unit, priceKrw, usageExample, notes, angles })
+  if (USE_SAMPLE) return createSampleJob({ photo, productName, unit, priceKrw, usageExample, usageSelections, usageNote, notes, angles })
 
   const form = new FormData()
   form.append('photo', photo)

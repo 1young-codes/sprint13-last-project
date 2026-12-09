@@ -22,6 +22,7 @@ export default function InputStep({ post }) {
     submitting,
     submitError,
     start,
+    usageCount, // 만들 활용 예시 사진 장수 (메모 1장 + 고른 추천마다 1장, 서버와 같은 기준)
   } = post
 
   return (
@@ -99,7 +100,7 @@ export default function InputStep({ post }) {
     {submitError && <div className="card status error" role="alert">{submitError}</div>}
     <div className="footer">
       <span className="hint">
-        {canStart ? `다음을 누르면 게시글을 만들기 시작합니다. 약 ${estimateMinutes(angles.length, { usageCount: usageItems(form.usageExample).length })}분 걸립니다.` : `아직 안 넣은 칸: ${missing.join(', ')}`}
+        {canStart ? `다음을 누르면 게시글을 만들기 시작합니다. 약 ${estimateMinutes(angles.length, { usageCount })}분 걸립니다.` : `아직 안 넣은 칸: ${missing.join(', ')}`}
       </span>
       <button type="button" className="primary" disabled={!canStart || submitting} onClick={start}>
         {submitting ? '보내는 중…' : '다음'}
