@@ -3,3 +3,4 @@
 fastapi==0.165.0
 uvicorn==0.54.0
 python-multipart==0.0.34
+# 광고 후수정은 models/generative_ai/ad_layers/requirements.txt를 따른다 (형태소 분석 kiwipiepy 포함)

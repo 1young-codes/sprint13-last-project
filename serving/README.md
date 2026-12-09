@@ -8,6 +8,7 @@
 - 그래픽 카드를 약 19.4GB 씁니다(11/27 측정, 보정 모델 포함). 정리표 "GPU 사용 기록" 탭과 디스코드에 켠다고 남깁니다.
 - `nvidia-smi`로 다른 작업이 그래픽 카드를 쓰고 있지 않은지 봅니다 (L4 23GB).
 - 패키지는 공용 venv(`/data/venv`)에 이미 있습니다. 새로 깔 때는 `serving/requirements.txt`.
+- 광고 후수정(`/ads/{ad_id}/...`)을 쓰려면 공용 venv에 `models/generative_ai/ad_layers/requirements.txt`(형태소 분석 `kiwipiepy==0.25.1`, 폰트 축소 `fonttools`, 브라우저 렌더링 `playwright` 포함)도 깔려 있어야 합니다. 빠지면 서버는 켜지지만 수정 요청 해석 단계에서 오류가 납니다.
 
 ## 켜기
 
@@ -18,6 +19,7 @@ set -a; . ~/.openai.env; . ~/.gemini.env; . ~/.instagram.env; set +a
 nohup /data/venv/bin/python serving/api.py >> /data/outputs/na_sanghun/api.log 2>&1 < /dev/null &
 ```
 
+- `API_AD_DIR`: 광고 후수정 대상이 되는 완성된 레이어 광고 폴더 상위 경로(기본값 `/data/outputs/ads`). 각 광고 폴더(`layout.json`, `ad.png` 포함) 이름이 주소의 `{ad_id}`가 됩니다.
 - `CAMERA_ANGLE_CODE_DIR`: 깊이 모델(MoGe) 코드 위치. 빠지면 모델을 못 불러와 서버가 켜지지 않습니다.
 - `set -a` 줄: 서빙 담당 홈의 키 파일(본인만 읽기)을 환경 변수로 불러옵니다. 키는 저장소와 `/data`에 두지 않습니다. 빠지면 서버는 켜지지만 로그에 경고가 남고, 문구는 모두 "문구를 만들지 못했습니다."로, 해시태그는 빈 목록으로 나갑니다.
 - `~/.instagram.env`: 인스타그램 게시용입니다. `INSTAGRAM_ACCESS_TOKEN`(토큰)과 `INSTAGRAM_USER_ID`(시연 계정 번호) 두 줄이 있어야 합니다. 토큰은 만료가 없고 권한이 넓어서 이 파일(본인만 읽기) 밖에 적지 않습니다. 빠지면 서버는 켜지지만 게시(`POST /jobs/{job_id}/publish`)만 `502`로 거절합니다.
