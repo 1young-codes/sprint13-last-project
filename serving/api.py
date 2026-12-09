@@ -10,6 +10,7 @@ import os
 import queue
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -59,6 +60,12 @@ POSTS = ("product_photo", "usage_example")
 AD_DIR = Path(os.environ.get("API_AD_DIR", "/data/outputs/ads"))  # 레이어 광고 결과 폴더(layout.json, ad.png)
 EDIT_FAILED = "광고를 고치지 못했습니다. 이전 광고는 그대로입니다."
 EDIT_TIMEOUT = 1200  # 각도 분기는 광고 전체를 다시 만든다
+AD_CREATE_TIMEOUT = 600  # 작업 줄이 하나라 오래 붙잡으면 다른 작업이 모두 멈춘다(계약 문서 3-1 (4)). VM 실측 후 조정
+AD_FAILED = "광고를 만들지 못했습니다. 다시 시도해 주세요."
+AD_CANCELLED = "광고 만들기를 그만두었습니다."
+AD_STAGES = ("brief", "scene", "typeset", "compose")
+AD_FIELDS = ("product_name", "unit", "price_krw", "usage_example", "notes")
+INTERPRET_FAILED = "수정 요청을 해석하지 못했습니다. 다시 시도해 주세요."
 
 log = logging.getLogger("api")
 
@@ -75,11 +82,13 @@ PRESET_IDS = {p["id"] for p in PRESETS}
 # ponytail: 작업 상태는 메모리에만 둔다. 서버를 다시 켜면 사라진다 (문서에 적힌 동작).
 jobs: dict[str, dict] = {}
 plans: dict[str, dict] = {}  # 후수정 계획. 키는 plan_id이고, 대기열에는 작업 번호 대신 plan_id로 선다
+ads: dict[str, dict] = {}  # 광고 최초 생성 작업. 다 만든 뒤에는 디스크(API_AD_DIR)가 기준이다
 waiting: list[str] = []  # 순서를 기다리는 작업 번호
 running = 0
 lock = threading.Lock()
 work: queue.Queue = queue.Queue()
 usage_process: subprocess.Popen | None = None  # 지금 도는 활용 예시 사진 프로세스. 취소하면 끝낸다
+ad_process: subprocess.Popen | None = None  # 지금 도는 광고 생성 프로세스. 취소하면 끝낸다
 
 
 class Cancelled(Exception):
@@ -98,6 +107,11 @@ def no_angle_model(photo: Image.Image, angle: str, seed: int = 0) -> Image.Image
 make_angle = no_angle_model  # 서버를 켤 때 모델을 불러 바꾼다. 테스트는 가짜로 바꾼다.
 retouch_photo = None  # 서버를 켤 때 보정 모델을 불러 채운다. None이면 보정 없이 원본을 쓴다.
 make_usage_photo = None  # 서버를 켤 때 채운다. None이면 활용 예시 사진을 만들지 않는다(image_url은 null).
+ad_command: list[str] | None = None  # 서버를 켤 때 광고 생성 명령을 채운다. None이면 광고를 만들지 않는다(--no-models).
+
+
+def new_id() -> str:
+    return f"{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
 
 
 def load_gpu_models() -> None:
@@ -269,6 +283,138 @@ def run_edit_task(plan_id: str) -> None:
         with lock:
             running -= 1
         log.info("%s 후수정 끝 %.1f초", plan_id, time.perf_counter() - started)
+
+
+def editing_plan(ad_id: str) -> str | None:
+    """이 광고를 고치는 중(queued/running)인 계획. 같은 광고는 하나씩만 고치므로 많아야 하나다. lock 안에서 부른다."""
+    return next((p["plan_id"] for p in plans.values() if p["ad_id"] == ad_id and p["status"] in ("queued", "running")), None)
+
+
+# ── 광고 최초 생성 (docs/ad-post-edit-integration-contract.md 3-1) ─────────────
+
+def ad_temp(ad_id: str) -> tuple[Path, Path, Path]:
+    """서버가 넘기는 사진·입력값과, 생성 명령이 결과를 모으는 스테이징 폴더. 같은 디스크라 다 만든 뒤 한 번에 옮길 수 있다."""
+    tmp = AD_DIR / ".tmp"
+    return tmp / f"{ad_id}.png", tmp / f"{ad_id}.fields.json", tmp / f"{ad_id}.staging"
+
+
+def clean_ad_temp(ad_id: str) -> None:
+    """강제로 끝난 생성 명령은 스스로 못 치우므로 서버가 이름으로 찾아 지운다."""
+    photo, fields, staging = ad_temp(ad_id)
+    photo.unlink(missing_ok=True)
+    fields.unlink(missing_ok=True)
+    shutil.rmtree(staging, ignore_errors=True)
+
+
+def ad_stage(line: str) -> str | None:
+    """진행 단계 줄({"stage": "scene"})만 읽는다. 라이브러리가 섞어 찍는 다른 줄은 단계로 보지 않는다."""
+    try:
+        stage = json.loads(line).get("stage")
+    except (ValueError, AttributeError):
+        return None
+    return stage if stage in AD_STAGES else None
+
+
+def ad_create_process(ad_id: str) -> None:
+    """광고 생성 명령을 서버 모델을 내린 동안 별도 프로세스로 돌린다. 사장님께 알릴 실패 이유는 마지막 줄로 받는다."""
+    global ad_process
+    ad = ads[ad_id]
+    photo, fields, _ = ad_temp(ad_id)
+    command = [*ad_command, str(photo), str(fields), str(AD_DIR / ad_id), *(["--idea", ad["idea"]] if ad["idea"] else [])]
+    logs = AD_DIR / ".logs"
+    logs.mkdir(exist_ok=True)
+    expired, last = [], ""
+    with gpu_released(), open(logs / f"{ad_id}.log", "w", encoding="utf-8") as out:
+        # stdout은 단계를 읽느라 PIPE, stderr는 파일로 바로 보낸다. 둘 다 PIPE면 읽지 않는 쪽 버퍼가 차서 멈출 수 있다
+        process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=out, text=True, encoding="utf-8")
+        timer = threading.Timer(AD_CREATE_TIMEOUT, lambda: (expired.append(True), process.kill()))
+        with lock:
+            ad_process = process
+            if ad["cancel"]:  # 서버 모델을 내리는 사이에 들어온 취소
+                process.terminate()
+        timer.start()
+        try:
+            for line in process.stdout:  # stdout을 끝까지 읽어야 해서 wait(timeout=) 대신 타이머로 끝낸다
+                if stage := ad_stage(line):
+                    with lock:
+                        ad["stage"] = stage
+                elif line.strip():
+                    last = line.strip()
+                    out.write(line)
+            code = process.wait()
+        finally:
+            timer.cancel()
+            with lock:
+                ad_process = None
+    if code == 0 and all((AD_DIR / ad_id / name).is_file() for name in ("layout.json", "ad.png")):
+        return  # 다 만든 뒤 들어온 취소는 결과를 바꾸지 않는다
+    if ad["cancel"]:
+        raise Cancelled
+    if expired:
+        raise TimeoutError(f"광고 생성이 {AD_CREATE_TIMEOUT}초를 넘었습니다")
+    if code == 2 and last.startswith(post_edit.FAILED):
+        raise ValueError(last.removeprefix(post_edit.FAILED))
+    raise RuntimeError(f"광고 생성 프로세스 종료 코드 {code}")
+
+
+def run_ad_task(ad_id: str) -> None:
+    global running
+    ad = ads[ad_id]
+    with lock:
+        if ad["status"] == "cancelled":  # 기다리다 취소된 차례. 취소할 때 waiting에서 이미 뺐다
+            return
+        waiting.remove(ad_id)
+        running += 1
+        ad["status"] = "running"
+    started = time.perf_counter()
+    try:
+        ad_create_process(ad_id)
+        update = {"status": "ready"}
+    except Cancelled:
+        log.info("%s 광고 취소", ad_id)
+        update = {"status": "cancelled", "message": AD_CANCELLED}
+    except ValueError as error:  # 생성 명령이 사장님께 알릴 이유를 담아 올린다
+        update = {"status": "failed", "message": str(error)}
+    except Exception:
+        log.exception("%s 광고 생성 실패", ad_id)
+        update = {"status": "failed", "message": AD_FAILED}
+    finally:
+        clean_ad_temp(ad_id)
+        with lock:
+            running -= 1
+        log.info("%s 광고 생성 끝 %.1f초", ad_id, time.perf_counter() - started)
+    with lock:
+        ad.update(update, stage=None)
+
+
+def ad_view(ad_id: str) -> dict:
+    """다 만든 광고. 고치거나 되돌린 뒤에도 맞도록 지금 버전을 디스크에서 읽는다(서버를 다시 켠 뒤에도 같다)."""
+    folder = AD_DIR / ad_id
+    current = post_edit.load_history(folder)["current"]
+    layout = json.loads((post_edit.version_folder(folder, current) / "layout.json").read_text(encoding="utf-8"))
+    created = layout.get("created") or datetime.fromtimestamp((folder / "layout.json").stat().st_mtime).isoformat(timespec="seconds")
+    return {"ad_id": ad_id, "status": "ready", "stage": None, "queue_position": None, "message": "",
+            "current": current, "image_url": ad_url(ad_id, current),
+            "fields": {key: layout.get("fields", {}).get(key, "") for key in AD_FIELDS}, "created": created}
+
+
+def ad_list() -> list[dict]:
+    """다 만든 광고 폴더(layout.json과 ad.png가 있는)만 고친 시각이 최신인 순서로. 만드는 중이거나 .tmp는 빠진다."""
+    items = []
+    for folder in AD_DIR.iterdir() if AD_DIR.is_dir() else []:
+        if not all((folder / name).is_file() for name in ("layout.json", "ad.png")):
+            continue
+        try:
+            view = ad_view(folder.name)
+            history = post_edit.load_history(folder)
+        except Exception:  # 고장 난 폴더 하나 때문에 목록 전체가 안 나오지 않게 한다
+            log.exception("%s 광고 폴더를 읽지 못했습니다", folder.name)
+            continue
+        changed = max(p.stat().st_mtime for p in (folder / "layout.json", post_edit.history_path(folder)) if p.is_file())
+        items.append({"ad_id": folder.name, "product_name": view["fields"]["product_name"], "current": view["current"],
+                      "version_count": 1 + len(history["versions"]), "image_url": view["image_url"],
+                      "updated": datetime.fromtimestamp(changed).isoformat(timespec="seconds")})
+    return sorted(items, key=lambda item: item["updated"], reverse=True)
 
 
 def ad_url(ad_id: str, version: str) -> str:
@@ -500,6 +646,9 @@ def worker() -> None:
         if job_id in plans:  # 후수정은 작업 번호 대신 plan_id로 선다
             run_edit_task(job_id)
             continue
+        if job_id in ads:  # 광고 최초 생성은 ad_id로 선다
+            run_ad_task(job_id)
+            continue
         with lock:  # 대기열에서 빼기와 running 표시를 한 번에. 사이에 조회가 끼면 queue_position을 못 구한다
             if jobs[job_id]["skip"]:  # 기다리다 취소된 차례. 취소할 때 waiting에서 이미 뺐다
                 jobs[job_id]["skip"] -= 1
@@ -545,6 +694,8 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        # 다시 켜면 만들던 광고 작업은 메모리와 함께 사라진다. 남은 임시 사진과 스테이징 폴더를 비운다(계약 문서 안건 7)
+        shutil.rmtree(AD_DIR / ".tmp", ignore_errors=True)
         threading.Thread(target=worker, daemon=True).start()
         yield
 
@@ -558,6 +709,23 @@ def create_app() -> FastAPI:
 
     def bad(message: str):
         raise HTTPException(status_code=422, detail=message)
+
+    def read_photo(photo: UploadFile) -> Image.Image:
+        """10MB 이하 jpg·png·webp를 읽어 휴대폰 회전을 바로잡고 긴 변을 1024로 줄인다. 작으면 그대로."""
+        data = photo.file.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            bad("사진은 10MB 이하여야 합니다.")
+        try:
+            image = Image.open(io.BytesIO(data))
+            if image.format not in FORMATS:
+                bad("사진은 jpg, png, webp 파일이어야 합니다.")
+            image = ImageOps.exif_transpose(image).convert("RGB")
+        except HTTPException:
+            raise
+        except Exception:
+            bad("사진 파일을 읽을 수 없습니다.")
+        image.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)
+        return image
 
     @app.post("/jobs", status_code=202)
     def create_job(
@@ -587,21 +755,8 @@ def create_app() -> FastAPI:
         if unknown:
             bad(f"없는 각도입니다: {', '.join(unknown)}")
 
-        data = photo.file.read(MAX_BYTES + 1)
-        if len(data) > MAX_BYTES:
-            bad("사진은 10MB 이하여야 합니다.")
-        try:
-            image = Image.open(io.BytesIO(data))
-            if image.format not in FORMATS:
-                bad("사진은 jpg, png, webp 파일이어야 합니다.")
-            image = ImageOps.exif_transpose(image).convert("RGB")
-        except HTTPException:
-            raise
-        except Exception:
-            bad("사진 파일을 읽을 수 없습니다.")
-        image.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)  # 긴 변을 1024로. 작으면 그대로
-
-        job_id = f"{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
+        image = read_photo(photo)
+        job_id = new_id()
         folder = OUTPUT_DIR / job_id
         folder.mkdir(parents=True)
         image.save(folder / "input.png")
@@ -781,6 +936,86 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="없는 수정 계획입니다.")
         return plan
 
+    @app.post("/ads", status_code=202)
+    def create_ad(
+        photo: UploadFile | None = File(None),
+        product_name: str = Form(""),
+        unit: str = Form(""),
+        price_krw: str = Form(""),
+        usage_example: str = Form(""),
+        notes: str = Form(""),
+        idea: str = Form(""),
+    ):
+        if ad_command is None:
+            raise HTTPException(status_code=409, detail="지금 서버는 모델 없이 켜져 있어 광고를 만들 수 없습니다.")
+        if photo is None:
+            bad("제품 사진을 올려 주세요.")
+        if not product_name.strip():
+            bad("품목 이름을 입력해 주세요.")
+        price = price_krw.strip()
+        if not price.isdecimal() or int(price) <= 0:
+            bad("가격은 0보다 큰 숫자로 입력해 주세요.")
+        fields = {"product_name": product_name.strip(), "unit": unit.strip(), "price_krw": int(price),
+                  "usage_example": usage_example.strip(), "notes": notes.strip()}
+        idea = idea.strip()
+        for label, value, limit in (("품목 이름은", fields["product_name"], 50), ("단위는", fields["unit"], 30),
+                                    ("활용 예시는", fields["usage_example"], MAX_REQUEST),
+                                    ("강조할 점은", fields["notes"], MAX_REQUEST),
+                                    ("원하는 분위기 요청은", idea, MAX_REQUEST)):
+            if len(value) > limit:
+                bad(f"{label} {limit}자 이하로 적어 주세요.")
+        image = read_photo(photo)
+        ad_id = new_id()
+        photo_path, fields_path, _ = ad_temp(ad_id)
+        photo_path.parent.mkdir(parents=True, exist_ok=True)
+        image.save(photo_path)
+        fields_path.write_text(json.dumps(fields, ensure_ascii=False), encoding="utf-8")
+        with lock:
+            ads[ad_id] = {"ad_id": ad_id, "status": "queued", "stage": None, "message": "", "fields": fields,
+                          "idea": idea, "created": datetime.now().isoformat(timespec="seconds"), "cancel": False}
+            waiting.append(ad_id)
+        work.put((ad_id, None, None))
+        return {"ad_id": ad_id}
+
+    @app.get("/ads")
+    def list_ads():
+        return {"ads": ad_list()}
+
+    @app.get("/ads/{ad_id}")
+    def ad_status(ad_id: str):
+        with lock:
+            ad = ads.get(ad_id)
+            if ad is not None and ad["status"] != "ready":
+                return {key: ad[key] for key in ("ad_id", "status", "stage", "message", "fields", "created")} | {
+                    "queue_position": waiting.index(ad_id) + running if ad["status"] == "queued" else None,
+                    "current": None, "image_url": None, "editing_plan_id": None}
+        ad_folder(ad_id)  # 메모리에 없으면(서버를 다시 켠 뒤) 디스크에서 찾는다. 만들던 중이었다면 404
+        view = ad_view(ad_id)
+        with lock:
+            return view | {"editing_plan_id": editing_plan(ad_id)}
+
+    @app.post("/ads/{ad_id}/cancel")
+    def cancel_ad(ad_id: str):
+        """만들던 광고를 그만둔다. 기다리는 중이면 바로 빠지고, 만드는 중이면 생성 프로세스를 끝낸다(모델을 다시 올린 뒤 cancelled)."""
+        with lock:
+            ad = ads.get(ad_id)
+            if ad is None:
+                ad_folder(ad_id)  # 없으면 404
+                raise HTTPException(status_code=409, detail="이미 끝난 작업입니다.")  # 서버를 다시 켠 뒤의 완성 광고
+            if ad["status"] == "queued":
+                waiting.remove(ad_id)
+                ad.update(status="cancelled", message=AD_CANCELLED)
+            elif ad["status"] == "running":
+                ad["cancel"] = True
+                if ad_process is not None:
+                    ad_process.terminate()
+            else:
+                raise HTTPException(status_code=409, detail="이미 끝난 작업입니다.")
+            status = ad["status"]
+        if status == "cancelled":
+            clean_ad_temp(ad_id)
+        return {"ad_id": ad_id, "status": status}
+
     @app.post("/ads/{ad_id}/edit")
     def edit_plan(ad_id: str, request: str = Body("", embed=True)):
         """사장님 말을 수정 단계로 해석만 한다. 화면은 해석을 보여 주고, 확인을 받으면 apply를 부른다."""
@@ -791,31 +1026,45 @@ def create_app() -> FastAPI:
         if len(request) > MAX_REQUEST:
             bad(f"요청은 {MAX_REQUEST}자 이하로 적어 주세요.")
         base = post_edit.load_history(folder)["current"]
-        result = plan_edit(folder, request)
+        try:
+            result = plan_edit(folder, request)
+        except Exception:
+            log.exception("%s 수정 요청 해석 실패", ad_id)
+            raise HTTPException(status_code=502, detail=INTERPRET_FAILED) from None
         plan_id = secrets.token_hex(6)
         with lock:
             plans[plan_id] = {"plan_id": plan_id, "ad_id": ad_id, "request": request, "base": base, "status": "planned",
                               "steps": result["steps"], "clarify": result["clarify"], "version": None, "notes": [],
-                              "error": None}
+                              "error": None, "answering": False}
             return plan_view(plans[plan_id])
 
     @app.post("/ads/{ad_id}/edit/{plan_id}/answer")
     def edit_answer(ad_id: str, plan_id: str, answers: list[str] = Body([], embed=True)):
         """되물은 질문마다 고른 분기(choices의 branch)를 순서대로 받아 그 부분을 다시 해석한다."""
         folder, plan = ad_folder(ad_id), find_plan(ad_id, plan_id)
-        if plan["status"] != "planned" or not plan["clarify"]:
-            raise HTTPException(status_code=409, detail="답할 질문이 없습니다.")
-        if len(answers) != len(plan["clarify"]) or any(
-                answer not in {choice["branch"] for choice in item["choices"]}
-                for answer, item in zip(answers, plan["clarify"])):
-            bad("질문마다 보기 중 하나를 골라 주세요.")
-        added = [step for answer, item in zip(answers, plan["clarify"])
-                 for step in answer_clarify(folder, item["part"], answer)]
-        order = list(load_branches())
-        with lock:
-            plan["steps"] = sorted(plan["steps"] + added, key=lambda step: order.index(step["branch"]))
-            plan["clarify"] = []
-            return plan_view(plan)
+        with lock:  # 같은 답이 겹쳐 오면 해석한 단계가 두 번 붙으므로, 확인과 표시를 한 번에 한다
+            if plan["status"] != "planned" or not plan["clarify"]:
+                raise HTTPException(status_code=409, detail="답할 질문이 없습니다.")
+            if plan["answering"]:
+                raise HTTPException(status_code=409, detail="답을 반영하는 중입니다.")
+            clarify = plan["clarify"]
+            if len(answers) != len(clarify) or any(answer not in {choice["branch"] for choice in item["choices"]}
+                                                   for answer, item in zip(answers, clarify)):
+                bad("질문마다 보기 중 하나를 골라 주세요.")
+            plan["answering"] = True
+        try:
+            added = [step for answer, item in zip(answers, clarify) for step in answer_clarify(folder, item["part"], answer)]
+            order = list(load_branches())
+            with lock:
+                plan["steps"] = sorted(plan["steps"] + added, key=lambda step: order.index(step["branch"]))
+                plan["clarify"] = []
+                return plan_view(plan)
+        except Exception:
+            log.exception("%s 되묻기 답 해석 실패", plan_id)
+            raise HTTPException(status_code=502, detail=INTERPRET_FAILED) from None
+        finally:
+            with lock:
+                plan["answering"] = False
 
     @app.post("/ads/{ad_id}/edit/{plan_id}/apply", status_code=202)
     def edit_apply(ad_id: str, plan_id: str):
@@ -823,6 +1072,8 @@ def create_app() -> FastAPI:
         with lock:
             if plan["status"] != "planned":
                 raise HTTPException(status_code=409, detail="이미 실행한 수정 계획입니다.")
+            if editing_plan(ad_id):  # 같은 버전에서 만든 계획 둘을 연달아 보내면 둘째는 실행할 때 실패하므로 미리 막는다
+                raise HTTPException(status_code=409, detail="광고를 고치는 중이라 끝난 뒤에 다시 고칠 수 있습니다.")
             if plan["clarify"]:
                 raise HTTPException(status_code=409, detail="되물은 질문에 먼저 답해 주세요.")
             if not plan["steps"]:
@@ -850,7 +1101,7 @@ def create_app() -> FastAPI:
     def ad_revert(ad_id: str, version: str = Body("", embed=True)):
         folder = ad_folder(ad_id)
         with lock:  # 수정 중인 광고는 되돌리지 않는다. 실행 중 수정은 시작할 때의 버전을 기준으로 삼기 때문이다
-            if any(p["ad_id"] == ad_id and p["status"] in ("queued", "running") for p in plans.values()):
+            if editing_plan(ad_id):
                 raise HTTPException(status_code=409, detail="광고를 고치는 중이라 끝난 뒤에 되돌릴 수 있습니다.")
             try:
                 post_edit.revert(folder, version)
@@ -912,4 +1163,5 @@ if __name__ == "__main__":
         load_gpu_models()
         if not args.no_usage_photo:
             make_usage_photo = usage_photo_process
+        ad_command = [sys.executable, "-m", "models.generative_ai.ad_layers.generate"]  # 모델 담당의 생성 명령(계약 문서 3-1 (1))
     uvicorn.run(create_app(), host="127.0.0.1", port=args.port)

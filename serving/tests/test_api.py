@@ -1,4 +1,6 @@
+import contextlib
 import io
+import json
 import sys
 import threading
 import time
@@ -38,6 +40,7 @@ def fake_hashtags(product_name, usage_example, product_caption="", usage_caption
 def client(tmp_path_factory):
     # 실제 OpenAI·Gemini를 부르지 않게 가짜로 바꾼다
     api.OUTPUT_DIR = tmp_path_factory.mktemp("jobs")
+    api.AD_DIR = tmp_path_factory.mktemp("ads")  # 켤 때 AD_DIR/.tmp를 비우므로 실제 폴더를 건드리지 않게 한다
     api.make_angle = fake_angle
     api.generate_product_captions, api.generate_hashtags = fake_captions, fake_hashtags
     with TestClient(api.create_app()) as c:
@@ -907,6 +910,7 @@ def fake_apply(folder, steps, tools=None, request=""):
     version = f"v{len(history['versions']) + 1}"
     (folder / "edits" / version).mkdir(parents=True)
     Image.new("RGB", (40, 50), (255, 0, 0)).save(folder / "edits" / version / "ad.png")
+    (folder / "edits" / version / "layout.json").write_text("{}", encoding="utf-8")  # 실제 실행기도 버전마다 layout을 둔다
     history["versions"].append({"id": version, "parent": history["current"], "request": request, "steps": steps,
                                 "notes": ["알림"], "created": "2026-12-06T10:00:00"})
     history["current"] = version
@@ -1008,3 +1012,175 @@ def test_edit_process_reads_reason_and_skips_reload_without_models(tmp_path, mon
     monkeypatch.setattr(api, "load_gpu_models", lambda: pytest.fail("모델 없이 켠 서버는 다시 올리지 않는다"))
     with pytest.raises(ValueError, match="제품 사진이 필요해요"):
         api.edit_process(tmp_path, [STEP], "위에서 본 각도로")
+
+
+# ── 광고 최초 생성 (생성 명령은 계약 문서 3-1대로 흉내 낸 가짜) ─────────────
+
+FAKE_GENERATE = r'''
+import json, sys, time
+from pathlib import Path
+from PIL import Image
+
+sys.stdout.reconfigure(encoding="utf-8")
+photo, fields_path, output = sys.argv[1:4]
+fields = json.loads(Path(fields_path).read_text(encoding="utf-8"))
+idea = sys.argv[5] if sys.argv[4:5] == ["--idea"] else ""
+print("Loading pipeline components...", flush=True)  # 라이브러리가 섞어 찍는 줄
+print(json.dumps({"stage": "brief"}), flush=True)
+print(json.dumps({"stage": "nope"}), flush=True)
+staging = Path(output).parent / ".tmp" / (Path(output).name + ".staging")
+staging.mkdir()
+name = fields["product_name"]
+if name == "느림":
+    time.sleep(30)
+if name == "실패":
+    print("실패: 사진에서 제품을 찾지 못했어요", flush=True)
+    sys.exit(2)
+if name == "고장":
+    sys.exit(1)
+Image.open(photo).save(staging / "input.png")
+Image.new("RGB", (40, 50)).save(staging / "ad.png")
+layout = {"fields": fields, "created": "2026-12-09T15:00:00", "idea": idea}
+(staging / "layout.json").write_text(json.dumps(layout, ensure_ascii=False), encoding="utf-8")
+print(json.dumps({"stage": "compose"}), flush=True)
+staging.rename(output)
+print(json.dumps({"status": "ready"}), flush=True)
+'''
+
+AD_FIELDS = {"product_name": "참도미", "unit": "1마리", "price_krw": "25000", "usage_example": "회", "notes": ""}
+
+
+@pytest.fixture
+def ad_dir(client, tmp_path, monkeypatch):
+    script = tmp_path / "fake_generate.py"
+    script.write_text(FAKE_GENERATE, encoding="utf-8")
+    folder = tmp_path / "ads"
+    folder.mkdir()
+    monkeypatch.setattr(api, "AD_DIR", folder)
+    monkeypatch.setattr(api, "ad_command", [sys.executable, str(script)])
+    monkeypatch.setattr(api, "gpu_released", contextlib.nullcontext)  # 모델 내리고 올리기는 edit_process 테스트에서 본다
+    return folder
+
+
+def post_ad(client, **fields):
+    return client.post("/ads", data={**AD_FIELDS, **fields}, files={"photo": ("p.png", png(), "image/png")})
+
+
+def wait_ad(client, ad_id, until=("ready", "failed", "cancelled")):
+    for _ in range(400):
+        body = client.get(f"/ads/{ad_id}").json()
+        if body["status"] in until:
+            return body
+        time.sleep(0.05)
+    raise AssertionError(f"광고가 {until}이 되지 않았습니다")
+
+
+def test_ad_is_made_listed_and_read_from_disk_after_restart(client, ad_dir):
+    ad_id = post_ad(client, idea="햇살 드는 나무 식탁").json()["ad_id"]
+    body = wait_ad(client, ad_id)
+    assert body["status"] == "ready" and body["current"] == "original" and body["editing_plan_id"] is None
+    assert body["image_url"] == f"/ads/{ad_id}/versions/original/ad.png" and client.get(body["image_url"]).status_code == 200
+    assert body["fields"]["price_krw"] == 25000 and body["created"] == "2026-12-09T15:00:00"
+    layout = json.loads((ad_dir / ad_id / "layout.json").read_text(encoding="utf-8"))
+    assert layout["idea"] == "햇살 드는 나무 식탁" and (ad_dir / ad_id / "input.png").is_file()
+    assert list((ad_dir / ".tmp").iterdir()) == []  # 임시 사진·입력값은 지운다
+    assert "Loading pipeline" in (ad_dir / ".logs" / f"{ad_id}.log").read_text(encoding="utf-8")
+
+    listed = client.get("/ads").json()["ads"]
+    assert [(a["ad_id"], a["product_name"], a["current"], a["version_count"]) for a in listed] == [(ad_id, "참도미", "original", 1)]
+
+    del api.ads[ad_id]  # 서버를 다시 켠 것처럼 메모리 기록을 지운다
+    assert client.get(f"/ads/{ad_id}").json()["status"] == "ready"
+    assert client.post(f"/ads/{ad_id}/cancel").status_code == 409
+
+
+@pytest.mark.parametrize("line, stage", [('{"stage": "scene"}', "scene"), ('{"stage": "nope"}', None),
+                                         ('{"status": "ready"}', None), ("Loading 50%", None), ("[1, 2]", None)])
+def test_only_known_stage_lines_count(line, stage):
+    assert api.ad_stage(line) == stage
+
+
+@pytest.mark.parametrize("name, message", [("실패", "사진에서 제품을 찾지 못했어요"), ("고장", api.AD_FAILED)])
+def test_ad_failure_shows_reason_and_cleans_up(client, ad_dir, name, message):
+    ad_id = post_ad(client, product_name=name).json()["ad_id"]
+    body = wait_ad(client, ad_id)
+    assert body["status"] == "failed" and body["message"] == message and body["image_url"] is None
+    assert list((ad_dir / ".tmp").iterdir()) == [] and not (ad_dir / ad_id).exists()
+    assert client.get("/ads").json()["ads"] == []
+
+
+def test_ad_cancel_while_queued_and_while_running(client, ad_dir):
+    slow = post_ad(client, product_name="느림").json()["ad_id"]
+    assert wait_ad(client, slow, until=("running",))["status"] == "running"
+    queued = post_ad(client).json()["ad_id"]
+    assert client.get(f"/ads/{queued}").json()["queue_position"] == 1
+
+    assert client.post(f"/ads/{queued}/cancel").json() == {"ad_id": queued, "status": "cancelled"}
+    assert client.get(f"/ads/{queued}").json()["message"] == api.AD_CANCELLED
+    assert client.post(f"/ads/{slow}/cancel").json()["status"] == "running"  # 프로세스를 끝내고 모델을 올린 뒤 cancelled
+    body = wait_ad(client, slow)
+    assert body["status"] == "cancelled" and body["message"] == api.AD_CANCELLED
+    assert list((ad_dir / ".tmp").iterdir()) == []  # 강제로 끝난 생성 명령의 스테이징 폴더도 지운다
+    assert client.post(f"/ads/{slow}/cancel").status_code == 409
+    assert client.post("/ads/nope/cancel").status_code == 404
+
+
+def test_ad_that_takes_too_long_is_ended(client, ad_dir, monkeypatch):
+    monkeypatch.setattr(api, "AD_CREATE_TIMEOUT", 1)
+    body = wait_ad(client, post_ad(client, product_name="느림").json()["ad_id"])
+    assert body["status"] == "failed" and body["message"] == api.AD_FAILED
+
+
+@pytest.mark.parametrize("fields, detail", [
+    ({"product_name": " "}, "품목 이름을 입력해 주세요."),
+    ({"product_name": "도" * 51}, "품목 이름은 50자 이하로 적어 주세요."),
+    ({"price_krw": "0"}, "가격은 0보다 큰 숫자로 입력해 주세요."),
+    ({"idea": "가" * 201}, "원하는 분위기 요청은 200자 이하로 적어 주세요."),
+])
+def test_ad_bad_input_is_422(client, ad_dir, fields, detail):
+    response = post_ad(client, **fields)
+    assert response.status_code == 422 and response.json()["detail"] == detail
+
+
+def test_ad_without_photo_or_models(client, ad_dir, monkeypatch):
+    assert client.post("/ads", data=AD_FIELDS).json()["detail"] == "제품 사진을 올려 주세요."
+    monkeypatch.setattr(api, "ad_command", None)
+    assert post_ad(client).status_code == 409
+    assert client.get("/ads/nope").status_code == 404
+
+
+def test_ad_status_shows_editing_plan_and_second_apply_waits(client, ad, monkeypatch):
+    release = threading.Event()
+
+    def slow_apply(folder, steps, tools=None, request=""):
+        release.wait(5)
+        return fake_apply(folder, steps, tools, request)
+
+    monkeypatch.setattr(api.post_edit, "apply_plan", slow_apply)
+    first = client.post(f"/ads/{ad}/edit", json={"request": "제목 빨갛게"}).json()["plan_id"]
+    second = client.post(f"/ads/{ad}/edit", json={"request": "제목 빨갛게"}).json()["plan_id"]
+    client.post(f"/ads/{ad}/edit/{first}/apply")
+    assert client.get(f"/ads/{ad}").json()["editing_plan_id"] == first
+    refused = client.post(f"/ads/{ad}/edit/{second}/apply")
+    assert refused.status_code == 409 and refused.json()["detail"] == "광고를 고치는 중이라 끝난 뒤에 다시 고칠 수 있습니다."
+    release.set()
+    wait_edit(client, ad, first)
+    assert client.get(f"/ads/{ad}").json()["editing_plan_id"] is None
+
+
+def test_interpret_failure_is_502_and_answer_can_be_retried(client, ad, monkeypatch):
+    def broken(*args):
+        raise RuntimeError("OpenAI 연결 끊김")
+
+    monkeypatch.setattr(api, "plan_edit", broken)
+    response = client.post(f"/ads/{ad}/edit", json={"request": "제목 크게"})
+    assert response.status_code == 502 and response.json()["detail"] == api.INTERPRET_FAILED
+
+    choices = [{"branch": "text_size", "label": "글자 크기"}]
+    monkeypatch.setattr(api, "plan_edit", lambda folder, request: {
+        "steps": [], "clarify": [{"part": "제목 좀 세게", "question": "어떻게 바꿀까요?", "choices": choices}]})
+    monkeypatch.setattr(api, "answer_clarify", broken)
+    url = f"/ads/{ad}/edit/" + client.post(f"/ads/{ad}/edit", json={"request": "제목 좀 세게"}).json()["plan_id"]
+    assert client.post(f"{url}/answer", json={"answers": ["text_size"]}).status_code == 502
+    monkeypatch.setattr(api, "answer_clarify", lambda folder, part, branch: [dict(STEP, branch=branch)])
+    assert client.post(f"{url}/answer", json={"answers": ["text_size"]}).json()["clarify"] == []
