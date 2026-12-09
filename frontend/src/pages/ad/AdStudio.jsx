@@ -143,7 +143,7 @@ function AdWork({ studio }) {
                   </span>
                 </div>
               )}
-              {studio.plan && <PlanCard studio={studio} />}
+              {studio.plan && <PlanCard studio={studio} running={Boolean(edit)} />}
               {!edit && !studio.plan && <RequestForm studio={studio} />}
             </>
           )}
@@ -153,11 +153,26 @@ function AdWork({ studio }) {
   )
 }
 
-// 해석 결과 확인 + 되물음 보기 고르기
-function PlanCard({ studio }) {
+// 해석 결과 확인 + 되물음 보기 고르기. running: 이미 고치는 중이면 무엇을 고치는지만 보여 준다
+function PlanCard({ studio, running }) {
   const { plan, answers, chooseAnswer, sendAnswers, applyPlan, rewrite, editPhase } = studio
   const asking = plan.clarify.length > 0
   const waiting = editPhase === 'answering' || editPhase === 'starting'
+
+  if (running) {
+    return (
+      <div className="card ad-plan">
+        <strong>이렇게 고치는 중이에요</strong>
+        <ul>
+          {plan.steps.map((step, index) => (
+            <li key={`${step.branch}-${index}`}>
+              <span className={`badge ${step.layer}`}>{step.layer === 'image' ? '사진' : '글자'}</span> {step.summary}
+            </li>
+          ))}
+        </ul>
+      </div>
+    )
+  }
 
   return (
     <div className="card ad-plan">
