@@ -59,7 +59,8 @@ function FeedTile({ post, isNew, onOpen }) {
 }
 
 // 게시글 하나 크게 보기: 왼쪽 사진(여러 장이면 넘겨 보기), 오른쪽 문구. 휴대폰에서는 위아래로 놓인다.
-export function FeedPostView({ post, storeName, onClose }) {
+//   onMakeAd(post): 이 게시글로 광고 만들기 (#74). 없으면 버튼을 숨긴다
+export function FeedPostView({ post, storeName, onClose, onMakeAd }) {
   const [index, setIndex] = useState(0)
   const ref = useRef(null)
   const count = post.images.length
@@ -115,6 +116,7 @@ export function FeedPostView({ post, storeName, onClose }) {
               인스타그램에서 보기
             </a>
           )}
+          {onMakeAd && <button type="button" className="primary" onClick={() => onMakeAd(post)}>이 게시글로 광고 만들기</button>}
           <button type="button" className="secondary" onClick={onClose}>닫기</button>
         </div>
       </div>

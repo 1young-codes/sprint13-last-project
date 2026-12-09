@@ -178,3 +178,52 @@ export async function drawUsageImage(photoUrl, usageExample, version = 1) {
   drawBadge(ctx, '예시 · 활용 예시 사진', size, size)
   return toObjectUrl(canvas)
 }
+
+// 광고 자리에 넣을 그림 (광고 화면, #74). 진짜 레이어 광고가 아니라 "사진 + 큰 제목"을 겹친 흉내다.
+// 고치기 요청에 따라 look이 바뀌어, 고친 결과가 눈에 보이게 한다.
+//   look: { headline, headlineScale, headlineColor, background, brightness }
+//     background: null(원래 사진 배경) 또는 [위 색, 아래 색]
+const AD_WIDTH = 1080
+const AD_HEIGHT = 1350 // 인스타그램 세로 4:5
+
+export async function drawAdImage(photoUrl, look) {
+  const image = await loadImage(photoUrl)
+  const [canvas, ctx] = makeCanvas(AD_WIDTH, AD_HEIGHT)
+
+  if (look.background) {
+    const sky = ctx.createLinearGradient(0, 0, 0, AD_HEIGHT)
+    sky.addColorStop(0, look.background[0])
+    sky.addColorStop(1, look.background[1])
+    ctx.fillStyle = sky
+    ctx.fillRect(0, 0, AD_WIDTH, AD_HEIGHT)
+  } else {
+    drawBlurredBackground(ctx, image, AD_WIDTH, AD_HEIGHT)
+  }
+
+  // 제품 사진은 아래쪽 가운데에 둥근 네모로
+  const box = AD_WIDTH * 0.78
+  const x = (AD_WIDTH - box) / 2
+  const y = AD_HEIGHT * 0.36
+  ctx.save()
+  ctx.filter = `brightness(${look.brightness ?? 1})`
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.3)'
+  ctx.shadowBlur = 40
+  ctx.beginPath()
+  ctx.roundRect(x, y, box, box, 36)
+  ctx.clip()
+  const scale = Math.max(box / image.width, box / image.height)
+  ctx.drawImage(image, x + (box - image.width * scale) / 2, y + (box - image.height * scale) / 2, image.width * scale, image.height * scale)
+  ctx.restore()
+
+  // 제목
+  ctx.save()
+  ctx.fillStyle = look.headlineColor ?? '#1f2a44'
+  ctx.font = `800 ${Math.round(AD_WIDTH * 0.075 * (look.headlineScale ?? 1))}px system-ui, sans-serif`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(look.headline || '오늘의 추천', AD_WIDTH / 2, AD_HEIGHT * 0.17, AD_WIDTH * 0.9)
+  ctx.restore()
+
+  drawBadge(ctx, '예시 · 광고', AD_WIDTH, AD_HEIGHT)
+  return toObjectUrl(canvas)
+}
