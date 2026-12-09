@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanSuggestions, EMPTY_FORM, formatElapsed, missingFields, parsePrice, readSuggestions, toggleUsageSelection, usagePayload } from './postForm.js'
+import { cleanSuggestions, EMPTY_FORM, formatElapsed, missingFields, parsePrice, readSuggestions, toggleUsageSelection, usageItems, usagePayload, usagePhotoItems } from './postForm.js'
 
 test('가격: 쉼표, 빈칸, "원"을 붙여 써도 숫자만 읽는다', () => {
   assert.equal(parsePrice('25000'), 25000)
@@ -42,6 +42,29 @@ test('활용 예시 요청: 선택 항목과 메모를 따로 담고 합친 문�
     })
     assert.deepEqual(missingFields({}, { ...FILLED, usageSelections, usageNote }), [])
   }
+})
+
+test('활용 예시 항목: 쉼표로 나누고 빈칸을 정리한다', () => {
+  assert.deepEqual(usageItems(' 회,  소금구이 ,, 맑은탕 '), ['회', '소금구이', '맑은탕'])
+  assert.deepEqual(usageItems(''), [])
+  assert.deepEqual(usageItems('회, 구이, 회'), ['회', '구이']) // 서버도 겹친 항목은 한 장만 만든다
+})
+
+test('활용 예시 사진: 쉼표가 있는 메모는 한 장이고 추천은 고른 순서대로 이어진다', () => {
+  const note = '버터를 바르거나, 에어프라이어에 5분 돌려도 됨'
+  assert.deepEqual(usagePhotoItems({ usageNote: ` ${note} `, usageSelections: [] }), [note])
+  assert.deepEqual(usagePhotoItems({ usageNote: ' ', usageSelections: [' 회 ', '구이', '회'] }), ['회', '구이'])
+  assert.deepEqual(usagePhotoItems({ usageNote: note, usageSelections: ['회·초밥', '버터 토스트', note] }), [
+    note, '회·초밥', '버터 토스트',
+  ])
+})
+
+test('활용 예시 사진: 10장 경계에서 중복은 한 번만 세고 11장도 자르지 않는다', () => {
+  const usageNote = '버터를 바르거나, 에어프라이어에 5분 돌려도 됨'
+  const selections = Array.from({ length: 9 }, (_, index) => `추천 ${index + 1}`)
+
+  assert.equal(usagePhotoItems({ usageNote, usageSelections: [...selections, selections[0]] }).length, 10)
+  assert.equal(usagePhotoItems({ usageNote, usageSelections: [...selections, '추천 10'] }).length, 11)
 })
 
 test('추천 누르기: 선택 목록에 없으면 추가하고 이미 있으면 뺀다', () => {

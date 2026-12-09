@@ -5,7 +5,12 @@ export default function UsageSuggestions({ suggestions, suggesting, picked, onPi
     ...suggestions,
     ...picked.filter((name) => !suggestions.some((item) => item.name === name)).map((name) => ({ name })),
   ]
-  const loading = suggesting && <p className="hint suggest">어울리는 활용 예시를 찾는 중입니다…</p>
+  const loading = suggesting && (
+    <p className="suggest-wait" role="status">
+      <span className="spinner" aria-hidden="true" />
+      추천 활용 예시를 만들고 있어요 (15초쯤 걸려요). 기다리지 않고 바로 써도 됩니다.
+    </p>
+  )
   if (options.length === 0) return loading || null
   const withReasons = options.some((item) => item.reason)
   const chip = (item) => (
@@ -31,6 +36,7 @@ export default function UsageSuggestions({ suggestions, suggesting, picked, onPi
   }
   return (
     <div className="suggest reasons">
+      {loading}
       <span className="hint">활용 예시 선택</span>
       <ul className="suggest-list">
         {options.map((item) => (

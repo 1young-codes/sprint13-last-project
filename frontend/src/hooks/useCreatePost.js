@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  cancelPostJob,
   createPostJob,
   getPostJob,
   getUsageSuggestions,
@@ -10,7 +11,7 @@ import {
   rewriteCaption,
 } from '../api/postApi.js'
 import { publishPosts } from '../api/feedApi.js'
-import { EMPTY_FORM, missingFields, parsePrice, toggleUsageSelection, usagePayload } from '../postForm.js'
+import { EMPTY_FORM, missingFields, parsePrice, toggleUsageSelection, usagePayload, usagePhotoItems } from '../postForm.js'
 import { postProgress } from '../postProgress.js'
 
 // 게시글 만들기의 "동작"만 모은 곳. 화면 모양은 들어 있지 않다.
@@ -55,7 +56,8 @@ export function useCreatePost({ onPublished } = {}) {
     if (!job || (job.status !== 'queued' && job.status !== 'running')) return undefined
     const timer = setTimeout(async () => {
       const next = await getPostJob(job.jobId)
-      setJob({ jobId: job.jobId, angles: job.angles, startedAt: job.startedAt, ...next })
+      // 답을 기다리는 동안 "이전"이나 "다시 시작"으로 작업이 바뀌었으면 덮지 않는다 (그만둔 작업이 되살아나지 않게)
+      setJob((current) => (current?.jobId !== job.jobId ? current : { jobId: job.jobId, angles: job.angles, usageCount: job.usageCount, startedAt: job.startedAt, ...next }))
     }, POLL_MS)
     return () => clearTimeout(timer)
   }, [job])
@@ -65,8 +67,13 @@ export function useCreatePost({ onPublished } = {}) {
   const productName = form.productName.trim()
   const suggestions = found.name === productName ? found.list : []
   const suggesting = productName !== '' && found.name !== productName
+  // 같은 품목으로 이미 받은 후보가 있으면 다시 묻지 않는다 (AD-87).
+  // 추천 서버는 물을 때마다 이름을 조금씩 다르게 준다("도미회" → "자연산 도미 회").
+  // "게시글 더 만들기" 뒤 같은 품목을 넣으면 예전 후보가 바로 보이는데, 다시 물으면 15초 뒤 목록이 통째로 바뀌어
+  // 눌러 둔 체크가 풀리고, 다시 누르면 비슷한 항목이 활용 예시 칸에 두 번 들어갔다 (12/4 시연4 3:58~).
+  const foundName = found.name
   useEffect(() => {
-    if (!productName) return undefined
+    if (!productName || foundName === productName) return undefined
     const controller = new AbortController()
     const timer = setTimeout(async () => {
       const list = await getUsageSuggestions(productName, { signal: controller.signal })
@@ -76,7 +83,7 @@ export function useCreatePost({ onPublished } = {}) {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [productName])
+  }, [productName, foundName])
 
   function pickSuggestion(suggestion) {
     setForm((prev) => ({ ...prev, usageSelections: toggleUsageSelection(prev.usageSelections, suggestion) }))
@@ -90,6 +97,7 @@ export function useCreatePost({ onPublished } = {}) {
   const priceError = form.price.trim() !== '' && price === null
   const missing = missingFields(photo, form)
   const canStart = missing.length === 0
+  const usageCount = usagePhotoItems(form).length
 
   async function start() {
     setSubmitting(true)
@@ -104,7 +112,8 @@ export function useCreatePost({ onPublished } = {}) {
         notes: form.notes.trim(),
         angles,
       })
-      setJob({ jobId, status: 'queued', angles, startedAt: Date.now() }) // startedAt: 지난 시간을 보여 주려고
+      // startedAt: 지난 시간을 보여 주려고, usageCount: 활용 예시 사진 수만큼 예상 시간을 늘리려고
+      setJob({ jobId, status: 'queued', angles, usageCount, startedAt: Date.now() })
       setExcluded([])
       setRedoing(null) // 새 게시글을 만들 때 이전 다시 만들기 안내가 남지 않게 (원영님 #53 리뷰)
       setRedoError('')
@@ -177,12 +186,13 @@ export function useCreatePost({ onPublished } = {}) {
     }
   }
 
-  // slideKey: 제품 소개는 각도 id, 활용 예시는 'usage'. 대표 사진('original')은 다시 만들 수 없다(#48)
-  function redoPhotoOf(slideKey) {
-    if (slideKey === 'original') return Promise.resolve()
-    const info = slideKey === 'usage'
-      ? { kind: 'photo', post: 'usage_example', angle: null }
-      : { kind: 'photo', post: 'product_photo', angle: slideKey }
+  // slideKey: 제품 소개는 각도 id, 활용 예시는 활용 예시 이름(예전 서버는 'usage'). 대표 사진('original')은 다시 만들 수 없다(#48)
+  // 활용 예시도 다시 만들 사진 이름을 angle에 담는다. 결과 화면이 그 사진에만 "다시 만드는 중"을 띄운다
+  function redoPhotoOf(slideKey, post = 'product_photo') {
+    if (post === 'product_photo' && slideKey === 'original') return Promise.resolve()
+    const info = post === 'usage_example'
+      ? { kind: 'photo', post, angle: slideKey === 'usage' ? null : slideKey }
+      : { kind: 'photo', post, angle: slideKey }
     return requestRedo(() => redoPhoto(job.jobId, info), info)
   }
 
@@ -194,6 +204,18 @@ export function useCreatePost({ onPublished } = {}) {
   function reviseBoth(request) {
     const info = { kind: 'revise', request }
     return requestRedo(() => reviseCaptions(job.jobId, request), info)
+  }
+
+  // 결과에서 "이전": 만드는 중(다시 만드는 중 포함)이면 서버에 그만두라고 알리고 입력 화면으로 간다 (AD-95).
+  // 12/4 시연에서 이전 뒤 다시 시작하면 앞 작업을 끝까지 만드느라 새 작업이 약 5분 기다렸다.
+  // 입력 화면에서는 "다음"으로 새 작업을 만들기 때문에, 그만둔 작업은 화면에서도 지운다.
+  function backToInput() {
+    if (job && (job.status === 'queued' || job.status === 'running')) {
+      cancelPostJob(job.jobId)
+      setJob(null)
+      setRedoing(null)
+    }
+    setStep(0)
   }
 
   function restart() {
@@ -223,6 +245,7 @@ export function useCreatePost({ onPublished } = {}) {
     angles,
     setAngles,
     priceError,
+    usageCount,
     missing,
     canStart,
     submitting,
@@ -232,7 +255,7 @@ export function useCreatePost({ onPublished } = {}) {
     job,
     excluded,
     toggleSlide,
-    backToInput: () => setStep(0),
+    backToInput,
     publishing,
     publishError,
     publish,

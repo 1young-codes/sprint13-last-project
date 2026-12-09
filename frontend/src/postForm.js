@@ -28,6 +28,16 @@ export function toggleUsageSelection(selections, suggestion) {
     : [...selections, suggestion]
 }
 
+// 기존 요청의 합친 문자열은 쉼표로 나누고 중복을 제거한다.
+export function usageItems(text) {
+  return [...new Set(text.split(/[,，、]/).map((item) => item.trim()).filter(Boolean))]
+}
+
+// 새 입력의 사진 목록은 메모 전체가 먼저, 선택 항목이 받은 순서대로 뒤따른다.
+export function usagePhotoItems({ usageSelections, usageNote }) {
+  return [...new Set([usageNote, ...usageSelections].map((item) => item.trim()).filter(Boolean))]
+}
+
 export function usagePayload({ usageSelections, usageNote }) {
   const note = usageNote.trim()
   return {

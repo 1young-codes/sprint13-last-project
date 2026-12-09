@@ -267,7 +267,7 @@ button:disabled {
   color: var(--text);
 }
 
-/* 버튼처럼 보이는 링크 (인스타그램에서 확인하기) */
+/* 버튼처럼 보이는 링크 (내 피드 크게 보기의 인스타그램에서 보기) */
 a.button {
   display: inline-flex;
   align-items: center;
@@ -695,11 +695,17 @@ input[type='text'] {
   gap: 8px;
 }
 
+/* 내 피드 크게 보기: 사진 칸은 첫 장 비율 그대로 두고, 문구가 길어도 늘어나지 않게 한다 (AD-89) */
+.feed-post .post-photo {
+  align-self: start;
+}
+
+/* 인스타그램 프로필 격자처럼 세로로 긴 칸(3:4)에 사진 가운데를 보여 준다 (AD-89) */
 .tile {
   position: relative;
   display: grid;
   place-items: center;
-  aspect-ratio: 1 / 1;
+  aspect-ratio: 3 / 4;
   overflow: hidden;
   background: #dde1e8;
   border-radius: 6px;
@@ -863,6 +869,25 @@ input[type='text'] {
 
 .suggest .chips {
   margin-top: 0;
+}
+
+/* 추천을 만드는 동안: 추천이 뜰 자리에 칸을 잡고 돌아가는 표시를 보여 준다 */
+.suggest-wait {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.suggest-wait .spinner {
+  flex-shrink: 0;
 }
 
 /* 추천 이유가 있을 때: 후보마다 한 줄 (버튼 + 이유). 좁으면 이유가 버튼 아래로 내려간다 */
@@ -1099,5 +1124,105 @@ input[aria-invalid='true'] {
 
   .account {
     margin-left: 0;
+  }
+}
+
+/* ---------- 가게 설정 결과: 프로필 사진에 쓸 로고와 소개글 ---------- */
+.profile-card {
+  margin-bottom: 16px;
+}
+
+.profile-card h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.logo-choices {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.logo-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 8px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.logo-choice.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* 인스타그램처럼 동그랗게 잘라 보여 준다 */
+.logo-choice img {
+  width: 100%;
+  max-width: 120px;
+  aspect-ratio: 1;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+}
+
+.bio-list {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bio-item {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.bio-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.bio-text {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.bio-item .row {
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.bio-item .row .hint {
+  margin: 0;
+}
+
+.bio-wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.how-to {
+  margin: 12px 0 0;
+  padding-left: 20px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+@media (max-width: 600px) {
+  .logo-choices {
+    grid-template-columns: repeat(2, 1fr);
   }
 }

@@ -19,7 +19,7 @@ import torch
 from PIL import Image
 from torch import nn
 
-from .int8_linear_layers import (attach_lora, check_int8, check_names, convrot_group, layer_scale,
+from .int8_linear_layers import (MappedSafetensors, attach_lora, check_int8, check_names, convrot_group, layer_scale,
                                  load_weights_into_empty_model, read_safetensors_header, remove_loras, rotate)
 from .model_files import model_file, model_folder
 from .qwen_image_caching.mag_cache import cache_settings, load_ratios, register_qwen21_blocks, run_steps
@@ -161,10 +161,23 @@ def load_transformer(folder: Path, device: str = DEVICE):
     return model.eval().requires_grad_(False)
 
 
+def cpu_tensors(module: nn.Module) -> list:
+    """module.to()가 바꿔 끼우기 전의 가중치와 버퍼. restore_tensors로 복사 없이 되돌립니다.
+    장치에 따라 .to()가 가중치 알맹이만 바꾸기도, 가중치 객체를 새로 만들기도 해서 둘 다 되돌립니다."""
+    return [(owner, kind, name, tensor, tensor.data) for owner in module.modules()
+            for kind in ("_parameters", "_buffers") for name, tensor in getattr(owner, kind).items()
+            if tensor is not None]
+
+
+def restore_tensors(saved: list) -> None:
+    for owner, kind, name, tensor, data in saved:
+        tensor.data = data
+        getattr(owner, kind)[name] = tensor
+
+
 def load_text_encoder(folder: Path):
     """문장 인코더(Qwen3-VL 8B)는 시스템 메모리에 두고, 쓸 때만 그래픽 카드로 옮깁니다."""
     from accelerate import init_empty_weights
-    from safetensors import safe_open
     from transformers import Qwen3VLConfig, Qwen3VLForConditionalGeneration
 
     config = Qwen3VLConfig.from_pretrained(folder / "text_encoder", local_files_only=True)
@@ -183,16 +196,19 @@ def load_text_encoder(folder: Path):
              for key in header if key not in ignored}
     check_names(model, {k: v for k, v in header.items() if k not in ignored}, names)
     load_weights_into_empty_model(model, path, names, "cpu")
-    with safe_open(str(path), framework="pt", device="cpu") as source:
-        prefix = "model.embed_tokens."
-        tensors = {prefix + suffix: source.get_tensor(prefix + suffix) for suffix in ("comfy_quant", "weight_scale")}
-        check_int8(tensors, prefix)
-        weight = source.get_tensor(prefix + "weight")
-        if tuple(weight.shape) != (embed.num_embeddings, embed.embedding_dim):
-            raise ValueError("임베딩 모양이 설정과 다릅니다")
-        model.model.language_model.embed_tokens = Int8Embedding(weight, layer_scale(tensors, prefix),
-                                                                 convrot_group(tensors, prefix))
+    source = MappedSafetensors(path)
+    prefix = "model.embed_tokens."
+    tensors = {prefix + suffix: source.get_tensor(prefix + suffix) for suffix in ("comfy_quant", "weight_scale")}
+    check_int8(tensors, prefix)
+    weight = source.get_tensor(prefix + "weight")
+    if tuple(weight.shape) != (embed.num_embeddings, embed.embedding_dim):
+        raise ValueError("임베딩 모양이 설정과 다릅니다")
+    model.model.language_model.embed_tokens = Int8Embedding(weight, layer_scale(tensors, prefix),
+                                                             convrot_group(tensors, prefix))
     return model.eval().requires_grad_(False)
+
+
+VAE_TILE, VAE_OVERLAP = 1024, 256  # 그림 복원기 조각 크기와 겹치는 폭(픽셀)
 
 
 class QwenImageModel:
@@ -212,6 +228,9 @@ class QwenImageModel:
                                         processor=Qwen3VLProcessor.from_pretrained(folder / "processor",
                                                                                    local_files_only=True),
                                         transformer=load_transformer(folder, "cpu" if low_vram else DEVICE))
+        # 한 변이 1024보다 큰 그림은 그림 복원기(VAE)를 1024 조각으로 나눠 풉니다 (조각끼리 256 겹쳐 섞음).
+        # 1080×1920 포스터는 통째로 풀다가 그래픽 메모리(22GB)가 모자랐습니다 (12/6). 1024 이하는 그대로입니다.
+        self.pipe.vae.enable_tiling(VAE_TILE, VAE_TILE, VAE_TILE - VAE_OVERLAP, VAE_TILE - VAE_OVERLAP)
         self.current_lora = None
         register_qwen21_blocks()
         self.ratios = load_ratios(ratios_file)
@@ -230,13 +249,14 @@ class QwenImageModel:
                                    use_stream=True, record_stream=True, low_cpu_mem_usage=True)
 
         def encode_on_gpu(*args, **kwargs):
+            on_cpu = None if low_vram else cpu_tensors(self.text_encoder)
             self.pipe.text_encoder = self.text_encoder if low_vram else self.text_encoder.to(DEVICE)
             try:
                 return encode_prompt(*args, **kwargs)
             finally:
                 self.pipe.text_encoder = None
-                if not low_vram:
-                    self.text_encoder.to("cpu")
+                if on_cpu is not None:
+                    restore_tensors(on_cpu)  # .to("cpu")는 9.4GB를 새로 복사합니다. 파일 매핑을 그대로 되돌립니다
                 gc.collect()
                 torch.cuda.empty_cache()
 

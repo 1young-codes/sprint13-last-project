@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { postProgress } from './postProgress.js'
+import { usageSlides } from './postSlides.js'
 
 const PRODUCT = {
   image_url: '/jobs/1/files/product_photo.png',
@@ -64,9 +65,22 @@ test('서버가 단계(stage)를 알려 주면 그 단계로 안내한다', () =
   assert.match(postProgress({ ...base, stage: 'angles' }).statusText, /^각도 사진을 만드는 중입니다 \(1\s\/\s2\)$/)
   assert.equal(postProgress({ ...base, stage: 'usage_photo' }).statusText, '활용 예시 사진을 만드는 중입니다 (약 5분)')
   assert.equal(postProgress({ ...base, stage: 'texts' }).statusText, '문구와 해시태그를 만드는 중입니다')
+  assert.equal(postProgress({ ...base, stage: 'usage_photo', usageCount: 3 }).statusText, '활용 예시 사진 3장을 만드는 중입니다 (약 7분)')
 })
 
 test('활용 예시 사진을 안 만드는 작업이면 각도 뒤에 문구만 만든다고 안내한다', () => {
   const job = { status: 'running', usage_photo: false, angles: ['low_angle'], product_photo: { ...PRODUCT, angle_images: PRODUCT.angle_images.slice(0, 1) } }
   assert.equal(postProgress(job).statusText, '문구와 해시태그를 만드는 중입니다')
+})
+
+test('활용 예시: 고른 활용 예시마다 사진 한 장, 예전 서버는 한 장', () => {
+  const usage = {
+    image_url: '/u0.png',
+    usage_images: [
+      { usage: '회', image_url: '/u0.png', error: null },
+      { usage: '구이', image_url: null, error: '활용 예시 사진을 만들지 못했습니다.' },
+    ],
+  }
+  assert.deepEqual(usageSlides(usage).map((slide) => [slide.key, slide.url]), [['회', '/u0.png'], ['구이', null]])
+  assert.deepEqual(usageSlides({ image_url: '/old.png' }), [{ key: 'usage', label: '활용 예시', url: '/old.png' }])
 })

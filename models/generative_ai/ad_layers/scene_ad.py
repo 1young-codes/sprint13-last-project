@@ -2693,7 +2693,8 @@ def staging_folder(folder, keep_failed):
 
 def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview=False, proposal=None, previous=None,
                   rejected=None, feedback=None, scene_issue=None, start_direction=None, viewpoint=None,
-                  campaign_intent=None, format_rebuild=None, keep_failed=False):
+                  campaign_intent=None, format_rebuild=None, keep_failed=False, canvas_size=None):
+    """canvas_size: 첫 시안의 (가로, 세로). 없으면 설정의 캔버스 크기. 고친 시안은 기준 시안의 크기를 그대로 씁니다."""
     from ..photo_retouch.product_mask import product_mask
 
     if folder.exists():
@@ -2720,7 +2721,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
     copy = {"headline": brief["headline"], "product_name": fields["product_name"],
             "price": f"{fields['price_krw']:,}원"}
     canvas = settings["canvas"]
-    size = (canvas["width"], canvas["height"])
+    size = tuple(prior["size"]) if prior else canvas_size or (canvas["width"], canvas["height"])
     if format_rebuild is not None:
         size, format_issue, failed_resize = format_rebuild
         copy = {text["role"]: text["text"] for text in prior["texts"]}

@@ -10,6 +10,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import api  # noqa: E402
+from models.generative_ai.llm import product_captions  # noqa: E402
 
 FIELDS = {"product_name": "참도미", "unit": "1마리", "price_krw": "25000", "usage_example": "회, 구이"}
 
@@ -107,6 +108,42 @@ def test_caption_failure_keeps_photos(client, monkeypatch):
     assert (usage["caption"], usage["hashtags"], usage["error"]) == ("", [], api.CAPTION_FAILED)
 
 
+@pytest.mark.parametrize("retry_succeeds", [True, False], ids=["retry-recovers", "retry-fails"])
+def test_initial_caption_retries_once_after_missing_selection(client, monkeypatch, retry_succeeds):
+    missing = "늦은 아침 식사로 즐겨 보세요."
+    corrected = "브런치로 즐겨 보세요."
+    replies = iter([missing, corrected if retry_succeeds else missing])
+    selections = []
+    hashtag_calls = []
+
+    def respond(data, instructions, properties):
+        selections.append(data["usage_selections"])
+        return {"product_caption": "깜빠뉴입니다.", "usage_caption": next(replies)}
+
+    def hashtags(*args):
+        hashtag_calls.append(args)
+        return fake_hashtags(*args)
+
+    monkeypatch.setattr(api, "generate_product_captions", product_captions.generate_product_captions)
+    monkeypatch.setattr(product_captions, "_request_captions", respond)
+    monkeypatch.setattr(api, "generate_hashtags", hashtags)
+    response = post(client, {**FIELDS, "product_name": "깜빠뉴", "usage_selections": ["브런치"]})
+    assert response.status_code == 202
+    body = wait_done(client, response.json()["job_id"])
+    assert body["status"] == "ready"
+    assert selections == [["브런치"], ["브런치"]]
+    photo, usage = body["product_photo"], body["usage_example"]
+    assert photo["image_url"]
+    if retry_succeeds:
+        assert (photo["caption"], photo["error"]) == ("깜빠뉴입니다.\n1마리당 25,000원", None)
+        assert (usage["caption"], usage["error"]) == (corrected, None)
+        assert hashtag_calls == [("깜빠뉴", "브런치", photo["caption"], corrected)]
+    else:
+        for result in (photo, usage):
+            assert (result["caption"], result["hashtags"], result["error"]) == ("", [], api.CAPTION_FAILED)
+        assert hashtag_calls == []
+
+
 def test_empty_hashtags_is_not_an_error(client, monkeypatch):
     monkeypatch.setattr(api, "generate_hashtags", lambda *a: {"product_photo": [], "usage_example": []})
     body = wait_done(client, post(client).json()["job_id"])
@@ -196,24 +233,68 @@ def test_usage_suggestions_failure_is_empty_list(client, monkeypatch):
     assert res.status_code == 200 and res.json() == {"suggestions": [], "items": []}
 
 
-def test_usage_photo_is_made_from_chosen_example(client, monkeypatch):
-    # 고른 활용 예시가 생성 함수로 가고, 결과 사진이 usage_example.image_url로 나온다 (초록색으로 표시)
+def test_store_bio_suggestions_passes_fields_and_returns_bios(client, monkeypatch):
     seen = []
 
-    def fake(folder, usage, seed=0):
-        seen.append(usage)
-        return Image.new("RGB", (1216, 832), (0, 255, 0))
+    def fake(store_name, category="", mood="", note=""):
+        seen.append((store_name, category, mood, note))
+        return ["매일 새벽 들여오는 동네 수산입니다."]
+
+    monkeypatch.setattr(api, "generate_store_bios", fake)
+    res = client.get("/store/bio-suggestions", params={"store_name": " 바다수산 ", "category": "수산물 가게", "note": "영업 9시~20시"})
+    assert res.status_code == 200 and res.json() == {"bios": ["매일 새벽 들여오는 동네 수산입니다."]}
+    assert seen == [(" 바다수산 ", "수산물 가게", "", "영업 9시~20시")]  # 공백 정리는 소개글 함수가 한다
+
+
+def test_store_bio_suggestions_bad_input_is_422(client, monkeypatch):
+    monkeypatch.setattr(api, "generate_store_bios", lambda *a, **k: pytest.fail("모델을 부르면 안 됩니다"))
+    for params in ({"store_name": ""}, {"store_name": "  "}, {"category": "빵집"}):
+        res = client.get("/store/bio-suggestions", params=params)
+        assert res.status_code == 422 and res.json() == {"detail": "가게 이름을 입력해 주세요."}
+    too_long = "가게 이름은 30자, 나머지 칸은 150자 이하로 적어 주세요."
+    for params in ({"store_name": "가" * 31}, {"store_name": "바다수산", "mood": "가" * 151}):
+        res = client.get("/store/bio-suggestions", params=params)
+        assert res.status_code == 422 and res.json() == {"detail": too_long}
+
+
+def test_store_bio_suggestions_failure_is_empty_list(client, monkeypatch):
+    monkeypatch.setattr(api, "generate_store_bios", lambda *a, **k: [])
+    res = client.get("/store/bio-suggestions", params={"store_name": "바다수산"})
+    assert res.status_code == 200 and res.json() == {"bios": []}
+
+
+def fake_usage(folder, usages, seed=0):
+    # 활용 예시마다 한 장. 순서를 초록색 값으로 표시한다
+    return [Image.new("RGB", (1216, 832), (0, 255, i)) for i in range(len(usages))]
+
+
+def test_usage_photo_is_made_for_every_chosen_example(client, monkeypatch):
+    # 고른 활용 예시가 모두 생성 함수로 한 번에 가고, 고른 순서대로 한 장씩 나온다
+    seen = []
+
+    def fake(folder, usages, seed=0):
+        seen.append(usages)
+        return fake_usage(folder, usages, seed)
 
     monkeypatch.setattr(api, "make_usage_photo", fake)
-    body = wait_done(client, post(client).json()["job_id"])
-    usage = body["usage_example"]
-    assert seen == ["회, 구이"] and usage["error"] is None and usage["caption"] == "회, 구이 활용"
-    image = Image.open(io.BytesIO(client.get(usage["image_url"]).content))
-    assert image.getpixel((0, 0)) == (0, 255, 0)
+    data = {**FIELDS, "usage_example": "회, 구이, 회"}  # 겹친 항목은 한 번만 만든다
+    usage = wait_done(client, post(client, data).json()["job_id"])["usage_example"]
+    assert seen == [["회", "구이"]] and usage["error"] is None
+    assert [shot["usage"] for shot in usage["usage_images"]] == ["회", "구이"]
+    assert usage["image_url"] == usage["usage_images"][0]["image_url"]
+    colors = [Image.open(io.BytesIO(client.get(shot["image_url"]).content)).getpixel((0, 0))
+              for shot in usage["usage_images"]]
+    assert colors == [(0, 255, 0), (0, 255, 1)]
+
+
+def test_too_many_usage_examples_is_422(client):
+    data = {**FIELDS, "usage_example": ", ".join(f"요리{i}" for i in range(api.MAX_PHOTOS + 1))}
+    r = post(client, data)
+    assert r.status_code == 422 and r.json() == {"detail": f"활용 예시는 {api.MAX_PHOTOS}개까지 고를 수 있습니다."}
 
 
 def test_usage_photo_failure_keeps_post(client, monkeypatch):
-    def broken(folder, usage, seed=0):
+    def broken(folder, usages, seed=0):
         raise RuntimeError("가짜 생성 실패")
 
     monkeypatch.setattr(api, "make_usage_photo", broken)
@@ -221,6 +302,20 @@ def test_usage_photo_failure_keeps_post(client, monkeypatch):
     usage = body["usage_example"]
     assert body["status"] == "ready" and body["product_photo"]["image_url"]
     assert usage["image_url"] is None and usage["error"] == api.USAGE_FAILED and usage["caption"]
+    assert [shot["error"] for shot in usage["usage_images"]] == [api.USAGE_FAILED] * 2
+
+
+def test_usage_photo_rejected_by_check_fails_only_that_example(client, monkeypatch):
+    # 검사에서 세 번 다 떨어진 사진(None)만 실패로 두고, 나머지 사진과 대표 사진 주소는 그대로 나온다
+    def fake(folder, usages, seed=0):
+        return [None, *fake_usage(folder, usages, seed)[1:]]
+
+    monkeypatch.setattr(api, "make_usage_photo", fake)
+    usage = wait_done(client, post(client).json()["job_id"])["usage_example"]
+    shots = usage["usage_images"]
+    assert shots[0]["image_url"] is None and shots[0]["error"] == api.USAGE_FAILED
+    assert shots[1]["image_url"] and shots[1]["error"] is None
+    assert usage["image_url"] == shots[1]["image_url"] and usage["error"] is None
 
 
 def test_usage_photo_off_by_default_is_null(client):
@@ -232,23 +327,39 @@ def test_usage_photo_process_frees_and_reloads_models(tmp_path, monkeypatch):
     # MOSS를 돌리는 동안에는 서버 모델이 내려가 있고, 끝나면(실패해도) 다시 올라온다
     during = []
 
-    def fake_run(command, **kwargs):
-        during.append((api.make_angle, api.retouch_photo))
-        if "실패" in command:
-            raise RuntimeError("가짜 생성 실패")
-        Image.new("RGB", (1216, 832)).save(tmp_path / "usage_raw.png")
+    class FakePopen:
+        only_first = False  # True면 첫 활용 예시 사진만 만든다(나머지는 검사에서 떨어진 것)
 
-    monkeypatch.setattr(api.subprocess, "run", fake_run)
+        def __init__(self, command, **kwargs):
+            during.append((api.make_angle, api.retouch_photo))
+            self.args, self.failed = command, "실패" in command
+            if self.failed:
+                return
+            if FakePopen.only_first:
+                Image.new("RGB", (8, 8)).save(tmp_path / "usage_raw_0.png")
+                return
+            for i in range(len(command) - 4):  # python, 스크립트, 폴더, 시드 뒤가 활용 예시
+                Image.new("RGB", (1216, 832)).save(tmp_path / f"usage_raw_{i}.png")
+
+        def wait(self, timeout=None):
+            assert api.usage_process is self  # 기다리는 동안 취소 요청이 끝낼 수 있게 잡혀 있다
+            return 1 if self.failed else 0
+
+    monkeypatch.setattr(api.subprocess, "Popen", FakePopen)
     monkeypatch.setattr(api, "load_angle_model", lambda: fake_angle)
     monkeypatch.setattr(api, "load_retouch_model", lambda: (lambda photo: photo))
     monkeypatch.setattr(api, "make_angle", fake_angle)
     monkeypatch.setattr(api, "retouch_photo", None)  # 테스트가 끝나면 되돌리게
-    assert api.usage_photo_process(tmp_path, "회").size == (1216, 832)
+    assert [p.size for p in api.usage_photo_process(tmp_path, ["회", "구이"])] == [(1216, 832)] * 2
     assert during[0] == (api.no_angle_model, None)
+    # 지난번 usage_raw_1.png가 남아 있어도 이번에 못 만든(검사에서 떨어진) 사진은 None이다
+    FakePopen.only_first = True
+    assert [p and p.size for p in api.usage_photo_process(tmp_path, ["회", "구이"])] == [(8, 8), None]
+    FakePopen.only_first = False
     assert api.make_angle is fake_angle and api.retouch_photo is not None
-    with pytest.raises(RuntimeError):
-        api.usage_photo_process(tmp_path, "실패")
-    assert api.make_angle is fake_angle
+    with pytest.raises(api.subprocess.CalledProcessError):
+        api.usage_photo_process(tmp_path, ["실패"])
+    assert api.make_angle is fake_angle and api.usage_process is None
 
 
 def ready_job(client):
@@ -421,21 +532,29 @@ def test_publish_usage_example_after_photo_is_made(client, instagram, monkeypatc
     # 활용 예시 사진(AD-61)이 있으면 활용 예시 게시글도 올라간다. 사진이 없으면 409다
     job_id = ready_job(client)
     assert client.post(f"/jobs/{job_id}/publish", json={"post": "usage_example"}).status_code == 409
-    monkeypatch.setattr(api, "make_usage_photo", lambda folder, usage, seed=0: Image.new("RGB", (1216, 832)))
+    monkeypatch.setattr(api, "make_usage_photo", fake_usage)
+    job_id = wait_done(client, post(client, {**FIELDS, "usage_example": "회"}).json()["job_id"])["job_id"]
+    r = client.post(f"/jobs/{job_id}/publish", json={"post": "usage_example"})
+    assert r.status_code == 200
+    assert instagram["upload"] == [api.OUTPUT_DIR / job_id / "usage_example_0.png"]
+    assert instagram["publish"] == [("https://h.example/x.jpg", "회 활용\n\n#도미회")]
+
+
+def test_publish_many_usage_examples_as_one_carousel(client, instagram, monkeypatch):
+    monkeypatch.setattr(api, "make_usage_photo", fake_usage)
     job_id = ready_job(client)
     r = client.post(f"/jobs/{job_id}/publish", json={"post": "usage_example"})
     assert r.status_code == 200
-    assert instagram["upload"] == [api.OUTPUT_DIR / job_id / "usage_example.png"]
-    assert instagram["publish"] == [("https://h.example/x.jpg", "회, 구이 활용\n\n#도미회")]
+    assert instagram["upload"] == [api.OUTPUT_DIR / job_id / f"usage_example_{i}.png" for i in (0, 1)]
 
 
 def test_stage_shows_usage_photo_step(client, monkeypatch):
     # 화면이 "활용 예시 사진을 만드는 중"을 보여 줄 수 있게, 만드는 동안 stage가 usage_photo다
     seen = []
 
-    def fake(folder, usage, seed=0):
+    def fake(folder, usages, seed=0):
         seen.append(api.jobs[folder.name]["stage"])
-        return Image.new("RGB", (1216, 832))
+        return fake_usage(folder, usages)
 
     monkeypatch.setattr(api, "make_usage_photo", fake)
     job_id = post(client).json()["job_id"]
@@ -493,21 +612,34 @@ def test_redo_failure_keeps_old_result_and_next_redo_clears_reason(client, monke
     assert body["product_photo"]["angle_images"][0]["image_url"].endswith("angle_low_angle_3.png")
 
 
-def test_redo_usage_photo_draws_with_new_seed(client, monkeypatch):
-    seeds = []
+def test_redo_usage_photo_draws_only_that_example_with_new_seed(client, monkeypatch):
+    calls = []
 
-    def fake(folder, usage, seed=0):
-        seeds.append(seed)
-        return Image.new("RGB", (1216, 832), (0, 255, seed))
+    def fake(folder, usages, seed=0):
+        calls.append((usages, seed))
+        return [Image.new("RGB", (1216, 832), (0, 255, seed)) for _ in usages]
 
     monkeypatch.setattr(api, "make_usage_photo", fake)
     first = wait_done(client, post(client).json()["job_id"])
     job_id = first["job_id"]
+    assert redo(client, job_id, post="usage_example", usage="구이").status_code == 202
+    usage = wait_done(client, job_id)["usage_example"]
+    assert calls == [(["회", "구이"], 0), (["구이"], 1)]
+    assert usage["usage_images"][0] == first["usage_example"]["usage_images"][0]
+    shot = usage["usage_images"][1]
+    assert shot["usage"] == "구이" and shot["image_url"].endswith("usage_example_1_2.png")
+    assert usage["caption"] == first["usage_example"]["caption"] and usage["error"] is None
+    assert Image.open(io.BytesIO(client.get(shot["image_url"]).content)).getpixel((0, 0)) == (0, 255, 1)
+    # 고르지 않으면 첫 활용 예시를 다시 만든다(예전 화면)
     assert redo(client, job_id, post="usage_example").status_code == 202
     usage = wait_done(client, job_id)["usage_example"]
-    assert seeds == [0, 1] and usage["image_url"].endswith("usage_example_2.png")
-    assert usage["caption"] == first["usage_example"]["caption"] and usage["error"] is None
-    assert Image.open(io.BytesIO(client.get(usage["image_url"]).content)).getpixel((0, 0)) == (0, 255, 1)
+    assert calls[-1] == (["회"], 2) and usage["image_url"].endswith("usage_example_0_3.png")
+
+
+def test_redo_unknown_usage_example_is_422(client, monkeypatch):
+    monkeypatch.setattr(api, "make_usage_photo", fake_usage)
+    r = redo(client, ready_job(client), post="usage_example", usage="찜")
+    assert r.status_code == 422 and r.json() == {"detail": "어느 사진을 다시 만들지 알 수 없습니다."}
 
 
 def test_redo_usage_photo_when_server_does_not_make_it_is_409(client):
@@ -546,20 +678,24 @@ def rewrite(client, job_id, **body):
     return client.post(f"/jobs/{job_id}/redo/caption", json=body)
 
 
-@pytest.mark.parametrize("sent_usage, extra, combined, details", [
-    ("회, 구이", {}, "회, 구이", {}),
+@pytest.mark.parametrize("sent_usage, extra, combined, details, photo_usages", [
+    ("회, 구이", {}, "회, 구이", {}, ["회", "구이"]),
     ("도미구이", {"usage_selections": ["도미찜"]}, "도미찜",
-     {"usage_selections": ["도미찜"], "usage_note": ""}),
+     {"usage_selections": ["도미찜"], "usage_note": ""}, ["도미찜"]),
     (None, {"usage_selections": [" 회 ", "구이"]}, "회, 구이",
-     {"usage_selections": ["회", "구이"], "usage_note": ""}),
-    (None, {"usage_note": "버터를 바르거나, 에어후라이기에 5분 돌려도 됨"},
-     "버터를 바르거나, 에어후라이기에 5분 돌려도 됨",
-     {"usage_selections": [], "usage_note": "버터를 바르거나, 에어후라이기에 5분 돌려도 됨"}),
+     {"usage_selections": ["회", "구이"], "usage_note": ""}, ["회", "구이"]),
+    (None, {"usage_note": "버터를 바르거나, 에어프라이어에 5분 돌려도 됨"},
+     "버터를 바르거나, 에어프라이어에 5분 돌려도 됨",
+     {"usage_selections": [], "usage_note": "버터를 바르거나, 에어프라이어에 5분 돌려도 됨"},
+     ["버터를 바르거나, 에어프라이어에 5분 돌려도 됨"]),
     ("샌드위치", {"usage_selections": [" 버터 토스트 "], "usage_note": " 그대로, 에어후라이기에 5분 돌려도 됨 "},
      "그대로, 에어후라이기에 5분 돌려도 됨, 버터 토스트",
-     {"usage_selections": ["버터 토스트"], "usage_note": "그대로, 에어후라이기에 5분 돌려도 됨"}),
-])
-def test_job_passes_the_same_usage_to_images_and_captions(client, monkeypatch, sent_usage, extra, combined, details):
+     {"usage_selections": ["버터 토스트"], "usage_note": "그대로, 에어후라이기에 5분 돌려도 됨"},
+     ["그대로, 에어후라이기에 5분 돌려도 됨", "버터 토스트"]),
+], ids=["legacy", "single-selection", "multiple-selections", "note-only", "note-and-selection"])
+def test_job_passes_the_same_usage_to_images_and_captions(
+    client, monkeypatch, sent_usage, extra, combined, details, photo_usages
+):
     generated, rewritten, image_inputs = [], [], []
 
     def generate(**fields):
@@ -570,27 +706,36 @@ def test_job_passes_the_same_usage_to_images_and_captions(client, monkeypatch, s
         rewritten.append(fields)
         return {"usage_caption": "새 활용 예시"}
 
-    def make_image(folder, usage, seed):
-        image_inputs.append(usage)
-        return Image.new("RGB", (32, 32))
+    def make_images(folder, usages, seed):
+        image_inputs.append((usages, seed))
+        return [Image.new("RGB", (32, 32)) for _ in usages]
 
     monkeypatch.setattr(api, "generate_product_captions", generate)
     monkeypatch.setattr(api, "rewrite_product_captions", regenerate)
-    monkeypatch.setattr(api, "make_usage_photo", make_image)
+    monkeypatch.setattr(api, "make_usage_photo", make_images)
     payload = {key: value for key, value in FIELDS.items() if key != "usage_example"}
     if sent_usage is not None:
         payload["usage_example"] = sent_usage
     response = post(client, {**payload, **extra})
     assert response.status_code == 202
     job_id = response.json()["job_id"]
-    assert wait_done(client, job_id)["status"] == "ready"
+    initial = wait_done(client, job_id)
+    assert initial["status"] == "ready"
+    shots = initial["usage_example"]["usage_images"]
+    assert shots == [
+        {"usage": usage, "image_url": f"/jobs/{job_id}/files/usage_example_{i}.png", "error": None}
+        for i, usage in enumerate(photo_usages)
+    ]
+    assert initial["usage_example"]["image_url"] == shots[0]["image_url"]
     assert rewrite(client, job_id, post="usage_example").status_code == 202
     assert wait_done(client, job_id)["usage_example"]["caption"] == "새 활용 예시"
-    photo_response = client.post(f"/jobs/{job_id}/redo/photo", json={"post": "usage_example"})
+    photo_response = redo(client, job_id, post="usage_example", usage=photo_usages[0])
     assert photo_response.status_code == 202
-    assert wait_done(client, job_id)["usage_example"]["image_url"].endswith("usage_example_2.png")
+    updated = wait_done(client, job_id)["usage_example"]
+    assert updated["image_url"] == f"/jobs/{job_id}/files/usage_example_0_2.png"
+    assert updated["usage_images"] == [{**shots[0], "image_url": updated["image_url"]}, *shots[1:]]
 
-    assert image_inputs == [combined, combined]
+    assert image_inputs == [(photo_usages, 0), (photo_usages[:1], 1)]
     expected = {"usage_example": combined, **details}
     assert len(generated) == len(rewritten) == 1
     for fields in (generated[0], rewritten[0]):
@@ -664,6 +809,38 @@ def test_rewrite_failure_keeps_old_captions(client, monkeypatch):
     assert body["product_photo"] == first["product_photo"] and body["usage_example"] == first["usage_example"]
 
 
+def test_rewrite_retries_once_after_a_failure(client, rewriter, monkeypatch):
+    job_id = ready_job(client)
+    good = api.rewrite_product_captions
+    tries = []
+
+    def flaky(*a, **k):
+        tries.append(1)
+        if len(tries) == 1:
+            raise ValueError("가짜 일시 실패")
+        return good(*a, **k)
+
+    monkeypatch.setattr(api, "rewrite_product_captions", flaky)
+    rewrite(client, job_id, post="both")
+    body = wait_done(client, job_id)
+    assert len(tries) == 2 and body["redo_error"] is None
+    assert body["product_photo"]["caption"] == "새 product_caption"
+
+
+def test_rewrite_gives_up_after_two_failures(client, monkeypatch):
+    tries = []
+
+    def broken(*a, **k):
+        tries.append(1)
+        raise ValueError("가짜 실패")
+
+    monkeypatch.setattr(api, "rewrite_product_captions", broken)
+    job_id = ready_job(client)
+    rewrite(client, job_id, post="both")
+    body = wait_done(client, job_id)
+    assert len(tries) == 2 and body["redo_error"] == api.REDO_CAPTION_FAILED
+
+
 @pytest.mark.parametrize("body, detail", [
     ({}, "어느 문구를 다시 쓸지 알 수 없습니다."),
     ({"post": "other"}, "어느 문구를 다시 쓸지 알 수 없습니다."),
@@ -676,3 +853,151 @@ def test_rewrite_bad_request_is_422(client, body, detail):
 
 def test_rewrite_unknown_job_is_404(client):
     assert rewrite(client, "nope", post="both").status_code == 404
+
+
+# ---- 취소 (AD-95) ----
+
+def wait_status(client, job_id, *statuses):
+    for _ in range(100):
+        body = client.get(f"/jobs/{job_id}").json()
+        if body["status"] in statuses:
+            return body
+        time.sleep(0.05)
+    raise AssertionError(f"{statuses}가 되지 않았습니다")
+
+
+@pytest.fixture
+def blocker(monkeypatch):
+    """각도 한 장을 만들다 멈춰 서는 가짜 모델. release()로 풀고, 테스트가 끝나면 반드시 푼다."""
+    gate, calls = threading.Event(), []
+
+    def slow_angle(photo, angle, seed=0):
+        calls.append(angle)
+        gate.wait(5)
+        return photo
+
+    monkeypatch.setattr(api, "make_angle", slow_angle)
+    yield gate, calls
+    gate.set()
+
+
+def cancel(client, job_id):
+    return client.post(f"/jobs/{job_id}/cancel")
+
+
+def test_cancel_queued_job_leaves_the_line(client, blocker):
+    gate, calls = blocker
+    first = post(client, angles=["low_angle"]).json()["job_id"]
+    wait_status(client, first, "running")
+    second = post(client, angles=["tilt_up"]).json()["job_id"]
+    assert client.get(f"/jobs/{second}").json()["queue_position"] == 1
+    r = cancel(client, second)
+    assert r.status_code == 200 and r.json() == {"job_id": second, "status": "cancelled"}
+    body = client.get(f"/jobs/{second}").json()
+    assert body["message"] == api.CANCELLED and body["queue_position"] is None
+    gate.set()
+    assert wait_done(client, first)["status"] == "ready"
+    third = wait_done(client, post(client).json()["job_id"])  # 건너뛴 차례 뒤의 작업도 정상으로 돈다
+    assert third["status"] == "ready" and calls == ["low_angle"]
+    assert client.get(f"/jobs/{second}").json()["status"] == "cancelled"
+
+
+def test_cancel_running_job_stops_after_current_angle(client, blocker):
+    gate, calls = blocker
+    job_id = post(client, angles=["low_angle", "tilt_up", "high_angle"]).json()["job_id"]
+    wait_status(client, job_id, "running")
+    while not calls:
+        time.sleep(0.01)
+    assert cancel(client, job_id).json()["status"] == "running"  # 지금 각도가 끝나야 멈춘다
+    gate.set()
+    body = wait_status(client, job_id, "cancelled")
+    assert calls == ["low_angle"] and body["message"] == api.CANCELLED and body["stage"] is None
+    assert cancel(client, job_id).status_code == 409
+
+
+def test_cancel_queued_redo_keeps_previous_result(client, blocker, rewriter):
+    gate, _ = blocker
+    gate.set()
+    done = wait_done(client, post(client).json()["job_id"])
+    gate.clear()
+    busy = post(client, angles=["low_angle"]).json()["job_id"]
+    wait_status(client, busy, "running")
+    rewrite(client, done["job_id"], post="both")
+    assert cancel(client, done["job_id"]).json()["status"] == "ready"
+    gate.set()
+    wait_done(client, busy)
+    body = client.get(f"/jobs/{done['job_id']}").json()
+    assert rewriter == [] and body["product_photo"] == done["product_photo"] and body["redo_error"] is None
+    rewrite(client, done["job_id"], post="both")  # 취소한 뒤에도 다시 만들 수 있다
+    assert wait_done(client, done["job_id"])["product_photo"]["caption"] == "새 product_caption"
+
+
+def test_cancel_running_usage_photo_ends_its_process(client, monkeypatch):
+    ended = threading.Event()
+
+    class FakeProcess:
+        def terminate(self):
+            ended.set()
+
+    def usage(folder, usages, seed=0):
+        api.usage_process = FakeProcess()
+        try:
+            assert ended.wait(5), "취소가 프로세스를 끝내지 않았습니다"
+        finally:
+            api.usage_process = None
+        raise RuntimeError("끝난 프로세스")
+
+    monkeypatch.setattr(api, "make_usage_photo", usage)
+    job_id = post(client).json()["job_id"]
+    for _ in range(100):
+        if client.get(f"/jobs/{job_id}").json()["stage"] == "usage_photo":
+            break
+        time.sleep(0.02)
+    cancel(client, job_id)
+    body = wait_status(client, job_id, "cancelled")
+    assert ended.is_set() and body["usage_example"] is None
+
+
+def test_cancel_finished_or_unknown_job(client):
+    assert cancel(client, ready_job(client)).status_code == 409
+    assert cancel(client, "nope").status_code == 404
+
+
+def test_cancel_while_writing_texts_ends_cancelled(client, monkeypatch):
+    gate, started = threading.Event(), threading.Event()
+
+    def slow_captions(**fields):
+        started.set()
+        gate.wait(5)
+        return fake_captions(**fields)
+
+    monkeypatch.setattr(api, "generate_product_captions", slow_captions)
+    job_id = post(client).json()["job_id"]
+    try:
+        assert started.wait(5)
+        cancel(client, job_id)
+    finally:
+        gate.set()
+    assert wait_status(client, job_id, "cancelled")["message"] == api.CANCELLED
+
+
+def test_usage_process_started_after_cancel_is_ended_at_once(tmp_path, monkeypatch):
+    # 서버 모델을 내리는 사이(usage_process가 비어 있을 때) 취소가 들어와도, 프로세스를 띄우자마자 끝낸다
+    ended = []
+
+    class FakePopen:
+        def __init__(self, command, **kwargs):
+            self.args = command
+
+        def terminate(self):
+            ended.append(True)
+
+        def wait(self, timeout=None):
+            return -15 if ended else 0
+
+    monkeypatch.setattr(api.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(api, "load_gpu_models", lambda: None)
+    monkeypatch.setitem(api.jobs, "cancelling", {"cancel": True})
+    with pytest.raises(api.subprocess.CalledProcessError):
+        api.usage_photo_process(tmp_path, ["회"])
+    assert ended == [True]
