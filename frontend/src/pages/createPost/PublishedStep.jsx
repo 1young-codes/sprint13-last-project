@@ -34,9 +34,8 @@ export default function PublishedStep({ storeName, storeBio, feed, published, on
               <button type="button" className="tile empty tile-button" onClick={() => onGoTo?.('feed')}>
                 내 피드에서 {feed.length - shown.length}개 더 보기
               </button>
-            ) : (
-              <div className="tile empty">다음 게시글이 여기에 쌓입니다</div>
-            )
+            ) : null
+            /* "다음 게시글이 여기에 쌓입니다" 상자는 뺐다 (12/9 재시연). 새 글은 맨 앞에 쌓이는데 상자는 맨 끝에 있어서 위치가 헷갈렸다 */
           }
         />
       </div>

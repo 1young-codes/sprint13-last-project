@@ -99,7 +99,8 @@ export default function InputStep({ post }) {
     </div>
     {submitError && <div className="card status error" role="alert">{submitError}</div>}
     <div className="footer">
-      <span className="hint">
+      {/* 안 넣은 칸 안내는 빨간 글씨로 보인다 (12/9 재시연: 옅은 회색이라 눈에 잘 안 띄었다) */}
+      <span className={canStart ? 'hint' : 'error'}>
         {canStart ? `다음을 누르면 게시글을 만들기 시작합니다. 약 ${estimateMinutes(angles.length, { usageCount: usageItems(form.usageExample).length })}분 걸립니다.` : `아직 안 넣은 칸: ${missing.join(', ')}`}
       </span>
       <button type="button" className="primary" disabled={!canStart || submitting} onClick={start}>
