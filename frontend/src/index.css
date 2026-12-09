@@ -204,7 +204,7 @@ body {
   left: 0;
   z-index: 20;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   height: calc(var(--m-tabs-height) + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom);
   background: var(--surface);
@@ -1225,4 +1225,274 @@ input[aria-invalid='true'] {
   .logo-choices {
     grid-template-columns: repeat(2, 1fr);
   }
+}
+
+/* ---------- 광고 화면 (#74 광고 후수정) ---------- */
+.ad-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.ad-head h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+/* 컴퓨터: 왼쪽 광고, 오른쪽 고치기 */
+.ad-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.ad-picture {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1 / 1;
+  padding: 0;
+  overflow: hidden;
+}
+
+.ad-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #f0f1f4;
+}
+
+.ad-empty {
+  color: var(--muted);
+}
+
+.ad-panel {
+  display: grid;
+  gap: 12px;
+}
+
+.ad-panel .card {
+  margin: 0;
+}
+
+.ad-plan ul {
+  margin: 10px 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.ad-plan .badge {
+  margin-left: 0;
+  margin-right: 4px;
+}
+
+.badge.image {
+  background: #e7f4ec;
+  color: #1f7a45;
+}
+
+.badge.text {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.ad-request textarea {
+  width: 100%;
+}
+
+.ad-request-foot {
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 8px;
+}
+
+/* 다시 적어 달라는 안내: 잘못이 아니라서 빨간색 대신 주황 바탕 */
+.ad-notice {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #fff4e5;
+  color: #8a4b00;
+  font-size: 14px;
+}
+
+.ad-notes p {
+  margin: 0;
+  font-size: 14px;
+}
+
+/* 휴대폰: 광고 위, 고치기 아래 */
+@media (max-width: 600px) {
+  .ad-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ad-request .field-label {
+  margin-top: 0;
+}
+
+.ad-plan .row {
+  margin-top: 12px;
+}
+
+/* 광고 탭: 목록 · 만들기 · 버전 (계약 #80) */
+.ad-title {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.ad-title .primary {
+  flex-shrink: 0;
+  margin-top: 8px;
+}
+
+.ad-pending {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ad-empty-list {
+  color: var(--muted);
+  text-align: center;
+}
+
+.ad-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 12px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ad-tile {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+}
+
+.ad-tile img {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  border-radius: 8px;
+  background: #f0f1f4;
+}
+
+.ad-left {
+  display: grid;
+  gap: 12px;
+}
+
+.ad-left .card {
+  margin: 0;
+}
+
+.ad-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ad-tools .error {
+  margin: 0;
+}
+
+.ad-versions .field-label {
+  margin-top: 0;
+}
+
+.ad-versions ul {
+  display: flex;
+  gap: 8px;
+  margin: 6px 0;
+  padding: 0 0 4px;
+  overflow-x: auto;
+  list-style: none;
+}
+
+.ad-version {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  width: 84px;
+  padding: 4px;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.ad-version img {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 6px;
+  background: #f0f1f4;
+}
+
+.ad-version.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ad-version:disabled {
+  opacity: 0.55;
+}
+
+.ad-versions .hint {
+  margin: 0;
+}
+
+.ad-panel .status .secondary {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.ad-clarify {
+  margin: 12px 0 0;
+  padding: 0;
+  border: none;
+}
+
+.ad-clarify legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+.ad-clarify .chips {
+  margin-top: 8px;
+}
+
+@media (max-width: 600px) {
+  .ad-title {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .ad-title .primary {
+    width: 100%;
+    margin: 0 0 12px;
+  }
+}
+
+.ad-studio > .hint {
+  margin: 0 0 12px;
 }
