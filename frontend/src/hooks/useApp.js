@@ -6,11 +6,12 @@ import { clearFeed, loadFeed } from '../api/feedApi.js'
 // 앱 전체의 "동작"만 모은 곳: 계정 연결, 가게 정보, 내 피드, 지금 열린 탭. 화면 모양은 들어 있지 않다.
 // 컴퓨터 화면(desktop/DesktopApp.jsx)과 나중에 만들 휴대폰 전용 화면이 이것을 같이 쓴다.
 
-// 계정을 연결한 뒤 보이는 탭 3개. 순서대로 보여준다. 탭마다 어떤 화면을 띄울지는 각 화면 틀이 정한다.
+// 계정을 연결한 뒤 보이는 탭 4개. 순서대로 보여준다. 탭마다 어떤 화면을 띄울지는 각 화면 틀이 정한다.
 export const TABS = [
   { id: 'setup', label: '가게 설정' },
   { id: 'post', label: '게시글 만들기' },
   { id: 'feed', label: '내 피드' },
+  { id: 'ad', label: '광고 만들기' }, // 레이어 광고 만들기·고치기 (#74, 계약 #80 안건 1)
 ]
 
 export function useApp() {
