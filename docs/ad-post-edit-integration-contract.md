@@ -89,12 +89,12 @@ python -m models.generative_ai.ad_layers.generate \
 | --- | --- | --- | --- |
 | `photo` | 파일 경로 | 예 | 서빙이 EXIF 보정·1024 축소 후 **임시 경로(`API_AD_DIR/.tmp/{ad_id}.png`)**에 저장한 원본 사진 |
 | `fields` | JSON 파일 경로 | 예 | `{"product_name": "...", "unit": "...", "price_krw": 25000, "usage_example": "...", "notes": "..."}` (선택 값도 빈 문자열 `""`로 키 5개 유지) |
-| `output` | 폴더 경로 | 예 | 아직 존재하지 않는 최종 경로(`API_AD_DIR/{ad_id}`). CLI 내부 스테이징 폴더에서 결과물과 `input.png`를 모두 만든 뒤 완료 시 한 번에 원자적 이동(`rename`) |
+| `output` | 폴더 경로 | 예 | 아직 존재하지 않는 최종 경로(`API_AD_DIR/{ad_id}`). CLI는 같은 디스크 아래 고정 스테이징 폴더(`API_AD_DIR/.tmp/{ad_id}.staging`)에서 결과물과 `input.png`를 모두 만든 뒤 완료 시 한 번에 원자적 이동(`rename`) |
 | `--idea` | 문자열 | 아니오 | 사장님이 적은 분위기·장면 한 줄(200자 이하, 없으면 빈 문자열) |
 | `--canvas` | `가로x세로` | 아니오 | 캔버스 크기. 생략 시 `settings.toml`의 `[canvas]` 기본값(`1024x1024`) |
 | `--low-vram` | 플래그 | 아니오 | L4 23GB 메모리 여유가 부족할 때 가중치 분할 로드 |
 
-> **원자적 저장 규칙(중요):** 서빙은 `API_AD_DIR/{ad_id}` 폴더를 미리 만들지 않습니다. `scene_ad.py`의 `make_scene_ad`(2700줄 `if folder.exists(): raise FileExistsError`, 3637줄 `result.rename(folder)`)가 대상 폴더가 이미 있으면 실패하기 때문입니다. 서빙은 업로드 사진과 `fields.json`을 `API_AD_DIR/.tmp/{ad_id}.png`·`{ad_id}.fields.json`에 임시 저장해 넘기고, 생성 CLI가 스테이징 폴더 안에 `input.png` 복사본과 생성 결과물을 모두 모은 뒤 최종 `API_AD_DIR/{ad_id}`로 한 번에 `rename`합니다(실패·취소 시 서빙이 임시 파일 정리, `GET /ads`에 미완성 폴더 노출 자동 방지).
+> **원자적 저장 및 스테이징 규칙(중요):** 서빙은 `API_AD_DIR/{ad_id}` 폴더를 미리 만들지 않습니다. `scene_ad.py`의 `make_scene_ad`(2700줄 `if folder.exists(): raise FileExistsError`, 3637줄 `result.rename(folder)`)가 대상 폴더가 이미 있으면 실패하기 때문입니다. 서빙은 업로드 사진과 `fields.json`을 `API_AD_DIR/.tmp/{ad_id}.png`·`{ad_id}.fields.json`에 저장해 넘기고, 생성 CLI는 **같은 디스크 아래 정해진 이름 `API_AD_DIR/.tmp/{ad_id}.staging`**을 스테이징 폴더로 사용해 `input.png` 복사본과 결과물을 모두 모은 뒤 최종 `API_AD_DIR/{ad_id}`로 한 번에 `rename`합니다(같은 디스크라야 `rename`이 원자적이며, 취소·타임아웃으로 CLI가 강제 종료돼도 서버가 정해진 이름으로 바로 찾아 지울 수 있고 `GET /ads`에 미완성 폴더가 노출되지 않습니다).
 
 #### (2) 출력 폴더 필수 파일과 `layout.json` 계약
 
@@ -185,7 +185,7 @@ python -m models.generative_ai.ad_layers.generate \
 
 - **GPU 메모리 격리:** L4(23GB)에 서빙 상주 모델(약 10GB)과 광고 생성 모델(Qwen 등)을 함께 올릴 수 없으므로, 서빙은 광고 생성 서브프로세스를 반드시 **`Popen` + `gpu_released()`** 컨텍스트 안에서 실행합니다(`serving/api.py` 124~142줄 `[PR #74 기준]`). 종료 후 상주 모델 복구에 약 50초가 듭니다.
 - **속도·품질 기본 프리셋:** 웹 대기 시간을 고려해 초기 생성의 기본 해상도(`1024x1024`), 생성 스텝 수, 자동 재시도 상한을 `models/generative_ai/ad_layers/settings.toml`에 고정하고 VM 실측 소요 시간을 기록합니다.
-- **타임아웃:** 초안 `AD_CREATE_TIMEOUT = 1200`초(20분, PR #74 `EDIT_TIMEOUT = 1200`초와 동일). VM 실측 후 조정합니다.
+- **타임아웃:** `AD_CREATE_TIMEOUT = 600`초(10분, 단일 워커를 공유하므로 20분이면 다른 작업이 모두 멈추는 문제를 막기 위해 서빙 담당 제안 반영; 참고: 후수정 `EDIT_TIMEOUT`은 PR #74 기준 1200초). VM 실측 후 필요 시 조정합니다.
 
 #### (5) VM 환경 자산 및 환경변수 주의사항
 
@@ -291,6 +291,7 @@ python -m models.generative_ai.ad_layers.generate \
   - `compose`: `"광고를 마무리하는 중입니다"`
 - **디스크 복구 및 버전 동기화 규칙:**
   - 메모리에 작업 기록이 없더라도(서버 재시작 후 포함) `API_AD_DIR/{ad_id}/layout.json`이 디스크에 있으면 `404` 대신 `status: "ready"`로 복구 응답합니다. 디스크에도 없으면 `404` (`"없는 광고입니다."`).
+  - **생성 중(`queued`/`running`)이던 광고는 아직 최종 폴더가 없으므로 서버 재시작 후 `404` (`"없는 광고입니다."`)**가 됩니다. 서버는 시작(`lifespan`) 시 `API_AD_DIR/.tmp/`를 비워 중단된 임시 파일과 `.staging` 잔여 폴더를 정리합니다.
   - 메모리에 기록이 남아 있더라도 `status === "ready"`이면 `current`, `image_url`, `fields`는 메모리 초기값이 아니라 항상 디스크의 `load_history(folder)["current"]`와 해당 활성 버전 `layout.json`에서 실시간으로 읽습니다.
 
 ##### `POST /ads/{ad_id}/cancel` — 최초 광고 생성 취소 (1차 MVP 포함)
@@ -306,7 +307,7 @@ python -m models.generative_ai.ad_layers.generate \
 | 부를 때 상태 | 서버 동작 | 즉시 돌려주는 `status` | 최종 `GET /ads/{ad_id}` 상태 |
 | --- | --- | --- | --- |
 | `queued` | 대기열(`waiting`)에서 즉시 제외(`skip` 표시)하고 임시 사진 정리 | `"cancelled"` | `status: "cancelled"`, `message: "광고 만들기를 그만두었습니다."` |
-| `running` | 실행 중인 생성 서브프로세스(`Popen`)에 종료 요청. 프로세스 종료 + `gpu_released()` 상주 모델 복구(약 50초) 후 완료 | `"running"` | 복구 종료 후 `status: "cancelled"`, `message: "광고 만들기를 그만두었습니다."` |
+| `running` | 실행 중인 생성 서브프로세스(`Popen`)에 종료 요청 후 `API_AD_DIR/.tmp/{ad_id}.staging` 및 임시 파일 정리. 프로세스 종료 + `gpu_released()` 상주 모델 복구(약 50초) 후 완료 | `"running"` | 복구 종료 후 `status: "cancelled"`, `message: "광고 만들기를 그만두었습니다."` |
 | `ready` / `failed` / `cancelled` | 거부 | `409` (`"이미 끝난 작업입니다."`) | 변경 없음 |
 | 없는 `ad_id` | 거부 | `404` (`"없는 광고입니다."`) | — |
 
@@ -527,7 +528,7 @@ python -m models.generative_ai.ad_layers.generate \
 
 | HTTP 코드 | 발생 상황 | `detail` 예시 | 화면 복구 동작 |
 | --- | --- | --- | --- |
-| `404` | 없는 `ad_id`, 없는 버전 이미지(`GET .../versions/{version}/ad.png`), 서버 재시작으로 메모리 `plans` 소실 | `"없는 광고입니다."`<br>`"없는 버전입니다."`<br>`"없는 수정 계획입니다."` | `plan_id` `404`면 `GET /ads/{ad_id}/versions`로 최신 광고를 유지한 채 `"수정 요청을 다시 입력해 주세요"` 안내 |
+| `404` | 없는 `ad_id`, 생성 중(`queued`/`running`)이던 광고가 서버 재시작으로 소실, 없는 버전 이미지(`GET .../versions/{version}/ad.png`), 서버 재시작으로 메모리 `plans` 소실 | `"없는 광고입니다."`<br>`"없는 버전입니다."`<br>`"없는 수정 계획입니다."` | 생성 폴링 중 `404`면 `"서버가 다시 켜져 작업을 찾을 수 없습니다. 다시 시도해 주세요"` 안내, `plan_id` `404`면 `GET /ads/{ad_id}/versions`로 최신 광고를 유지한 채 `"수정 요청을 다시 입력해 주세요"` 안내 |
 | `409` | `clarify`가 없는데 `/answer` 호출 | `"답할 질문이 없습니다."` | 현재 계획 상태 기준으로 확인 단계 재렌더링 |
 | `409` | `clarify` 미답변 상태에서 `/apply` 호출 | `"되물은 질문에 먼저 답해 주세요."` | 되물음 선택 영역으로 스크롤/강조 |
 | `409` | `steps`가 비어 있는 계획 `/apply` 호출 | `"고칠 내용을 찾지 못했습니다. 다시 적어 주세요."` | 수정 입력창으로 복귀해 다시 적도록 안내 |
@@ -591,8 +592,8 @@ python -m models.generative_ai.ad_layers.generate \
 | **3** | **`GET /ads` 목록 API 포함 여부** | **1차(MVP) 포함.** 완성 폴더만 `edits/history.json` 포함 최신순 반환 | 1차 제외, `localStorage`에 마지막 `ad_id`만 저장 | 서빙 · 화면 | [ ] 대기 |
 | **4** | **취소(`/cancel`)·인스타 게시(`/publish`) 범위** | **1차(MVP)에 최초 생성 취소(`POST /ads/{ad_id}/cancel`)와 이미지 내려받기 포함.** 후수정 실행 중 취소(`/edit/{plan_id}/cancel`, `Popen` 전환 필요)와 인스타 게시(`/publish`)는 2차 | 1차에 후수정 취소와 `POST /ads/{ad_id}/publish`까지 모두 포함 | 서빙 · 화면 | [x] 1차 생성 취소 포함 확정 (2차 항목 확인) |
 | **5** | **단일 워커 대기열 및 예상 시간 안내 기준** | `queue_position > 0`이면 `"순서를 기다리는 중입니다 (앞에 N개)"`, `0`이면 `"순서를 기다리는 중입니다"`. 예상 시간은 최초 생성 3분 / `NO_GPU`(`text`·`image_tone`) 10초 / 사진 수정 2~3분 상수 적용 | 별도 안내 없이 단순 로딩 스피너만 표시 | 서빙 · 화면 | [ ] 대기 |
-| **6** | **원본 `input.png` 보관 방식 및 문서 정리** | 서빙은 임시 경로(`.tmp/{ad_id}.png`)로 전달, 생성 CLI가 스테이징 폴더에 `input.png`까지 모아 원자적 `rename`(충돌 방지). `docs/api-spec.md` 323줄 및 PR #74 `test_api.py` 1004줄의 옛 `input.png` 필수 문구 정리 | `input.png` 저장하지 않고 옛 문구만 삭제 | 모델 · 서빙 | [ ] 대기 |
-| **7** | **서버 재시작 복구 기준** | `plans`(진행 전 계획)는 메모리 유지(재시작 시 `404` → 화면이 최신 광고 유지 후 재입력 유도). 완성 광고(`layout.json`, `created` 포함)와 이력(`edits/history.json`)은 디스크 영속이므로 재시작 후에도 `GET /ads`·`GET /ads/{ad_id}`·`GET /ads/{ad_id}/versions`로 복구 보장 | `plans`까지 JSON 파일로 디스크 영속화 | 서빙 · 화면 | [ ] 대기 |
+| **6** | **원본 `input.png` 보관 방식 및 문서 정리** | 서빙은 임시 경로(`.tmp/{ad_id}.png`)로 전달, 생성 CLI가 **같은 디스크 아래 고정 스테이징 폴더(`API_AD_DIR/.tmp/{ad_id}.staging`)**에 `input.png`까지 모아 원자적 `rename`(충돌 방지 및 취소 시 서버 정리 가능). `docs/api-spec.md` 323줄 및 PR #74 `test_api.py` 1004줄의 옛 `input.png` 필수 문구 정리 | `input.png` 저장하지 않고 옛 문구만 삭제 | 모델 · 서빙 | [x] 서빙 OK (고정 스테이징 경로 반영) |
+| **7** | **서버 재시작 복구 기준** | `plans`(진행 전 계획)와 **생성 중(`queued`/`running`)이던 광고**는 재시작 후 `404`(서버 켤 때 `API_AD_DIR/.tmp/` 비우기). 완성 광고(`layout.json`, `created` 포함)와 이력(`edits/history.json`)은 디스크 영속이므로 재시작 후에도 `GET /ads`·`GET /ads/{ad_id}`·`GET /ads/{ad_id}/versions`로 복구 보장 | `plans`까지 JSON 파일로 디스크 영속화 | 서빙 · 화면 | [x] 서빙 OK (`.tmp/` 비우기·생성 중 `404` 반영) |
 | **8** | **통합 작업 순서** | ① 본 계약 확정(안건 1~7) → ② 3역할 병렬 개발(모델: 단일 CLI+검증 / 서빙: `/ads` 4종+VM 패키지 / 화면: 본 문서 예시 기반 `sampleServer.js` 선구현) → ③ PR #74 머지 후 VM 실서버 E2E 완주 | 모델 CLI 완료 후 서빙, 서빙 완료 후 화면 순차 진행 | 모델 · 서빙 · 화면 | [ ] 대기 |
 
 ---
@@ -602,14 +603,14 @@ python -m models.generative_ai.ad_layers.generate \
 ### 5-1. 역할별 완료 기준
 
 - **생성형 모델 담당**
-  - [ ] `scene_ad.py` 직하위 출력 구조 기반 단일 생성 CLI 1개로 임시 경로 사진 + `fields.json`을 받아 `API_AD_DIR/{ad_id}/`로 원자적 `rename` 완료한다(`input.png` 포함).
+  - [ ] `scene_ad.py` 직하위 출력 구조 기반 단일 생성 CLI 1개로 임시 경로 사진 + `fields.json`을 받아 같은 디스크 아래 고정 스테이징 폴더(`API_AD_DIR/.tmp/{ad_id}.staging`)에서 생성 뒤 `API_AD_DIR/{ad_id}/`로 원자적 `rename` 완료한다(`input.png` 포함).
   - [ ] 생성 결과에 `layout.json`(필수 키·`created` 포함), `ad.png`, `background.png`, `artwork`(`scene.png`), 비어 있지 않은 `foreground.png`, `text_*.png`가 모두 있는지 자동 검증 테스트가 통과한다.
   - [ ] 사용자용 실패만 `실패: <한국어 이유>` + 종료코드 `2`로 내보내고(내부 `ValueError` 직접 노출 방지), `die_with_parent()`가 적용되어 있다.
   - [ ] 기본 프리셋(`settings.toml`)으로 VM에서 생성 1회 소요 시간과 최대 VRAM을 측정해 UI 예상 시간 상수에 반영한다.
   - [ ] VM 실제 LoRA 폴더(`/data/models/lora` vs `/data/models/loras`)를 통일해 `style-project.safetensors`(해시 일치), 한글 폰트(설정 10종 / 파일 9개), `playwright` Chromium 동작을 확인한다.
 - **서빙 담당**
   - [ ] `POST /ads`, `GET /ads/{ad_id}`, `POST /ads/{ad_id}/cancel`, (합의 시) `GET /ads`가 구현되고 `docs/api-spec.md` 및 `serving/tests/test_api.py`에 반영된다.
-  - [ ] `POST /ads`는 임시 경로(`.tmp/`)로 전달해 원자적 `rename`과 충돌하지 않으며, 생성 서브프로세스가 `Popen` + `gpu_released()` 안에서 돌고 취소·종료 후 기존 모델이 정상 복구된다.
+  - [ ] `POST /ads`는 임시 경로(`.tmp/`)로 전달하고 서버 시작 시 `API_AD_DIR/.tmp/`를 비우며, 생성 서브프로세스가 `Popen` + `gpu_released()` 안에서 돌고(`AD_CREATE_TIMEOUT = 600`초) 취소·타임아웃 종료 시 `.tmp/{ad_id}.staging` 정리 및 기존 모델 복구가 정상 동작한다.
   - [ ] `GET /ads/{ad_id}`와 `GET /ads`가 `ready` 시 디스크의 `load_history()`·현재 활성 버전 `layout.json`을 실시간으로 읽어 서버 재시작·`text_rewrite`·`revert` 이후에도 상태가 일치한다.
   - [ ] 같은 `ad_id` 동시 `apply` `409` 가드, `/edit`·`/answer` OpenAI 오류 한국어 래핑, `--no-models` 시 `POST /ads` `409` 처리, `docs/api-spec.md` 323줄 문구 정리가 완료된다.
   - [ ] VM 공용 `/data/venv`에 `kiwipiepy==0.25.1`, `fonttools`, `playwright`(+ Chromium)가 설치되고, `serving/README.md` 실행 명령에 `USAGE_EXAMPLES_LORA_DIR`과 `API_AD_DIR`이 반영된다.
