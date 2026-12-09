@@ -18,7 +18,7 @@ export default function StoreSetup({ store, onSave }) {
   }
 
   // 결과에서 고른 소개글을 한 줄 소개로 저장한다. 입력 칸에도 같은 글을 넣어 두어야 돌아왔을 때 예전 글로 덮어쓰지 않는다
-  function useBio(text) {
+  function applyBio(text) {
     onSave({ ...store, bio: text })
     setBio(text)
   }
@@ -27,7 +27,7 @@ export default function StoreSetup({ store, onSave }) {
     return (
       <section className="page">
         <Stepper steps={['입력', '결과']} current={1} />
-        <ProfileResultStep store={store} onSave={onSave} onUseBio={useBio} onBack={() => setStep('input')} />
+        <ProfileResultStep store={store} onSave={onSave} onUseBio={applyBio} onBack={() => setStep('input')} />
       </section>
     )
   }
@@ -94,7 +94,8 @@ export default function StoreSetup({ store, onSave }) {
           </span>
           <div className="row">
             <button type="submit" className="primary" disabled={!canSave}>저장</button>
-            <button type="button" className="secondary" disabled={!canNext} onClick={() => setStep('result')}>다음</button>
+            {/* 저장을 마치면 다음에 할 일이 "다음"이므로 그때만 눈에 띄는 버튼으로 바꾼다 */}
+            <button type="button" className={canNext ? 'primary' : 'secondary'} disabled={!canNext} onClick={() => setStep('result')}>다음</button>
           </div>
         </div>
       </form>
