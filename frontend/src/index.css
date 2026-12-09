@@ -1496,3 +1496,47 @@ input[aria-invalid='true'] {
 .ad-studio > .hint {
   margin: 0 0 12px;
 }
+
+/* ---------- 손가락으로 누르기 쉽게 (AD-99) ---------- */
+/* 휴대폰 폭이거나 손가락으로 누르는 화면에서만, 글자처럼 생긴 작은 버튼의 누르는 영역을 높이 44로 키운다.
+   안쪽 여백을 늘린 만큼 바깥 여백을 빼서, 눈에 보이는 모양과 주변 배치는 그대로다. */
+@media (max-width: 600px), (pointer: coarse) {
+  .m-topbar .m-disconnect {
+    margin: -12px 0;
+    padding: 12px 0;
+  }
+
+  .angle-toggle {
+    margin: -12px 0;
+    padding: 12px 0;
+  }
+
+  .drop-preview .link,
+  .angle .link {
+    margin: -10px -4px;
+    padding: 10px 4px;
+  }
+}
+
+/* 아주 좁은 화면(폭 330 이하, 예: 접은 폴더블)에서는 단계 표시의 사이 선을 줄여 화면이 옆으로 밀리지 않게 한다 */
+@media (max-width: 330px) {
+  .stepper {
+    gap: 8px;
+  }
+
+  .step + .step::before {
+    width: 16px;
+    margin-right: 2px;
+  }
+}
+
+/* 좁은 화면에서 올린 사진이 점선 칸 밖으로 나가지 않게, 칸 너비에 맞춰 줄인다 */
+@media (max-width: 600px) {
+  .drop-preview {
+    max-width: 100%;
+  }
+
+  .drop-preview img {
+    max-width: min(240px, 100%);
+  }
+}
