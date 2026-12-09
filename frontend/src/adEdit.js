@@ -13,8 +13,8 @@ export const SERVER_RESTARTED = '서버가 다시 켜져 작업을 찾을 수 �
 export const PLAN_LOST = '수정 요청을 다시 입력해 주세요.'
 
 // 예상 시간 (계약 2장. VM에서 재 보고 바꾼다)
-export const CREATE_ESTIMATE = '보통 3분쯤 걸려요.'
-export const FAST_ESTIMATE = '10초쯤 걸려요.'
+export const CREATE_ESTIMATE = '보통 6분쯤 걸려요.'
+export const FAST_ESTIMATE = '30초쯤 걸려요.'
 export const SLOW_ESTIMATE = '사진을 고치는 수정이라 2~3분쯤 걸려요.'
 
 // 만드는 중 단계별 문장 (계약 3-2 GET /ads/{ad_id})
