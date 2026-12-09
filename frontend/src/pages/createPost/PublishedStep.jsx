@@ -17,6 +17,8 @@ export default function PublishedStep({ storeName, storeBio, feed, published, on
       <div className="card done-banner" role="status">
         <strong>✓ 인스타그램에 게시글 {count}개를 올렸습니다{USE_SAMPLE ? ' (예시)' : ''}</strong>
         <span>아래는 손님이 가게 프로필에 들어왔을 때 보게 될 모습입니다. 내 피드에는 2개 모두 저장했습니다.</span>
+        {/* 이 화면에서는 올린 글을 고칠 수 없어서, 고치는 곳을 알려 준다 (AD-80) */}
+        <span>게시한 글은 인스타그램에서 고칠 수 있어요.</span>
       </div>
       {usage && !usage.ok && (
         <p className={usage.skipped ? 'hint' : 'error'}>{usage.skipped ? usage.message : `활용 예시는 올리지 못했습니다. ${usage.message}`}</p>
