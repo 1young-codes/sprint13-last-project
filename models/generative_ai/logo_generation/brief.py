@@ -93,7 +93,8 @@ def compile_positive_prompt(brief: dict, owner_input: dict, settings: dict) -> s
         parts.append("Pure icon symbol only, strictly no text, no letters, no numbers.")
     else:
         exact = owner_input["store_name"]
-        parts.append(f'Include the exact lettering "{exact}" cleanly integrated into the logo with legible typography.')
+        parts.append(f'Include the exact lettering "{exact}" cleanly integrated into the logo with legible typography. '
+                     f'Strictly no extra subtitle, tagline, slogan, or additional words beyond "{exact}".')
     background = "white (#FFFFFF)" if polarity == "white" else "black (#000000)"
     parts.append(f"Centered single isolated flat 2D logo mark on a completely flat pure solid {background} "
                  "background, generous even margin on all sides, crisp vector-like edges, no mockup, "

@@ -55,10 +55,11 @@ cfg = 4.0
 
 [cutout]
 corner_patch_ratio = 0.06
-bg_distance_threshold = 22.0
+bg_distance_threshold = 14.0
 fg_distance_threshold = 72.0
-hole_bg_threshold = 18.0
+hole_bg_threshold = 10.0
 min_hole_area_px = 16
+edge_radius_px = 4
 padding_ratio = 0.10
 canvas_size = 1024
 birefnet_protect_threshold = 0.75

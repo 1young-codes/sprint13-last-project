@@ -43,11 +43,19 @@ def extract_logo_alpha(image: Image.Image, *, polarity: str | None = None,
     labels, _ = ndimage.label(distance <= low)
     border_labels = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
     exterior = np.isin(labels, border_labels[border_labels != 0])
-    # 외곽은 마스크와 관계없이 지우고 내부는 보호 마스크가 없는 순수 배경색만 구멍으로 봅니다.
+    # 외곽은 마스크와 관계없이 지우고 내부는 보호 마스크가 없는 순수 배경색 구멍만 지웁니다.
+    # 내부에 눈·입·글자 같은 전경 섬(island)을 품은 영역은 캐릭터 얼굴·스티커 바탕이므로 구멍으로 지우지 않습니다.
     holes, count = ndimage.label((distance <= config["hole_bg_threshold"]) & ~exterior & ~protected)
     areas = np.bincount(holes.ravel(), minlength=count + 1)
     remove_hole = areas >= config["min_hole_area_px"]
     remove_hole[0] = False
+    for index, bounds in enumerate(ndimage.find_objects(holes), start=1):
+        if not remove_hole[index] or bounds is None:
+            continue
+        region = holes[bounds] == index
+        islands = ndimage.binary_fill_holes(region) & ~region
+        if int(islands.sum()) >= config["min_hole_area_px"]:
+            remove_hole[index] = False
     removed = exterior | remove_hole[holes]
     transition = np.clip((distance - low) / (high - low), 0, 1)
     solid = distance >= high
@@ -57,11 +65,26 @@ def extract_logo_alpha(image: Image.Image, *, polarity: str | None = None,
         direction = rgb[tuple(indices)] - background
         denominator = np.sum(direction * direction, axis=2)
         transition = np.clip(np.sum((rgb - background) * direction, axis=2) / np.maximum(denominator, 1), 0, 1)
-    # 작은 닫힌 배경색 영역은 글자의 점이나 장식일 수 있으므로 보존합니다.
-    alpha = np.where(distance <= low, 1.0, transition)
+    # 반투명 경계 전환과 배경색 역산은 제거된 배경과 맞닿은 좁은 테두리(edge_radius_px)에만 적용합니다.
+    # 로고 내부의 아이보리·파스텔 면은 완전히 불투명하게 보존합니다.
+    edge_radius = int(config.get("edge_radius_px", 4))
+    near_removed = ndimage.binary_dilation(removed, iterations=edge_radius) if edge_radius > 0 else np.zeros_like(removed)
+    edge = near_removed & ~removed & ~protected & (distance > low) & (distance < high)
+    alpha = np.ones(distance.shape, dtype=np.float32)
     alpha[removed] = 0
+    alpha[edge] = transition[edge]
     alpha[protected & ~exterior] = 1
-    edge = (distance > low) & (distance < high) & ~protected & ~removed
+    # 배경 한가운데 남은 미세 잡음 점(색차가 약하고 면적이 작은 고립 조각)을 정리해 정규화 경계가 틀어지지 않게 합니다.
+    specks, speck_count = ndimage.label((alpha > 8 / 255) & ~protected)
+    if speck_count > 1:
+        speck_areas = np.bincount(specks.ravel(), minlength=speck_count + 1)
+        for index, bounds in enumerate(ndimage.find_objects(specks), start=1):
+            if bounds is None or speck_areas[index] >= config["min_hole_area_px"]:
+                continue
+            piece = specks[bounds] == index
+            if float(distance[bounds][piece].mean()) < high:
+                alpha[bounds][piece] = 0
+                edge[bounds][piece] = False
     restored = rgb.copy()
     a = alpha[..., None]
     restored[edge] = ((rgb - (1 - a) * background) / np.maximum(a, .08))[edge].clip(0, 255)

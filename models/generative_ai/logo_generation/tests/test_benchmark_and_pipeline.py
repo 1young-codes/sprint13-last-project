@@ -167,11 +167,12 @@ def test_evaluation_is_blind_validated_and_resumable(tmp_path, monkeypatch):
             assert "qwen" not in text.lower() and "moss" not in text.lower()
             assert kwargs["model"] == "gpt-6-luna"
             return json.dumps({"candidates": {label: {"industry_fit": 4, "simplicity": 5, "clean_background": 4,
-                "text_accuracy": 3, "cutout_quality": 4, "comment_ko": "깔끔하고 간결합니다"} for label in "AB"}})
+                "text_accuracy": 3, "no_extra_text": 5, "cutout_quality": 4, "comment_ko": "깔끔하고 간결합니다"} for label in "AB"}})
 
     ai = Judge()
     result = evaluate_pairs(ai, data, tmp_path, ("qwen", "moss"))
     assert ai.calls == 2 and result["model_means"]["qwen"]["industry_fit"] == 4
+    assert result["model_means"]["qwen"]["no_extra_text"] == 5
     evaluate_pairs(ai, data, tmp_path, ("qwen", "moss"))
     assert ai.calls == 2
 

@@ -20,7 +20,7 @@ HTML_PREVIEWS = (("raw.png", "Original", "logo"), ("checker.png", "Transparency"
                  ("on_dark.png", "Dark background", "logo"),
                  ("avatar_64_light.png", "64px profile (light)", "avatar"),
                  ("avatar_64_dark.png", "64px profile (dark)", "avatar"))
-SCORES = ("industry_fit", "simplicity", "clean_background", "text_accuracy", "cutout_quality")
+SCORES = ("industry_fit", "simplicity", "clean_background", "text_accuracy", "no_extra_text", "cutout_quality")
 
 
 def _load_avatar_pair(directory: Path) -> list[tuple[str, Image.Image]]:

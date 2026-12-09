@@ -99,3 +99,24 @@ def test_background_estimation_process_and_bad_hint(tmp_path):
     for hint in (np.ones((4, 4)), np.full((128, 128), np.nan), np.full((128, 128), 2.0)):
         with pytest.raises(ValueError):
             extract_logo_alpha(donut(), mask_hint=hint)
+
+
+def test_interior_pastel_and_character_face_stay_opaque_while_true_hole_is_removed():
+    image = Image.new("RGB", (160, 160), "white")
+    draw = ImageDraw.Draw(image)
+    # 1. 연한 아이보리(배경과 색차 ~32)로 채워진 캐릭터 얼굴: 경계 밖 내부이므로 완전 불투명해야 합니다.
+    draw.ellipse((16, 16, 76, 76), fill=(248, 240, 224), outline=(40, 80, 40), width=5)
+    # 2. 순백 얼굴 안에 눈/입 섬이 있는 캐릭터: 전경 섬을 품고 있으므로 구멍으로 지우면 안 됩니다.
+    draw.ellipse((84, 16, 144, 76), fill="white", outline=(40, 80, 40), width=5)
+    draw.ellipse((100, 38, 108, 46), fill=(40, 40, 40))
+    draw.ellipse((120, 38, 128, 46), fill=(40, 40, 40))
+    # 3. 내부 섬이 없는 진짜 글자 'O' 구멍: 투명하게 뚫려야 합니다.
+    draw.ellipse((50, 92, 110, 152), fill="white", outline=(40, 40, 40), width=8)
+    # 4. 배경 한가운데 약한 2x2 압축 잡음 점: 정규화 bbox를 망치지 않도록 제거돼야 합니다.
+    draw.rectangle((4, 4, 5, 5), fill=(242, 242, 242))
+    rgba, _ = extract_logo_alpha(image)
+    assert rgba.getpixel((46, 46)) == (248, 240, 224, 255)
+    assert rgba.getpixel((114, 56)) == (255, 255, 255, 255)
+    assert rgba.getpixel((80, 122))[3] == 0
+    assert rgba.getpixel((4, 4))[3] == 0
+    assert rgba.getpixel((0, 0))[3] == 0

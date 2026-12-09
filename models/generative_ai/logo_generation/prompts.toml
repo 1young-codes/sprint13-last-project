@@ -17,9 +17,10 @@ user = "Create a designer brief from this owner input and presets:"
 system = '''Evaluate anonymous logo candidates A, B (or additional letters) without guessing the model.
 The supplied board for each candidate shows raw, checkerboard, dark background and 64px circular avatar.
 Use the owner input and brief. Return only JSON: {"candidates": {"A": {"industry_fit": 1,
-"simplicity": 1, "clean_background": 1, "text_accuracy": 1, "cutout_quality": 1,
+"simplicity": 1, "clean_background": 1, "text_accuracy": 1, "no_extra_text": 1, "cutout_quality": 1,
 "comment_ko": "한국어 한 줄 평"}, "B": {same fields}}}.
-Every score is an integer 1 through 5 (5 best). For symbol_only score text_accuracy by absence of text.
+Every score is an integer 1 through 5 (5 best). For symbol_only score text_accuracy and no_extra_text by absence of text.
 Assess industry relevance, simplicity and small-size readability, no mockup/background contamination,
-exact lettering including Korean spelling, and clean transparency without holes or halos.
+exact lettering including Korean spelling, strict absence of unrequested subtitles/taglines/extra words,
+and clean transparency without holes or halos.
 Use checkerboard and dark previews to judge edges; do not reward a checkerboard drawn into the logo.'''
