@@ -1,6 +1,8 @@
 """포스터의 구도를 먼저 정하고 그림과 글자를 별도 레이어로 만듭니다."""
 
 import argparse
+from collections.abc import Callable
+from datetime import datetime
 import itertools
 import json
 import re
@@ -15,7 +17,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 from .art_direction import ANGLES, LIGHTING, SHOT_SCALES, THEMES, plan_art_direction
 from .creative_brief import LAYOUT_ROLES, MAX_HEADLINE_LENGTH, TEXT_ROLES, ask_stage, plan_copy, required_text, validate_boxes
-from .layers import compose, cutout_product, load_layout, load_settings, paste_region, save_layout, to_float
+from .layers import UserFacingError, compose, cutout_product, load_layout, load_settings, paste_region, save_layout, to_float
 from .staging import on_gray, padded_box, source_parts, stage_group, stage_subject
 from .text_render import fitted_text_sizes, minimum_font_size, render_texts
 from .type_contrast import ink_background, legible_tone, readable_headline_colors, readable_offer_colors, readable_text_colors
@@ -1656,7 +1658,7 @@ def find_foreground(scene, mask_model, threshold):
 
     foreground = product_mask(mask_model, to_float(scene)) > threshold
     if not foreground.any():
-        raise ValueError("생성한 사진에서 제품을 찾지 못했습니다")
+        raise UserFacingError("생성한 사진에서 제품을 찾지 못했습니다")
     return foreground
 
 
@@ -2676,13 +2678,18 @@ def preview_artwork(photo, artwork, canvas_size, design):
 
 
 @contextmanager
-def staging_folder(folder, keep_failed):
+def staging_folder(folder, keep_failed, staging_dir: Path | None = None):
     """완성되면 folder로 옮길 작업 폴더. keep_failed면 실패한 작업을 <이름>_failed로 남겨 원인을 볼 수 있게 합니다."""
-    staging = Path(mkdtemp(dir=folder.parent))
+    if staging_dir is not None:
+        staging = Path(staging_dir)
+        rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True, exist_ok=True)
+    else:
+        staging = Path(mkdtemp(dir=folder.parent))
     try:
         yield staging
     except BaseException:
-        if keep_failed:
+        if keep_failed and staging.exists():
             failed = folder.with_name(folder.name + "_failed")
             rmtree(failed, ignore_errors=True)
             staging.rename(failed)
@@ -2693,7 +2700,9 @@ def staging_folder(folder, keep_failed):
 
 def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview=False, proposal=None, previous=None,
                   rejected=None, feedback=None, scene_issue=None, start_direction=None, viewpoint=None,
-                  campaign_intent=None, format_rebuild=None, keep_failed=False, canvas_size=None):
+                  campaign_intent=None, format_rebuild=None, keep_failed=False, canvas_size=None,
+                  staging_dir: Path | None = None, on_stage: Callable[[str], None] | None = None,
+                  before_rename: Callable[[Path, dict], None] | None = None):
     """canvas_size: 첫 시안의 (가로, 세로). 없으면 설정의 캔버스 크기. 고친 시안은 기준 시안의 크기를 그대로 씁니다."""
     from ..photo_retouch.product_mask import product_mask
 
@@ -2717,6 +2726,8 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
     kept = prior or proposal
     if kept and kept["fields"] != fields:
         raise ValueError("시안의 상품 정보가 현재 입력과 다릅니다")
+    if on_stage is not None:
+        on_stage("brief")
     brief = kept["brief"] if kept else plan_copy(ai, photo, fields, idea, start_direction=start_direction)
     copy = {"headline": brief["headline"], "product_name": fields["product_name"],
             "price": f"{fields['price_krw']:,}원"}
@@ -2864,7 +2875,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
         design_input["art_direction_plan"] = art_plan | {"layout_guide": THEMES[art_plan["theme"]]["layout"]}
 
     folder.parent.mkdir(parents=True, exist_ok=True)
-    with staging_folder(folder, keep_failed) as staging:
+    with staging_folder(folder, keep_failed, staging_dir=staging_dir) as staging:
         result = Path(staging)
         design_task = (DESIGN + "\nUse the selected layout_guide and connect the chosen photo_device to one "
                        "clear reading path. Return a JSON design object.\n" + DESIGN_SCHEMA)
@@ -3108,6 +3119,8 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                       f"{left}%–{left + width}% across and {top}%–{top + height}% down, with no {companion['object']} "
                       "or substitute there or elsewhere in frame. A secondary object will be added in a separate edit. "
                       f"{prompt}")
+        if on_stage is not None:
+            on_stage("scene")
         if preview:
             if (result / artwork["file"]).is_file():
                 with Image.open(result / artwork["file"]) as planned:
@@ -3224,10 +3237,12 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                     # 소품 크기를 잡을 수 없으면(비빔밥 13차: 화면 폭 94%인 돌솥의 1.4배 반찬 줄) 광고를 버리지 않고,
                     # 이미 찍은 상품 사진을 소품 없이 검토하고 문구를 그 사진에 맞춥니다.
                     scene, companion, dropped_companion, reuse_scene = base_scene, None, True, True
-            # 세 번째 시도는 소품 삽입이 끝내 거절되어 소품 없이 다시 검토할 때만 씁니다.
-            for attempt in range(3):
-                if attempt == 2 and not reuse_scene and not room_reshoot and (patch_bounds is None or companion):
-                    break  # 소품을 포기한 뒤 계획한 부분 수정(비빔밥 21차)은 세 번째 시도에서 고치고 검토합니다
+            # 마지막 추가 시도는 소품 삽입이 끝내 거절되어 소품 없이 다시 검토할 때만 씁니다.
+            max_attempts = max(1, int(generation.get("max_attempts", 3)))
+            for attempt in range(max_attempts):
+                if (attempt >= 2 and attempt == max_attempts - 1 and not reuse_scene and not room_reshoot
+                        and (patch_bounds is None or companion)):
+                    break  # 소품을 포기한 뒤 계획한 부분 수정(비빔밥 21차)은 마지막 시도에서 고치고 검토합니다
                 fell_back = False
                 if companion:
                     rejected = scene if companion_feedback and scene is not None else None
@@ -3469,7 +3484,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                             if companion and not attempt:
                                 companion_feedback = finding["scene_patch_review"]
                                 continue
-                            if companion or attempt < 2:
+                            if companion or attempt < max_attempts - 1:
                                 # 소품 삽입이나 문구를 위한 부분 수정이 끝내 거절되면(비빔밥 11·15차: 반찬 그릇이 미니어처
                                 # 같음) 수정 전 사진으로 한 번 더 검토하고, 문구 조정 단계가 제목을 그 사진에 맞춥니다.
                                 scene, patch_bounds, secondary_object = original_scene, None, None
@@ -3510,7 +3525,7 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
                     continue
                 if companion and not finding["identity_matches"]:
                     raise ValueError(f"촬영한 사진의 상품이 원본과 다릅니다. {finding['identity_observation']}")
-                if attempt and not (room_reshoot and attempt == 1) and not patch_after_dropped_companion(
+                if (attempt or max_attempts == 1) and not (room_reshoot and attempt == 1) and not patch_after_dropped_companion(
                         finding, message, attempt, dropped_companion, cue_before_patch is not None):
                     if not finding["identity_matches"]:
                         raise ValueError(f"촬영한 사진의 상품이 원본과 다릅니다. {finding['identity_observation']}")
@@ -3608,6 +3623,8 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
             # 글자 크기·위치·색은 완성 사진의 빈 자리에서 서체 체계로 다시 계산합니다(typeset.py).
             from .typeset import apply_typeset
 
+            if on_stage is not None:
+                on_stage("typeset")
             layout = apply_typeset(layout | {"fields": fields, "design": answer}, result, ai)
         layout.update(fields=fields, brief=brief, design=answer, scene_prompt=prompt, preview=preview,
                       final_review_reason=final_review_reason)
@@ -3627,13 +3644,18 @@ def make_scene_ad(photo, fields, idea, models, folder, *, references=(), preview
             layout["composition_reason"] = composition_reason
         if preview:
             scene.save(result / "scene.png")
+        if on_stage is not None:
+            on_stage("compose")
         poster = compose(layout, result)
         poster.save(result / "ad.png")
         if revision_info:
             layout["revision"] = revision_info
         if viewpoint:
             layout["viewpoint"] = viewpoint
+        layout.setdefault("created", datetime.now().isoformat(timespec="seconds"))
         save_layout(layout, result)
+        if before_rename is not None:
+            before_rename(result, layout)
         result.rename(folder)
     return layout
 
