@@ -2,7 +2,6 @@ import PhotoDrop from '../../components/PhotoDrop.jsx'
 import AnglePicker from '../../components/AnglePicker.jsx'
 import UsageSuggestions from '../../components/UsageSuggestions.jsx'
 import { estimateMinutes } from '../../anglePresets.js'
-import { usageItems } from '../../postForm.js'
 
 // 게시글 만들기 ① 입력 (컴퓨터 화면 모양). 동작은 hooks/useCreatePost.js의 값을 그대로 받는다.
 //   post: useCreatePost()가 돌려준 값
@@ -23,6 +22,7 @@ export default function InputStep({ post }) {
     submitting,
     submitError,
     start,
+    usageCount, // 만들 활용 예시 사진 장수 (메모 1장 + 고른 추천마다 1장, 서버와 같은 기준)
   } = post
 
   return (
@@ -69,21 +69,21 @@ export default function InputStep({ post }) {
         </div>
       </div>
 
-      <label className="field-label" htmlFor="usageExample">활용 예시</label>
+      <label className="field-label" htmlFor="usageNote">활용 예시</label>
       <textarea
-        id="usageExample"
+        id="usageNote"
         rows={2}
         placeholder="예: 회로 먹거나, 소금구이, 맑은 탕으로 끓이기"
-        value={form.usageExample}
-        onChange={(event) => setField('usageExample', event.target.value)}
+        value={form.usageNote}
+        onChange={(event) => setField('usageNote', event.target.value)}
       />
       <UsageSuggestions
         suggestions={suggestions}
         suggesting={suggesting}
-        picked={usageItems(form.usageExample)}
+        picked={form.usageSelections}
         onPick={pickSuggestion}
       />
-      <p className="hint">손님이 이 상품을 어떻게 먹거나 쓰면 좋은지 적어주세요. 활용 예시 게시글에 쓰입니다.</p>
+      <p className="hint">추천을 고르거나 활용 방법을 직접 적어주세요. 둘 다 입력하면 함께 반영됩니다.</p>
 
       <label className="field-label" htmlFor="notes">기타 <span className="optional">(선택)</span></label>
       <textarea
@@ -101,7 +101,7 @@ export default function InputStep({ post }) {
     <div className="footer">
       {/* 안 넣은 칸 안내는 빨간 글씨로 보인다 (12/9 재시연: 옅은 회색이라 눈에 잘 안 띄었다) */}
       <span className={canStart ? 'hint' : 'error'}>
-        {canStart ? `다음을 누르면 게시글을 만들기 시작합니다. 약 ${estimateMinutes(angles.length, { usageCount: usageItems(form.usageExample).length })}분 걸립니다.` : `아직 안 넣은 칸: ${missing.join(', ')}`}
+        {canStart ? `다음을 누르면 게시글을 만들기 시작합니다. 약 ${estimateMinutes(angles.length, { usageCount })}분 걸립니다.` : `아직 안 넣은 칸: ${missing.join(', ')}`}
       </span>
       <button type="button" className="primary" disabled={!canStart || submitting} onClick={start}>
         {submitting ? '보내는 중…' : '다음'}

@@ -12,6 +12,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import api  # noqa: E402
+from models.generative_ai.llm import product_captions  # noqa: E402
 
 FIELDS = {"product_name": "참도미", "unit": "1마리", "price_krw": "25000", "usage_example": "회, 구이"}
 
@@ -108,6 +109,42 @@ def test_caption_failure_keeps_photos(client, monkeypatch):
     assert body["status"] == "ready" and photo["image_url"] and photo["angle_images"][0]["image_url"]
     assert (photo["caption"], photo["hashtags"], photo["error"]) == ("", [], api.CAPTION_FAILED)
     assert (usage["caption"], usage["hashtags"], usage["error"]) == ("", [], api.CAPTION_FAILED)
+
+
+@pytest.mark.parametrize("retry_succeeds", [True, False], ids=["retry-recovers", "retry-fails"])
+def test_initial_caption_retries_once_after_missing_selection(client, monkeypatch, retry_succeeds):
+    missing = "늦은 아침 식사로 즐겨 보세요."
+    corrected = "브런치로 즐겨 보세요."
+    replies = iter([missing, corrected if retry_succeeds else missing])
+    selections = []
+    hashtag_calls = []
+
+    def respond(data, instructions, properties):
+        selections.append(data["usage_selections"])
+        return {"product_caption": "깜빠뉴입니다.", "usage_caption": next(replies)}
+
+    def hashtags(*args):
+        hashtag_calls.append(args)
+        return fake_hashtags(*args)
+
+    monkeypatch.setattr(api, "generate_product_captions", product_captions.generate_product_captions)
+    monkeypatch.setattr(product_captions, "_request_captions", respond)
+    monkeypatch.setattr(api, "generate_hashtags", hashtags)
+    response = post(client, {**FIELDS, "product_name": "깜빠뉴", "usage_selections": ["브런치"]})
+    assert response.status_code == 202
+    body = wait_done(client, response.json()["job_id"])
+    assert body["status"] == "ready"
+    assert selections == [["브런치"], ["브런치"]]
+    photo, usage = body["product_photo"], body["usage_example"]
+    assert photo["image_url"]
+    if retry_succeeds:
+        assert (photo["caption"], photo["error"]) == ("깜빠뉴입니다.\n1마리당 25,000원", None)
+        assert (usage["caption"], usage["error"]) == (corrected, None)
+        assert hashtag_calls == [("깜빠뉴", "브런치", photo["caption"], corrected)]
+    else:
+        for result in (photo, usage):
+            assert (result["caption"], result["hashtags"], result["error"]) == ("", [], api.CAPTION_FAILED)
+        assert hashtag_calls == []
 
 
 def test_empty_hashtags_is_not_an_error(client, monkeypatch):
@@ -642,6 +679,76 @@ def test_redo_unknown_job_is_404(client):
 
 def rewrite(client, job_id, **body):
     return client.post(f"/jobs/{job_id}/redo/caption", json=body)
+
+
+@pytest.mark.parametrize("sent_usage, extra, combined, details, photo_usages", [
+    ("회, 구이", {}, "회, 구이", {}, ["회", "구이"]),
+    ("도미구이", {"usage_selections": ["도미찜"]}, "도미찜",
+     {"usage_selections": ["도미찜"], "usage_note": ""}, ["도미찜"]),
+    (None, {"usage_selections": [" 회 ", "구이"]}, "회, 구이",
+     {"usage_selections": ["회", "구이"], "usage_note": ""}, ["회", "구이"]),
+    (None, {"usage_note": "버터를 바르거나, 에어프라이어에 5분 돌려도 됨"},
+     "버터를 바르거나, 에어프라이어에 5분 돌려도 됨",
+     {"usage_selections": [], "usage_note": "버터를 바르거나, 에어프라이어에 5분 돌려도 됨"},
+     ["버터를 바르거나, 에어프라이어에 5분 돌려도 됨"]),
+    ("샌드위치", {"usage_selections": [" 버터 토스트 "], "usage_note": " 그대로, 에어후라이기에 5분 돌려도 됨 "},
+     "그대로, 에어후라이기에 5분 돌려도 됨, 버터 토스트",
+     {"usage_selections": ["버터 토스트"], "usage_note": "그대로, 에어후라이기에 5분 돌려도 됨"},
+     ["그대로, 에어후라이기에 5분 돌려도 됨", "버터 토스트"]),
+], ids=["legacy", "single-selection", "multiple-selections", "note-only", "note-and-selection"])
+def test_job_passes_the_same_usage_to_images_and_captions(
+    client, monkeypatch, sent_usage, extra, combined, details, photo_usages
+):
+    generated, rewritten, image_inputs = [], [], []
+
+    def generate(**fields):
+        generated.append(fields)
+        return fake_captions(**fields)
+
+    def regenerate(**fields):
+        rewritten.append(fields)
+        return {"usage_caption": "새 활용 예시"}
+
+    def make_images(folder, usages, seed):
+        image_inputs.append((usages, seed))
+        return [Image.new("RGB", (32, 32)) for _ in usages]
+
+    monkeypatch.setattr(api, "generate_product_captions", generate)
+    monkeypatch.setattr(api, "rewrite_product_captions", regenerate)
+    monkeypatch.setattr(api, "make_usage_photo", make_images)
+    payload = {key: value for key, value in FIELDS.items() if key != "usage_example"}
+    if sent_usage is not None:
+        payload["usage_example"] = sent_usage
+    response = post(client, {**payload, **extra})
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+    initial = wait_done(client, job_id)
+    assert initial["status"] == "ready"
+    shots = initial["usage_example"]["usage_images"]
+    assert shots == [
+        {"usage": usage, "image_url": f"/jobs/{job_id}/files/usage_example_{i}.png", "error": None}
+        for i, usage in enumerate(photo_usages)
+    ]
+    assert initial["usage_example"]["image_url"] == shots[0]["image_url"]
+    assert rewrite(client, job_id, post="usage_example").status_code == 202
+    assert wait_done(client, job_id)["usage_example"]["caption"] == "새 활용 예시"
+    photo_response = redo(client, job_id, post="usage_example", usage=photo_usages[0])
+    assert photo_response.status_code == 202
+    updated = wait_done(client, job_id)["usage_example"]
+    assert updated["image_url"] == f"/jobs/{job_id}/files/usage_example_0_2.png"
+    assert updated["usage_images"] == [{**shots[0], "image_url": updated["image_url"]}, *shots[1:]]
+
+    assert image_inputs == [(photo_usages, 0), (photo_usages[:1], 1)]
+    expected = {"usage_example": combined, **details}
+    assert len(generated) == len(rewritten) == 1
+    for fields in (generated[0], rewritten[0]):
+        assert {k: v for k, v in fields.items() if k.startswith("usage_")} == expected
+
+
+def test_empty_explicit_usage_does_not_fall_back_to_conflicting_legacy_value(client):
+    response = post(client, {**FIELDS, "usage_note": ""})
+    assert response.status_code == 422
+    assert response.json()["detail"] == "활용 예시를 입력해 주세요."
 
 
 @pytest.fixture

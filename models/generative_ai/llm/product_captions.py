@@ -27,10 +27,15 @@ def generate_product_captions(
     price_krw: int,
     usage_example: str,
     notes: str = "",
+    *,
+    usage_selections: list[str] | None = None,
+    usage_note: str | None = None,
 ) -> dict[str, str]:
     """판매자가 입력한 상품 정보로 한국어 상품 소개와 활용 원고를 생성합니다."""
-    data = _product_data(product_name, unit, price_krw, usage_example, notes)
+    data = _product_data(product_name, unit, price_krw, usage_example, notes, usage_selections, usage_note)
     captions = _request_captions(data, PROMPT_PATH.read_text(encoding="utf-8"), CAPTION_PROPERTIES)
+    if "usage_selections" in data:
+        _validate_usage_selections(data["usage_selections"], captions["usage_caption"])
     price_line = _format_price_line(unit.strip(), price_krw)
     captions["product_caption"] = _append_price(captions["product_caption"], price_line)
     return captions
@@ -46,6 +51,8 @@ def rewrite_product_captions(
     target: str,
     revision_request: str = "",
     current_captions: dict[str, str] | None = None,
+    usage_selections: list[str] | None = None,
+    usage_note: str | None = None,
 ) -> dict[str, str]:
     """선택한 게시글의 문구만 다시 씁니다.
 
@@ -64,7 +71,7 @@ def rewrite_product_captions(
     ):
         raise ValueError("current_captions에는 기존 원고를 문자열로 넣어야 합니다.")
 
-    data = _product_data(product_name, unit, price_krw, usage_example, notes)
+    data = _product_data(product_name, unit, price_krw, usage_example, notes, usage_selections, usage_note)
     price_line = _format_price_line(unit.strip(), price_krw)
     drafts = {key: value.strip() for key, value in (current_captions or {}).items() if value.strip()}
     if "product_caption" in drafts:
@@ -85,14 +92,13 @@ def rewrite_product_captions(
     generated = _request_captions(data, instructions, properties)
     captions = {field: generated[field] for field in properties}
     if "usage_caption" in captions:
-        confirmed_uses = [
-            "".join(item.split())
-            for item in re.split(r"[,，、·]", data["usage_example"])
-            if item.strip()
-        ]
-        generated_use = "".join(captions["usage_caption"].split())
-        if not confirmed_uses or any(item not in generated_use for item in confirmed_uses):
-            raise ValueError("usage_caption에 확정한 활용 예시가 필요합니다.")
+        selections = data.get("usage_selections")
+        if selections is None:
+            # Older jobs contain only the combined string. Keep their existing check.
+            selections = [item for item in re.split(r"[,，、·]", data["usage_example"]) if item.strip()]
+            if not selections:
+                raise ValueError("usage_caption에 확정한 활용 예시가 필요합니다.")
+        _validate_usage_selections(selections, captions["usage_caption"])
     if "product_caption" in captions:
         body = _strip_trailing_price(captions["product_caption"], price_line)
         if not body.strip():
@@ -101,8 +107,23 @@ def rewrite_product_captions(
     return captions
 
 
+def _validate_usage_selections(selections: list[str], caption: str) -> None:
+    generated_use = "".join(caption.split())
+    for selection in selections:
+        # Older recommendation labels can join alternatives with a middle dot.
+        parts = ["".join(part.split()) for part in selection.split("·") if part.strip()]
+        if not parts or any(part not in generated_use for part in parts):
+            raise ValueError("usage_caption에 확정한 활용 예시가 필요합니다.")
+
+
 def _product_data(
-    product_name: str, unit: str, price_krw: int, usage_example: str, notes: str
+    product_name: str,
+    unit: str,
+    price_krw: int,
+    usage_example: str,
+    notes: str,
+    usage_selections: list[str] | None,
+    usage_note: str | None,
 ) -> dict:
     for field, value in (
         ("product_name", product_name),
@@ -116,13 +137,26 @@ def _product_data(
     if not isinstance(notes, str):
         raise ValueError("notes는 문자열이어야 합니다.")
 
-    return {
+    data = {
         "product_name": product_name.strip(),
         "unit": unit.strip(),
         "price_krw": price_krw,
         "usage_example": usage_example.strip(),
         "notes": notes.strip(),
     }
+    if usage_selections is not None or usage_note is not None:
+        if usage_selections is not None and (
+            not isinstance(usage_selections, list)
+            or any(not isinstance(item, str) or not item.strip() for item in usage_selections)
+        ):
+            raise ValueError("usage_selections에는 비어 있지 않은 문자열을 넣어야 합니다.")
+        if usage_note is not None and not isinstance(usage_note, str):
+            raise ValueError("usage_note는 문자열이어야 합니다.")
+        data["usage_selections"] = [item.strip() for item in usage_selections or []]
+        data["usage_note"] = (usage_note or "").strip()
+        if not data["usage_selections"] and not data["usage_note"]:
+            raise ValueError("선택한 활용 예시나 직접 입력한 메모가 필요합니다.")
+    return data
 
 
 def _format_price_line(unit: str, price_krw: int) -> str:

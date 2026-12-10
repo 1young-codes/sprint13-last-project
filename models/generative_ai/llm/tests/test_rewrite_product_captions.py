@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from openai import OpenAIError
 
-from models.generative_ai.llm.product_captions import rewrite_product_captions
+from models.generative_ai.llm.product_captions import generate_product_captions, rewrite_product_captions
 
 
 class RewriteProductCaptionsTest(unittest.TestCase):
@@ -174,6 +174,84 @@ class RewriteProductCaptionsTest(unittest.TestCase):
 
                     with self.assertRaisesRegex(ValueError, "확정한 활용 예시"):
                         rewrite_product_captions("도미", "kg", 25000, uses, target=target)
+
+    def test_generation_and_rewrite_keep_explicit_usage_types(self):
+        for generate, options in (
+            (generate_product_captions, {}),
+            (rewrite_product_captions, {"target": "usage_example", "revision_request": "조금 더 짧게"}),
+            (rewrite_product_captions, {"target": "both"}),
+        ):
+            for product, selections, note, caption in (
+                (
+                    "깜빠뉴",
+                    [],
+                    "버터를 발라 먹거나, 그대로 에어후라이기에 5분 돌려도 됨",
+                    "버터를 발라 드시거나 그대로 에어프라이어에 5분간 데워 즐겨 보세요.",
+                ),
+                ("도미", ["도미찜"], "", "따뜻한 도미 찜으로 즐겨 보세요."),
+                ("도미", ["회", "구이"], "", "회나 구이로 즐겨 보세요."),
+                ("도미", ["회·초밥"], "", "회나 초밥으로 즐겨 보세요."),
+                (
+                    "도자기 트레이",
+                    [],
+                    "현관에 두고 열쇠 담는 용도",
+                    "현관에 두고 열쇠를 담아 보세요.",
+                ),
+                (
+                    "깜빠뉴",
+                    ["버터 토스트"],
+                    "그대로, 에어후라이기에 5분 돌려도 됨",
+                    "버터 토스트로 드시거나 그대로 에어프라이어에 5분간 데워 보세요.",
+                ),
+            ):
+                with self.subTest(function=generate.__name__, options=options, product=product, selections=selections):
+                    usage = ", ".join(part for part in [note, *selections] if part)
+                    self.set_response(product_caption=f"{product}입니다.", usage_caption=caption)
+
+                    result = generate(
+                        product, "한 개", 6500, usage, usage_selections=selections, usage_note=note, **options
+                    )
+
+                    self.assertEqual(result["usage_caption"], caption)
+                    request = json.loads(self.create.call_args.kwargs["input"])
+                    self.assertEqual(request["usage_example"], usage)
+                    self.assertEqual(request["usage_selections"], selections)
+                    self.assertEqual(request["usage_note"], note)
+
+    def test_first_generation_rejects_a_paraphrase_of_the_selected_label(self):
+        self.set_response(product_caption="깜빠뉴입니다.", usage_caption="늦은 아침 식사로 즐겨 보세요.")
+
+        with self.assertRaisesRegex(ValueError, "확정한 활용 예시"):
+            generate_product_captions("깜빠뉴", "한 개", 6500, "브런치", usage_selections=["브런치"])
+
+        self.create.assert_called_once()
+
+    def test_generation_and_rewrite_reject_each_missing_part_of_a_grouped_label(self):
+        for generate, options in (
+            (generate_product_captions, {}),
+            (rewrite_product_captions, {"target": "usage_example"}),
+            (rewrite_product_captions, {"target": "both"}),
+        ):
+            for caption in ("회로 즐겨 보세요.", "초밥으로 즐겨 보세요."):
+                with self.subTest(function=generate.__name__, options=options, caption=caption):
+                    self.set_response(product_caption="도미입니다.", usage_caption=caption)
+
+                    with self.assertRaisesRegex(ValueError, "확정한 활용 예시"):
+                        generate("도미", "kg", 25000, "회·초밥", usage_selections=["회·초밥"], **options)
+
+    def test_missing_selection_fails_even_when_usage_note_is_preserved(self):
+        self.set_response(product_caption="도미입니다.", usage_caption="회로 드시거나 소금을 조금 곁들여 보세요.")
+        for generate, options in (
+            (generate_product_captions, {}),
+            (rewrite_product_captions, {"target": "usage_example"}),
+            (rewrite_product_captions, {"target": "both"}),
+        ):
+            with self.subTest(function=generate.__name__, options=options):
+                with self.assertRaisesRegex(ValueError, "확정한 활용 예시"):
+                    generate(
+                        "도미", "kg", 25000, "회, 구이, 소금을 조금 곁들임",
+                        usage_selections=["회", "구이"], usage_note="소금을 조금 곁들임", **options,
+                    )
 
     def test_propagates_model_call_failure(self):
         error = OpenAIError("model unavailable")
