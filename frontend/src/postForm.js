@@ -22,6 +22,13 @@ export function missingFields(photo, form) {
   ].filter(Boolean)
 }
 
+// 사장님이 무엇이든 넣기 시작했는지. 아무것도 안 넣었을 때 빠진 칸 안내를 빨갛게 보이면 오류처럼 보여서,
+// 사진이나 칸 하나라도 넣은 뒤부터 빨갛게 한다 (12/10 회의)
+export function hasStarted(photo, form) {
+  return Boolean(photo) || Boolean(form.usageSelections.length) ||
+    ['productName', 'unit', 'price', 'usageNote', 'notes'].some((key) => form[key].trim())
+}
+
 // 공백·유니코드 정규화(NFC/NFD)·영문 대소문자 차이를 무시한 활용 예시 중복 판별용 키
 export function usageKey(text) {
   return String(text ?? '').normalize('NFC').replace(/\s+/g, '').toLowerCase()

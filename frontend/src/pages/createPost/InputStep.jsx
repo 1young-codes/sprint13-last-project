@@ -19,6 +19,7 @@ export default function InputStep({ post }) {
     priceError,
     missing,
     canStart,
+    started,
     submitting,
     submitError,
     start,
@@ -99,8 +100,9 @@ export default function InputStep({ post }) {
     </div>
     {submitError && <div className="card status error" role="alert">{submitError}</div>}
     <div className="footer">
-      {/* 안 넣은 칸 안내는 빨간 글씨로 보인다 (12/9 재시연: 옅은 회색이라 눈에 잘 안 띄었다) */}
-      <span className={canStart ? 'hint' : 'error'}>
+      {/* 안 넣은 칸 안내는 빨간 글씨로 보인다 (12/9 재시연: 옅은 회색이라 눈에 잘 안 띄었다).
+          다만 아무것도 안 넣은 처음 화면에서는 오류처럼 보이지 않게 회색으로 둔다 (12/10 회의) */}
+      <span className={canStart || !started ? 'hint' : 'error'}>
         {canStart ? `다음을 누르면 게시글을 만들기 시작합니다. 약 ${estimateMinutes(angles.length, { usageCount })}분 걸립니다.` : `아직 안 넣은 칸: ${missing.join(', ')}`}
       </span>
       <button type="button" className="primary" disabled={!canStart || submitting} onClick={start}>

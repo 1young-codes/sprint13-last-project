@@ -11,7 +11,7 @@ import {
   rewriteCaption,
 } from '../api/postApi.js'
 import { publishPosts } from '../api/feedApi.js'
-import { EMPTY_FORM, missingFields, parsePrice, toggleUsageSelection, usagePayload, usagePhotoItems } from '../postForm.js'
+import { EMPTY_FORM, hasStarted, missingFields, parsePrice, toggleUsageSelection, usagePayload, usagePhotoItems } from '../postForm.js'
 import { postProgress } from '../postProgress.js'
 
 // 게시글 만들기의 "동작"만 모은 곳. 화면 모양은 들어 있지 않다.
@@ -100,6 +100,7 @@ export function useCreatePost({ onPublished } = {}) {
   const priceError = form.price.trim() !== '' && price === null
   const missing = missingFields(photo, form)
   const canStart = missing.length === 0
+  const started = hasStarted(photo, form) // 무엇이든 넣은 뒤부터 빠진 칸 안내를 빨갛게 보인다
   const usageCount = usagePhotoItems(form).length
 
   async function start() {
@@ -251,6 +252,7 @@ export function useCreatePost({ onPublished } = {}) {
     usageCount,
     missing,
     canStart,
+    started,
     submitting,
     submitError,
     start,
