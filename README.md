@@ -44,7 +44,7 @@ flowchart TD
 | 권유진 | 모델 개발 (문구 생성) | [@eugene527](https://github.com/eugene527) | [유진님 협업일지](https://docs.google.com/document/d/1unQFx06byuoRJ_OBuQfDLzCAtA95AdPUmt40sE_25mc/edit?tab=t.txte2sa0ikx) |
 | 김민기 | 모델 개발 (이미지 생성) | [@LittleBitAI](https://github.com/LittleBitAI) | [민기님 협업일지](https://docs.google.com/document/d/1unQFx06byuoRJ_OBuQfDLzCAtA95AdPUmt40sE_25mc/edit?tab=t.ij7ou9e1jpjb) |
 | 나상훈 | 모델 서빙, 평가 (VM, Docker, API) | [@Na-SangHun](https://github.com/Na-SangHun) | [상훈님 협업일지](https://docs.google.com/document/d/1unQFx06byuoRJ_OBuQfDLzCAtA95AdPUmt40sE_25mc/edit?tab=t.ugq6nwqqcb0y) |
-| 박단비 | 서비스 개발 (화면) | [@DBDBDEEP02](https://github.com/DBDBDEEP02) | [단비님 협업일지](https://docs.google.com/document/d/1unQFx06byuoRJ_OBuQfDLzCAtA95AdPUmt40sE_25mc/edit?tab=t.f8aooc7qr42y) |
+| 박단비 | 서비스 개발 (화면) | [@danbi3551](https://github.com/danbi3551) | [단비님 협업일지](https://docs.google.com/document/d/1unQFx06byuoRJ_OBuQfDLzCAtA95AdPUmt40sE_25mc/edit?tab=t.f8aooc7qr42y) |
 
 ### 회의록 및 일정
 
