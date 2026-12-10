@@ -157,3 +157,21 @@ export function saveLastAdId(adId) {
     // 저장이 안 되는 브라우저: 새로고침하면 목록부터 보인다
   }
 }
+
+// 만들기·고치기를 시작한 시각을 브라우저에 적어 둔다. 새로고침해도 "몇 초 지남"이 처음부터 다시 세지 않게 한다 (12/9 실서버 확인).
+// 서버 시각(created)은 시간대가 없어 어긋날 수 있어 쓰지 않는다. key는 'ad:광고번호' 또는 'plan:수정번호'.
+const STARTS_KEY = 'store-sns.adStarts'
+const STARTS_LIMIT = 20 // 오래된 것부터 지운다
+
+export function startedAt(key, { fresh = false } = {}) {
+  const at = Date.now()
+  try {
+    const starts = JSON.parse(localStorage.getItem(STARTS_KEY) || '{}')
+    if (!fresh && typeof starts[key] === 'number') return starts[key]
+    const kept = Object.entries({ ...starts, [key]: at }).sort((a, b) => b[1] - a[1]).slice(0, STARTS_LIMIT)
+    localStorage.setItem(STARTS_KEY, JSON.stringify(Object.fromEntries(kept)))
+  } catch {
+    // 저장이 안 되는 브라우저: 새로고침하면 다시 연 때부터 잰다
+  }
+  return at
+}
