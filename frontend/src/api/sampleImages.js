@@ -178,3 +178,90 @@ export async function drawUsageImage(photoUrl, usageExample, version = 1) {
   drawBadge(ctx, '예시 · 활용 예시 사진', size, size)
   return toObjectUrl(canvas)
 }
+
+// 광고 자리에 넣을 그림 (광고 화면, #74). 진짜 레이어 광고가 아니라 "사진 + 큰 제목 + 품목·가격"을 겹친 흉내다.
+// 고치기 요청에 따라 look이 바뀌어, 고친 결과가 눈에 보이게 한다. 크기는 계약(#80)처럼 1024x1024 정사각형.
+//   look: { headline, footer, headlineScale, headlineColor, headlineFont, background, brightness, warm }
+//     background: null(원래 사진 배경) 또는 [위 색, 아래 색], headlineFont: 'serif'면 명조 느낌, warm: 따뜻한 조명
+const AD_SIZE = 1024
+
+export async function drawAdImage(photoUrl, look) {
+  const image = await loadImage(photoUrl)
+  const [canvas, ctx] = makeCanvas(AD_SIZE, AD_SIZE)
+
+  if (look.background) {
+    const sky = ctx.createLinearGradient(0, 0, 0, AD_SIZE)
+    sky.addColorStop(0, look.background[0])
+    sky.addColorStop(1, look.background[1])
+    ctx.fillStyle = sky
+    ctx.fillRect(0, 0, AD_SIZE, AD_SIZE)
+  } else {
+    drawBlurredBackground(ctx, image, AD_SIZE, AD_SIZE)
+  }
+
+  // 제품 사진은 가운데에 둥근 네모로
+  const box = AD_SIZE * 0.56
+  const x = (AD_SIZE - box) / 2
+  const y = AD_SIZE * 0.25
+  ctx.save()
+  ctx.filter = `brightness(${look.brightness ?? 1})`
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.3)'
+  ctx.shadowBlur = 40
+  ctx.beginPath()
+  ctx.roundRect(x, y, box, box, 32)
+  ctx.clip()
+  const scale = Math.max(box / image.width, box / image.height)
+  ctx.drawImage(image, x + (box - image.width * scale) / 2, y + (box - image.height * scale) / 2, image.width * scale, image.height * scale)
+  ctx.restore()
+
+  // 따뜻한 조명: 위쪽에서 주황빛이 번지게
+  if (look.warm) {
+    const glow = ctx.createRadialGradient(AD_SIZE * 0.5, 0, 0, AD_SIZE * 0.5, 0, AD_SIZE)
+    glow.addColorStop(0, 'rgba(255, 190, 110, 0.45)')
+    glow.addColorStop(1, 'rgba(255, 190, 110, 0)')
+    ctx.fillStyle = glow
+    ctx.fillRect(0, 0, AD_SIZE, AD_SIZE)
+  }
+
+  // 제목
+  const family = look.headlineFont === 'serif' ? 'Georgia, "Noto Serif KR", serif' : 'system-ui, sans-serif'
+  ctx.save()
+  ctx.fillStyle = look.headlineColor ?? '#1f2a44'
+  ctx.font = `800 ${Math.round(AD_SIZE * 0.07 * (look.headlineScale ?? 1))}px ${family}`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(look.headline || '오늘의 추천', AD_SIZE / 2, AD_SIZE * 0.14, AD_SIZE * 0.9)
+  ctx.restore()
+
+  // 아래쪽 품목·가격 띠
+  if (look.footer) {
+    ctx.save()
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)'
+    ctx.beginPath()
+    ctx.roundRect(AD_SIZE * 0.18, AD_SIZE * 0.85, AD_SIZE * 0.64, AD_SIZE * 0.075, 999)
+    ctx.fill()
+    ctx.fillStyle = '#1f2a44'
+    ctx.font = `700 ${Math.round(AD_SIZE * 0.034)}px system-ui, sans-serif`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(look.footer, AD_SIZE / 2, AD_SIZE * 0.888, AD_SIZE * 0.6)
+    ctx.restore()
+  }
+
+  drawBadge(ctx, '예시 · 광고', AD_SIZE, AD_SIZE)
+  return toObjectUrl(canvas)
+}
+
+// 올린 사진을 작은 data 주소로 줄인다. 예시 모드가 새로고침 뒤에도 광고를 다시 그릴 수 있게 브라우저에 적어 둘 때 쓴다
+export async function shrinkPhoto(file, maxSide = 720) {
+  const url = URL.createObjectURL(file)
+  try {
+    const image = await loadImage(url)
+    const scale = Math.min(1, maxSide / Math.max(image.width, image.height))
+    const [canvas, ctx] = makeCanvas(Math.round(image.width * scale), Math.round(image.height * scale))
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+    return canvas.toDataURL('image/jpeg', 0.85)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}

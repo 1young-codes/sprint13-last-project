@@ -150,6 +150,8 @@ def test_a_lead_that_shrinks_the_headline_below_the_bar_joins_the_headline(tmp_p
     result = typeset.apply_typeset(layout, tmp_path, choice=choice)["typeset"]
     assert result["lead"] == "" and result["lines"] in (["달콤매콤", "양념 듬뿍"], ["달콤매콤 양념 듬뿍"])
     assert result["headline_px"] > with_lead["headline_px"]
+    kept = typeset.apply_typeset(layout, tmp_path, choice=choice, keep_lead=True)["typeset"]
+    assert kept["lead"] == "달콤매콤" and kept["headline_px"] == with_lead["headline_px"]  # 후수정은 구성을 지킵니다
 
 
 def test_a_lead_with_no_room_to_stack_joins_the_headline(tmp_path, monkeypatch):

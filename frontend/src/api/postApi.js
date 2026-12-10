@@ -12,7 +12,7 @@ import { cancelSampleJob, createSampleJob, getSampleJob, getSampleSuggestions, p
 // 서버 주소는 frontend/.env.local의 VITE_API_URL로 정한다 (예: http://localhost:8003).
 // 비워 두면 서버 없이 문서 모양 그대로의 예시 결과를 돌려준다 (sampleServer.js).
 
-const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+export const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 export const USE_SAMPLE = API_URL === ''
 
 // 문서: 상태는 2초마다 묻는다. 예시 결과는 빨리 보려고 짧게 묻는다.
@@ -21,8 +21,8 @@ const POLL_RETRIES = 3 // 상태를 묻다가 연결이 끊기면 다시 물어�
 
 const CONNECTION_ERROR = '서버에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.'
 
-// 서버가 돌려준 이미지 주소(/jobs/...)를 서버 주소 뒤에 붙인다.
-function absolute(url) {
+// 서버가 돌려준 이미지 주소(/jobs/..., 광고는 /ads/...)를 서버 주소 뒤에 붙인다. 광고 화면(adApi.js)도 같이 쓴다.
+export function absolute(url) {
   if (!url || USE_SAMPLE) return url
   return `${API_URL}${url}`
 }

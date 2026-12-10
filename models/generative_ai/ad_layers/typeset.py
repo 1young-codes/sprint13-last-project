@@ -20,7 +20,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy.ndimage import binary_dilation, label, uniform_filter
 
-from .layers import compose, load_layout, load_settings, save_layout
+from .layers import UserFacingError, compose, load_layout, load_settings, save_layout
 from .text_render import render_texts, typography_page
 
 GRID = 128  # 빈 자리는 긴 변 128칸 격자에서 찾습니다
@@ -236,8 +236,10 @@ def info_edge(candidates, cell, info_w, info_h, align):
 def measure(texts: list[tuple[str, str, int, float]]) -> list[float]:
     """글자 크기 1px일 때의 폭."""
     fonts = load_settings()["fonts"]
-    dummy = [{"text": "가", "font": key, "x": 0, "y": 0, "w": 10, "h": 10, "color": "#000"}
-             for key in {font for _, font, _, _ in texts}]
+    # 페이지는 넘긴 글자만 담은 폰트를 받으므로 잴 글자를 모두 넘깁니다. "가"만 넘기자 나머지 글자가 다른 폰트로 재져
+    # 본명조 제목 폭이 달라지고 색만 바꿔도 배치가 바뀌었습니다(12/7 향초).
+    dummy = [{"text": "".join(text for text, font, _, _ in texts if font == key), "font": key, "x": 0, "y": 0,
+              "w": 10, "h": 10, "color": "#000"} for key in {font for _, font, _, _ in texts}]
     with typography_page(dummy, (400, 400)) as page:
         return page.evaluate(MEASURE, [[text, fonts[font]["file"], weight, tracking]
                                        for text, font, weight, tracking in texts])
@@ -313,6 +315,10 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
         words = copy["punch"].split()
         natural = [" ".join(words[:cut]), " ".join(words[cut:])]
         options = [option for option in options if len(option) == 1 or option == natural] or options
+        if copy.get("lines") == 2:  # 사장님이 이 자리에서 나눠 달라고 한 줄바꿈
+            options = [natural]
+    if copy.get("lines") == 1:
+        options = [[copy["punch"]]]
     lines = {line for option in options for line in option}
     head_weight = head.get("weight", fonts[head["font"]]["weight"])
     keys = [(line, head["font"], head_weight, head["tracking"]) for line in lines]
@@ -346,7 +352,7 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
         worst = max(worst_line(value, rects) for value in ink_lum.values())
         return float(np.clip(worst / 4.5, 0.3, 1.0))
 
-    best = in_plan = None
+    best = in_plan = nearest = None
     preference = {"top": 1.0, "middle": 0.94, "bottom": 0.9}
     for relax in (1, 1.6, 2.5, 1000):  # 빈 자리가 없으면 결이 센 곳 기준을 단계적으로 완화합니다
         # 사진과 색면의 경계는 마지막 단계에서만 넘을 수 있습니다.
@@ -428,16 +434,27 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
                              "info_at": info_at, "rows": layout["rows"], "info_w": layout["info"]} | fitted
                     if best is None or score > best["score"]:
                         best = found
+                    # 사장님이 고른 자리(strict)는 그 쪽 정렬 영역을 먼저 씁니다. 왼쪽 위를 골랐는데 위쪽 전체 띠의
+                    # 오른쪽 정렬 배치가 점수로 이겨 제목이 오른쪽 위로 갔습니다(12/6 세럼 줄바꿈).
+                    rank = (not intent or not intent.get("strict") or zone["align"] == intent["align"], score)
                     if intent and x0 <= intent["center"][0] <= x1 and y0 <= intent["center"][1] <= y1 and (
-                            in_plan is None or score > in_plan["score"]):
-                        in_plan = found
+                            in_plan is None or rank > in_plan["rank"]):
+                        in_plan = found | {"rank": rank}
+                    if intent and intent.get("strict"):  # 후수정으로 고른 자리: 그 점에 가장 가까운 영역
+                        gap = np.hypot((x0 + x1) / 2 - intent["center"][0], (y0 + y1) / 2 - intent["center"][1])
+                        if nearest is None or gap < nearest[0] - cell or (gap <= nearest[0] + cell
+                                                                          and score > nearest[1]["score"]):
+                            nearest = (gap, found)
         if best:
             break
     # 디자인이 계획한 자리(장식 막대·색면이 맞춰진 곳)에 제목이 충분히 크게 들어가면 그 자리를 씁니다.
-    if in_plan and in_plan["size"] >= 0.6 * best["size"]:
-        best = in_plan
+    # 사장님이 후수정으로 고른 자리(strict)는 작아지더라도 그 자리를 씁니다.
+    if in_plan and (intent.get("strict") or in_plan["size"] >= 0.6 * best["size"]):
+        best = {key: value for key, value in in_plan.items() if key != "rank"}
+    elif nearest and nearest[1]["size"] >= 0.35 * best["size"]:
+        best = nearest[1]
     if best is None:
-        raise ValueError("사진에 제목을 읽히게 놓을 빈 자리가 없습니다")
+        raise UserFacingError("사진에 제목을 읽히게 놓을 빈 자리가 없습니다")
 
     x0, y0, x1, y1 = best["box"]
     align, anchor, info = best["zone"]["align"], best["zone"]["anchor"], best["info"]
@@ -596,8 +613,19 @@ def grouped(texts: list[dict], headline: str) -> list[dict]:
     return [parent] + [t for t in texts if t not in lines]
 
 
-def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = None) -> dict:
-    """folder의 사진 레이어는 그대로 두고 글자 레이어만 서체 체계로 다시 그립니다. layout을 고쳐 돌려줍니다."""
+PLACES = {"top": (0.5, 0.12, "center"), "bottom": (0.5, 0.88, "center"), "left": (0.15, 0.5, "left"),
+          "right": (0.85, 0.5, "right"), "center": (0.5, 0.5, "center"), "top_left": (0.15, 0.12, "left"),
+          "top_right": (0.85, 0.12, "right"), "bottom_left": (0.15, 0.88, "left"), "bottom_right": (0.85, 0.88, "right")}
+
+
+def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = None, *, position: str | None = None,
+                  render: bool = True, keep_lead: bool = False) -> dict:
+    """folder의 사진 레이어는 그대로 두고 글자 레이어만 서체 체계로 다시 그립니다. layout을 고쳐 돌려줍니다.
+
+    position(PLACES의 키)을 주면 디자인이 계획한 자리 대신 그 자리에 제목을 우선 놓습니다(후수정의 글자 위치).
+    render=False면 글자 그림은 그리지 않고 배치만 계산합니다(뒤에서 더 고친 뒤 한 번에 그릴 때).
+    keep_lead=True면 도입 문구가 들어가는 한 제목에 합치지 않습니다(후수정: 사장님이 본 큰 제목·작은 도입 문구 구성을
+    지킵니다. 고등어 12/7: 배경을 바꾸자 108px "저녁"이 폭 기준만 넘긴 69px 두 줄 제목으로 바뀌었습니다)."""
     base = compose(layout | {"texts": []}, folder)
     fields = layout["fields"]
     headline = fields.get("headline") or next(t["text"] for t in layout["texts"] if t["role"] == "headline")
@@ -605,9 +633,9 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
         choice = (layout.get("typeset") or {}) if ai is None else choose_tone(ai, base, headline, fields["product_name"])
     choice = {"tone": choice.get("tone", "bold"), "lead": choice.get("lead", ""),
               "punch": choice.get("punch", headline), "break_after": choice.get("break_after"),
-              "reason": choice.get("reason", "")}
+              "lines": choice.get("lines"), "reason": choice.get("reason", "")}
     copy = {"lead": choice["lead"], "punch": choice["punch"], "break_after": choice["break_after"],
-            "product_name": fields["product_name"],
+            "lines": choice["lines"], "product_name": fields["product_name"],
             "price": f"{fields['price_krw']:,}원"}
     # 디자인 단계가 처음 계획한 제목 자리(캔버스 %). 장식 막대나 색면이 이 자리에 맞춰져 있습니다.
     design = layout.get("design") or {}
@@ -616,6 +644,9 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
     width, height = layout["size"]
     intent = ({"align": align, "center": ((box[0] + box[2] / 2) * width / 100, (box[1] + box[3] / 2) * height / 100)}
               if box and align else None)
+    if position:
+        px, py, align = PLACES[position]
+        intent = {"align": align, "center": (px * width, py * height), "strict": True}
     subject = subject_mask(folder, layout)
     art = layout.get("artwork")
     if art:
@@ -639,7 +670,7 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
         return (max(text["w"] - 2 * text.get("pad", 0) for text in heads) >= HEADLINE_WIDTH * width
                 or placed["headline_px"] >= HEADLINE_SIZE * height)
 
-    if copy["lead"] and (placed is None or not strong(texts, placed)):
+    if copy["lead"] and (placed is None or (not keep_lead and not strong(texts, placed))):
         # 작은 도입 문구 때문에 제목이 기준에 못 미치면(치킨 13차 8.1%, 세럼 14차 폭 37%) 도입 문구를 제목 첫 줄로
         # 올려 봅니다. 올린 쪽이 기준을 넘거나 더 크면 씁니다. 줄은 언어모델이 고른 의미 경계에서 바꿉니다.
         whole = copy | {"lead": "", "punch": headline, "break_after": len(copy["lead"].split())}
@@ -653,11 +684,11 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
                                          or whole_placed["headline_px"] > placed["headline_px"]):
             texts, placed = whole_texts, whole_placed
             choice = choice | {"lead": "", "punch": headline, "break_after": whole["break_after"]}
-    if intent is not None and not strong(texts, placed):
+    if intent is not None and not position and not strong(texts, placed):  # 사장님이 고른 자리는 지킵니다
         # 디자인이 고른 자리에서 기준에 못 미치면(치킨 23차: 젓가락 왼쪽 좁은 자리, 폭 45% 미만) 자리를 정하지 않고
         # 다시 앉혀 봅니다. 기준을 넘거나 제목이 더 크면 그 배치를 씁니다.
         tries = [{key: choice[key] for key in ("lead", "punch", "break_after")}]
-        if choice["lead"]:
+        if choice["lead"] and not keep_lead:
             tries.append({"lead": "", "punch": headline, "break_after": len(choice["lead"].split())})
         for option in tries:
             try:
@@ -668,9 +699,10 @@ def apply_typeset(layout: dict, folder: Path, ai=None, choice: dict | None = Non
                 texts, placed, choice = free_texts, free_placed, choice | option
                 if strong(texts, placed):
                     break
-    for old in folder.glob("text_*.png"):
-        old.unlink()
-    render_texts(texts, tuple(layout["size"]), folder)
+    if render:
+        for old in folder.glob("text_*.png"):
+            old.unlink()
+        render_texts(texts, tuple(layout["size"]), folder)
     layout["texts"] = grouped(texts, headline)
     layout["typeset"] = choice | placed
     return layout

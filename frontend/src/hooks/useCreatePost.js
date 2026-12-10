@@ -71,6 +71,9 @@ export function useCreatePost({ onPublished } = {}) {
   // 추천 서버는 물을 때마다 이름을 조금씩 다르게 준다("도미회" → "자연산 도미 회").
   // "게시글 더 만들기" 뒤 같은 품목을 넣으면 예전 후보가 바로 보이는데, 다시 물으면 15초 뒤 목록이 통째로 바뀌어
   // 눌러 둔 체크가 풀리고, 다시 누르면 비슷한 항목이 활용 예시 칸에 두 번 들어갔다 (12/4 시연4 3:58~).
+  // 다만 빈 목록(추천 실패 포함)은 기억하지 않는다. 품목을 지우거나 바꾸면 버려서, 같은 품목을 다시 쓰면 다시 묻는다.
+  // 같은 품목 그대로 두면 다시 묻지 않으므로 계속 되풀이해 묻지는 않는다 (상훈님 #66 의견).
+  if (found.name && found.name !== productName && found.list.length === 0) setFound({ name: '', list: [] })
   const foundName = found.name
   useEffect(() => {
     if (!productName || foundName === productName) return undefined
