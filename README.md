@@ -103,7 +103,7 @@ sprint13-last-project/
 | Category | Stack |
 | --- | --- |
 | Language | Python, JavaScript |
-| Image Model | Qwen-Image 2.1 (각도 바꾸기, 광고, 로고), MOSS-Image SFT (활용 예시, 로고), PixRestore XL (업스케일), BiRefNet (제품 영역 나누기) |
+| Image Model | Qwen-Image 2.1 (각도 바꾸기, 광고, 로고), MOSS-Image SFT (활용 예시, 광고 질감 수정, 로고), PixRestore XL (업스케일), BiRefNet (제품 영역 나누기), MoGe-2 (깊이·화각 추정), IC-Light (광고 조명 수정), LaMa (영역 채우기·지우기) |
 | Text Model | OpenAI API (gpt-5-mini: 문구, 활용 예시 추천, 가게 소개글), Gemini API (gemini-3.5-flash-lite: 해시태그) |
 | External | Instagram API (게시), Google Cloud Storage (게시용 사진 주소) |
 | Framework | PyTorch, Diffusers, FastAPI, React (Vite) |
