@@ -1,6 +1,6 @@
 import { ANGLE_LABELS } from '../anglePresets.js'
 import { drawAngleImage, drawUsageImage } from './sampleImages.js'
-import { usageItems } from '../postForm.js'
+import { usageItems, usagePhotoItems } from '../postForm.js'
 
 // 서버 없이 쓰는 예시 결과. 문서(docs/api-spec.md)의 응답 모양과 단계 순서를 그대로 흉내 낸다.
 // frontend/.env.local의 VITE_API_URL이 비어 있으면 postApi.js가 이 파일을 쓴다.
@@ -28,8 +28,10 @@ const MAX_USAGES = 10
 const sampleJobs = new Map()
 
 // 서버(serving/api.py)가 400으로 돌려주는 것과 같은 문장. 화면은 이 문장을 입력 화면 빨간 칸에 보여 준다.
-export function createSampleJob({ photo, productName, unit, priceKrw, usageExample, notes, angles }) {
-  const usages = usageItems(usageExample) // 사진을 한 장씩 그릴 활용 예시 (고른 순서)
+export function createSampleJob({ photo, productName, unit, priceKrw, usageExample, usageSelections = [], usageNote = '', notes, angles }) {
+  // 사진을 한 장씩 그릴 활용 예시. 서버와 같은 기준: 메모 전체 1장(쉼표로 안 나눔) + 고른 추천마다 1장, 같은 것은 한 번
+  // 메모·추천을 따로 안 보내는 예전 방식만 쉼표로 나눈다
+  const usages = usageSelections.length || usageNote.trim() ? usagePhotoItems({ usageSelections, usageNote }) : usageItems(usageExample)
   if (usages.length === 0) throw new Error('활용 예시를 입력해 주세요.') // ",,"처럼 쉼표만 넣었을 때
   if (usages.length > MAX_USAGES) throw new Error(`활용 예시는 ${MAX_USAGES}개까지 고를 수 있습니다.`)
   const jobId = `sample-${Date.now()}`

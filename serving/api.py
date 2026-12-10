@@ -22,7 +22,7 @@ from functools import cache
 import json
 from pathlib import Path
 
-from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -476,7 +476,11 @@ def make_texts(job_id: str, fields: dict) -> tuple[dict, dict, str | None]:
     """문구 두 편과 해시태그를 만든다. 문구가 실패하면 빈 문구와 이유를 돌려주고, 사진 결과는 그대로 둔다."""
     started = time.perf_counter()
     try:
-        captions = generate_product_captions(**fields)
+        try:
+            captions = generate_product_captions(**fields)
+        except Exception:
+            log.warning("%s 문구 생성 실패, 한 번 더 시도합니다", job_id, exc_info=True)
+            captions = generate_product_captions(**fields)
     except Exception:
         log.exception("%s 문구 실패", job_id)
         return {"product_caption": "", "usage_caption": ""}, {"product_photo": [], "usage_example": []}, CAPTION_FAILED
@@ -710,6 +714,11 @@ def create_app() -> FastAPI:
     def bad(message: str):
         raise HTTPException(status_code=422, detail=message)
 
+    async def has_usage_details(request: Request) -> bool:
+        # Form parsing treats an empty string as missing, but an explicitly sent field takes precedence.
+        form = await request.form()
+        return "usage_selections" in form or "usage_note" in form
+
     def read_photo(photo: UploadFile) -> Image.Image:
         """10MB 이하 jpg·png·webp를 읽어 휴대폰 회전을 바로잡고 긴 변을 1024로 줄인다. 작으면 그대로."""
         data = photo.file.read(MAX_BYTES + 1)
@@ -736,14 +745,26 @@ def create_app() -> FastAPI:
         usage_example: str = Form(""),
         notes: str = Form(""),
         angles: list[str] = Form([]),
+        usage_selections: list[str] | None = Form(None),
+        usage_note: str | None = Form(None),
+        use_usage_details: bool = Depends(has_usage_details),
     ):
         if photo is None:
             bad("제품 사진을 올려 주세요.")
+        selections = [label.strip() for label in (usage_selections or [])]
+        usage_memo = (usage_note or "").strip()
+        if any(not label for label in selections):
+            bad("선택한 활용 예시는 비워 둘 수 없습니다.")
+        if use_usage_details:
+            usage_parts = ([usage_memo] if usage_memo else []) + selections
+            usage_example = ", ".join(usage_parts)
+            usages = list(dict.fromkeys(usage_parts))
+        else:
+            usages = usage_items(usage_example)
         # 화면에 그대로 보여주므로 값 이름 대신 화면에 보이는 이름으로 쓴다
         for label, value in (("품목 이름을", product_name), ("단위를", unit), ("활용 예시를", usage_example)):
             if not value.strip():
                 bad(f"{label} 입력해 주세요.")
-        usages = usage_items(usage_example)
         if not usages:
             bad("활용 예시를 입력해 주세요.")
         if len(usages) > MAX_PHOTOS:  # 활용 예시 사진은 한 게시글에 모두 올라간다
@@ -762,6 +783,8 @@ def create_app() -> FastAPI:
         image.save(folder / "input.png")
         fields = {"product_name": product_name.strip(), "unit": unit.strip(), "price_krw": int(price),
                   "usage_example": usage_example.strip(), "notes": notes.strip()}
+        if use_usage_details:
+            fields.update(usage_selections=selections, usage_note=usage_memo)
         with lock:
             jobs[job_id] = {"job_id": job_id, "status": "queued", "message": "", "product_photo": None,
                             "usage_example": None, "fields": fields, "usages": usages, "angles": list(angles), "published": {},
