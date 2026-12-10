@@ -22,20 +22,49 @@ export function missingFields(photo, form) {
   ].filter(Boolean)
 }
 
+// 공백·유니코드 정규화(NFC/NFD)·영문 대소문자 차이를 무시한 활용 예시 중복 판별용 키
+export function usageKey(text) {
+  return String(text ?? '').normalize('NFC').replace(/\s+/g, '').toLowerCase()
+}
+
+// 목록 안에 공백·표기만 다른 같은 활용 예시가 이미 있는지 확인한다
+export function hasUsage(items, target) {
+  const key = usageKey(target)
+  return Boolean(key) && items.some((item) => usageKey(item) === key)
+}
+
+// 앞뒤·연속 공백을 정리하고, 공백·표기만 다른 중복은 처음 등장한 표기만 남긴다(서버 dedupe_usages와 같다)
+function dedupeUsages(list) {
+  const seen = new Set()
+  const items = []
+  for (const item of list) {
+    const cleaned = String(item ?? '').trim().replace(/\s+/g, ' ')
+    if (!cleaned) continue
+    const key = usageKey(cleaned)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    items.push(cleaned)
+  }
+  return items
+}
+
 export function toggleUsageSelection(selections, suggestion) {
-  return selections.includes(suggestion)
-    ? selections.filter((item) => item !== suggestion)
-    : [...selections, suggestion]
+  const target = String(suggestion ?? '').trim().replace(/\s+/g, ' ')
+  const key = usageKey(target)
+  if (!key) return selections
+  return selections.some((item) => usageKey(item) === key)
+    ? selections.filter((item) => usageKey(item) !== key)
+    : [...selections, target]
 }
 
 // 기존 요청의 합친 문자열은 쉼표로 나누고 중복을 제거한다.
 export function usageItems(text) {
-  return [...new Set(text.split(/[,，、]/).map((item) => item.trim()).filter(Boolean))]
+  return dedupeUsages(text.split(/[,，、]/))
 }
 
 // 새 입력의 사진 목록은 메모 전체가 먼저, 선택 항목이 받은 순서대로 뒤따른다.
 export function usagePhotoItems({ usageSelections, usageNote }) {
-  return [...new Set([usageNote, ...usageSelections].map((item) => item.trim()).filter(Boolean))]
+  return dedupeUsages([usageNote, ...usageSelections])
 }
 
 export function usagePayload({ usageSelections, usageNote }) {
@@ -49,8 +78,7 @@ export function usagePayload({ usageSelections, usageNote }) {
 
 // 기존 서버의 후보 안 쉼표는 가운뎃점으로 표시한다.
 export function cleanSuggestions(list) {
-  const cleaned = list.map((item) => item.replace(/\s*[,，、]\s*/g, '·').trim()).filter(Boolean)
-  return [...new Set(cleaned)]
+  return dedupeUsages(list.map((item) => item.replace(/\s*[,，、]\s*/g, '·')))
 }
 
 // 추천 응답을 화면에서 쓰는 모양 [{ name, reason }]으로 바꾼다.
@@ -65,8 +93,9 @@ export function readSuggestions(body) {
   const list = []
   for (const item of named) {
     const [name] = cleanSuggestions([item.name])
-    if (!name || seen.has(name)) continue
-    seen.add(name)
+    const key = usageKey(name)
+    if (!name || !key || seen.has(key)) continue
+    seen.add(key)
     list.push({ name, reason: typeof item.reason === 'string' ? item.reason.trim() : '' })
   }
   return list

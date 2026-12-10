@@ -4,6 +4,7 @@ import json
 import sys
 import threading
 import time
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -290,10 +291,77 @@ def test_usage_photo_is_made_for_every_chosen_example(client, monkeypatch):
     assert colors == [(0, 255, 0), (0, 255, 1)]
 
 
+def test_usage_items_deduplicates_spacing_unicode_and_case_keeping_first(client, monkeypatch):
+    nfd_spaced = unicodedata.normalize("NFD", "새우 튀김")
+    nfd_compact = unicodedata.normalize("NFD", "새우튀김")
+    assert api.usage_items("새우 튀김, 새우튀김") == ["새우 튀김"]
+    assert api.usage_items("새우튀김, 새우 튀김") == ["새우튀김"]
+    assert api.usage_items("새우  튀김, 새우튀김") == ["새우 튀김"]
+    assert api.usage_items(f"새우 튀김, {nfd_compact}") == ["새우 튀김"]
+    assert api.usage_items(f"{nfd_spaced}, 새우튀김") == [nfd_spaced]
+    assert api.usage_items("BBQ, bbq, Bbq") == ["BBQ"]
+
+    seen = []
+
+    def fake(folder, usages, seed=0):
+        seen.append(usages)
+        return fake_usage(folder, usages, seed)
+
+    monkeypatch.setattr(api, "make_usage_photo", fake)
+    raw_input = f"새우  튀김, 새우튀김, {nfd_compact}, BBQ, bbq"
+    body = wait_done(client, post(client, {**FIELDS, "usage_example": raw_input}).json()["job_id"])
+    usage = body["usage_example"]
+    assert seen == [["새우 튀김", "BBQ"]]
+    assert [shot["usage"] for shot in usage["usage_images"]] == ["새우 튀김", "BBQ"]
+    assert usage["caption"] == f"{raw_input} 활용"
+
+
+def test_usage_details_deduplicates_note_and_selections_keeping_first(client, monkeypatch):
+    nfd_compact = unicodedata.normalize("NFD", "새우튀김")
+    calls = []
+
+    def fake(folder, usages, seed=0):
+        calls.append((usages, seed))
+        return fake_usage(folder, usages, seed)
+
+    monkeypatch.setattr(api, "make_usage_photo", fake)
+    base = {key: value for key, value in FIELDS.items() if key != "usage_example"}
+
+    # 메모와 추천이 공백만 다르면 첫 항목(메모) 1장만 만들고 redo/photo도 정상 동작한다
+    r1 = post(client, {**base, "usage_note": "새우튀김", "usage_selections": ["새우 튀김"]})
+    assert r1.status_code == 202
+    job1_id = r1.json()["job_id"]
+    body1 = wait_done(client, job1_id)
+    assert [shot["usage"] for shot in body1["usage_example"]["usage_images"]] == ["새우튀김"]
+    assert redo(client, job1_id, post="usage_example", usage="새우튀김").status_code == 202
+    redone = wait_done(client, job1_id)["usage_example"]
+    assert len(redone["usage_images"]) == 1 and redone["usage_images"][0]["image_url"].endswith("usage_example_0_2.png")
+
+    # 추천 목록 안의 공백·NFD·대소문자 중복도 첫 표기만 남긴다
+    r2 = post(client, {**base, "usage_note": "", "usage_selections": ["새우 튀김", "새우튀김", nfd_compact, "BBQ", "bbq"]})
+    assert r2.status_code == 202
+    body2 = wait_done(client, r2.json()["job_id"])
+    assert [shot["usage"] for shot in body2["usage_example"]["usage_images"]] == ["새우 튀김", "BBQ"]
+    assert calls == [(["새우튀김"], 0), (["새우튀김"], 1), (["새우 튀김", "BBQ"], 0)]
+
+
 def test_too_many_usage_examples_is_422(client):
     data = {**FIELDS, "usage_example": ", ".join(f"요리{i}" for i in range(api.MAX_PHOTOS + 1))}
     r = post(client, data)
     assert r.status_code == 422 and r.json() == {"detail": f"활용 예시는 {api.MAX_PHOTOS}개까지 고를 수 있습니다."}
+
+    # 예전 방식: 공백만 다른 중복 항목은 1개로 집계되어 10개 한도를 넘지 않는다
+    ten_with_spaced_dups = [*(f"요리 {i}" for i in range(api.MAX_PHOTOS)), "요리0", "요리  1"]
+    ok_legacy = post(client, {**FIELDS, "usage_example": ", ".join(ten_with_spaced_dups)})
+    assert ok_legacy.status_code == 202
+    assert wait_done(client, ok_legacy.json()["job_id"])["status"] == "ready"
+
+    # 새 방식(메모 + 추천 9개 + 공백만 다른 중복 추천): 중복을 1개로 집계해 202로 통과한다
+    base = {key: value for key, value in FIELDS.items() if key != "usage_example"}
+    nine_selections = [f"추천 {i}" for i in range(1, api.MAX_PHOTOS)]
+    ok_details = post(client, {**base, "usage_note": "새우 튀김", "usage_selections": [*nine_selections, "새우튀김", "추천1"]})
+    assert ok_details.status_code == 202
+    assert wait_done(client, ok_details.json()["job_id"])["status"] == "ready"
 
 
 def test_usage_photo_failure_keeps_post(client, monkeypatch):

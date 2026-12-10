@@ -1,6 +1,19 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanSuggestions, EMPTY_FORM, formatElapsed, missingFields, parsePrice, readSuggestions, toggleUsageSelection, usageItems, usagePayload, usagePhotoItems } from './postForm.js'
+import {
+  cleanSuggestions,
+  EMPTY_FORM,
+  formatElapsed,
+  hasUsage,
+  missingFields,
+  parsePrice,
+  readSuggestions,
+  toggleUsageSelection,
+  usageItems,
+  usageKey,
+  usagePayload,
+  usagePhotoItems,
+} from './postForm.js'
 
 test('가격: 쉼표, 빈칸, "원"을 붙여 써도 숫자만 읽는다', () => {
   assert.equal(parsePrice('25000'), 25000)
@@ -44,19 +57,39 @@ test('활용 예시 요청: 선택 항목과 메모를 따로 담고 합친 문�
   }
 })
 
-test('활용 예시 항목: 쉼표로 나누고 빈칸을 정리한다', () => {
+test('활용 예시 정규화 키·포함 판별: 공백, 유니코드 정규화(NFC/NFD), 영문 대소문자를 무시한다', () => {
+  assert.equal(usageKey(' 새우  튀김 '), '새우튀김')
+  assert.equal(usageKey('새우튀김'.normalize('NFD')), '새우튀김')
+  assert.equal(usageKey('BBQ Grill'), 'bbqgrill')
+  assert.equal(usageKey(null), '')
+  assert.equal(hasUsage(['새우튀김'], '새우 튀김'), true)
+  assert.equal(hasUsage(['새우 튀김'], '새우튀김'.normalize('NFD')), true)
+  assert.equal(hasUsage(['BBQ'], 'bbq'), true)
+  assert.equal(hasUsage(['새우튀김'], '소금구이'), false)
+  assert.equal(hasUsage(['새우튀김'], '   '), false)
+})
+
+test('활용 예시 항목: 쉼표로 나누고 빈칸을 정리하며 공백·표기만 다른 중복은 첫 표기만 남긴다', () => {
   assert.deepEqual(usageItems(' 회,  소금구이 ,, 맑은탕 '), ['회', '소금구이', '맑은탕'])
   assert.deepEqual(usageItems(''), [])
   assert.deepEqual(usageItems('회, 구이, 회'), ['회', '구이']) // 서버도 겹친 항목은 한 장만 만든다
+  assert.deepEqual(usageItems('새우 튀김, 새우튀김'), ['새우 튀김'])
+  assert.deepEqual(usageItems('새우튀김, 새우 튀김'), ['새우튀김'])
+  assert.deepEqual(usageItems('새우  튀김, 새우튀김'), ['새우 튀김'])
+  assert.deepEqual(usageItems(`새우 튀김, ${'새우튀김'.normalize('NFD')}`), ['새우 튀김'])
+  assert.deepEqual(usageItems('BBQ, bbq, Bbq'), ['BBQ'])
 })
 
-test('활용 예시 사진: 쉼표가 있는 메모는 한 장이고 추천은 고른 순서대로 이어진다', () => {
+test('활용 예시 사진: 쉼표가 있는 메모는 한 장이고 추천은 고른 순서대로 이어지며 공백·표기 중복은 첫 표기만 남긴다', () => {
   const note = '버터를 바르거나, 에어프라이어에 5분 돌려도 됨'
   assert.deepEqual(usagePhotoItems({ usageNote: ` ${note} `, usageSelections: [] }), [note])
   assert.deepEqual(usagePhotoItems({ usageNote: ' ', usageSelections: [' 회 ', '구이', '회'] }), ['회', '구이'])
   assert.deepEqual(usagePhotoItems({ usageNote: note, usageSelections: ['회·초밥', '버터 토스트', note] }), [
     note, '회·초밥', '버터 토스트',
   ])
+  assert.deepEqual(usagePhotoItems({ usageNote: '새우튀김', usageSelections: ['새우 튀김'] }), ['새우튀김'])
+  assert.deepEqual(usagePhotoItems({ usageNote: '새우  튀김', usageSelections: ['새우튀김', 'BBQ', 'bbq'] }), ['새우 튀김', 'BBQ'])
+  assert.deepEqual(usagePhotoItems({ usageNote: '새우 튀김', usageSelections: ['새우튀김'.normalize('NFD')] }), ['새우 튀김'])
 })
 
 test('활용 예시 사진: 10장 경계에서 중복은 한 번만 세고 11장도 자르지 않는다', () => {
@@ -64,13 +97,18 @@ test('활용 예시 사진: 10장 경계에서 중복은 한 번만 세고 11장
   const selections = Array.from({ length: 9 }, (_, index) => `추천 ${index + 1}`)
 
   assert.equal(usagePhotoItems({ usageNote, usageSelections: [...selections, selections[0]] }).length, 10)
+  assert.equal(usagePhotoItems({ usageNote: '새우 튀김', usageSelections: [...selections, '새우튀김', '추천1'] }).length, 10)
   assert.equal(usagePhotoItems({ usageNote, usageSelections: [...selections, '추천 10'] }).length, 11)
 })
 
-test('추천 누르기: 선택 목록에 없으면 추가하고 이미 있으면 뺀다', () => {
+test('추천 누르기: 선택 목록에 없으면 추가하고 공백·표기만 달라도 이미 있으면 뺀다', () => {
   assert.deepEqual(toggleUsageSelection([], '회'), ['회'])
   assert.deepEqual(toggleUsageSelection(['회'], '소금구이'), ['회', '소금구이'])
   assert.deepEqual(toggleUsageSelection(['회', '소금구이'], '회'), ['소금구이'])
+  assert.deepEqual(toggleUsageSelection(['새우튀김'], '새우 튀김'), [])
+  assert.deepEqual(toggleUsageSelection(['새우튀김', '소금구이'], '새우 튀김'), ['소금구이'])
+  assert.deepEqual(toggleUsageSelection(['BBQ', '구이'], 'bbq'), ['구이'])
+  assert.deepEqual(toggleUsageSelection(['회'], '   '), ['회'])
 })
 
 test('추천 후보: 후보 안의 쉼표는 가운뎃점으로 바꿔서, 눌렀을 때 하나로 들어가고 다시 누르면 빠진다', () => {
@@ -81,22 +119,29 @@ test('추천 후보: 후보 안의 쉼표는 가운뎃점으로 바꿔서, 눌�
   assert.deepEqual(toggleUsageSelection(once, item), [])
 })
 
-test('추천 후보: 빈 후보와 겹치는 후보는 뺀다', () => {
+test('추천 후보: 빈 후보와 공백·표기만 다른 겹치는 후보는 첫 표기만 남긴다', () => {
   assert.deepEqual(cleanSuggestions(['회', ' ', '회', '구이']), ['회', '구이'])
+  assert.deepEqual(cleanSuggestions(['새우 튀김', '새우튀김']), ['새우 튀김'])
+  assert.deepEqual(cleanSuggestions(['새우  튀김', '새우튀김']), ['새우 튀김'])
+  assert.deepEqual(cleanSuggestions(['BBQ', 'bbq']), ['BBQ'])
 })
 
-test('추천 응답: 이유(items)가 있으면 이름과 이유를 함께 읽는다', () => {
+test('추천 응답: 이유(items)가 있으면 이름과 이유를 함께 읽고 공백 차이 중복도 뺀다', () => {
   const body = {
     suggestions: ['참도미 소금구이', '회, 초밥'],
     items: [
       { name: '참도미 소금구이', reason: ' 술안주로 좋습니다. ' },
       { name: '회, 초밥', reason: '' },
       { name: '참도미 소금구이', reason: '겹친 후보' },
+      { name: '참도미소금구이', reason: '공백만 다른 중복 후보' },
+      { name: '새우 튀김', reason: '바삭하게 튀겨 먹기 좋습니다.' },
+      { name: '새우튀김', reason: '공백 없는 중복 후보' },
     ],
   }
   assert.deepEqual(readSuggestions(body), [
     { name: '참도미 소금구이', reason: '술안주로 좋습니다.' },
     { name: '회·초밥', reason: '' },
+    { name: '새우 튀김', reason: '바삭하게 튀겨 먹기 좋습니다.' },
   ])
 })
 

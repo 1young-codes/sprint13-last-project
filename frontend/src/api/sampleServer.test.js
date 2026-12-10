@@ -15,6 +15,20 @@ test('예시 모드: 활용 예시가 10개를 넘으면 자르지 않고 막는
   assert.throws(() => createSampleJob(input(eleven)), { message: '활용 예시는 10개까지 고를 수 있습니다.' })
   const tenWithRepeat = Array.from({ length: 10 }, (_, i) => `요리${i + 1}`).concat('요리1').join(', ')
   assert.ok(createSampleJob(input(tenWithRepeat)).jobId)
+  const tenWithSpacedDup = Array.from({ length: 10 }, (_, i) => `요리 ${i + 1}`).concat('요리1').join(', ')
+  assert.ok(createSampleJob(input(tenWithSpacedDup)).jobId)
+
+  // 새 방식(usageNote + usageSelections)에서도 공백만 다른 중복은 한 번으로 센다
+  const nineSelections = Array.from({ length: 9 }, (_, i) => `추천 ${i + 1}`)
+  const separatedInput = (usageNote, usageSelections) => ({
+    ...input(''),
+    usageNote,
+    usageSelections,
+  })
+  assert.ok(createSampleJob(separatedInput('새우 튀김', [...nineSelections, '새우튀김', '추천1'])).jobId)
+  assert.throws(() => createSampleJob(separatedInput('새우 튀김', [...nineSelections, '추천 10'])), {
+    message: '활용 예시는 10개까지 고를 수 있습니다.',
+  })
 })
 
 test('예시 모드: 고르지 않은 활용 예시나 각도를 다시 만들라고 하면 422로 답한다', () => {
