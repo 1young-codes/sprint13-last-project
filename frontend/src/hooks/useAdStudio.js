@@ -13,6 +13,7 @@ import {
   planAdEdit,
   revertAdVersion,
   saveLastAdId,
+  startedAt,
 } from '../api/adApi.js'
 import { POLL_MS } from '../api/postApi.js'
 import {
@@ -41,7 +42,6 @@ import {
 // 고치는 중이었으면 광고 상태의 editing_plan_id로 이어서 묻는다.
 
 const OFFLINE_LIMIT = 3 // 상태를 묻다가 연결이 이만큼 연달아 끊기면 실패로 본다
-const now = () => Date.now() // 진행 시간을 잴 때 시작 시각
 const EMPTY_FORM = { productName: '', unit: '', price: '', usageExample: '', notes: '', idea: '' }
 
 export function useAdStudio() {
@@ -222,7 +222,7 @@ export function useAdStudio() {
     openId.current = result.adId
     setAdId(result.adId)
     setAd({ ad_id: result.adId, status: 'queued', stage: null, queue_position: null, message: '', image_url: null, fields: { product_name: form.productName.trim() } })
-    setCreateStartedAt(now())
+    setCreateStartedAt(startedAt(`ad:${result.adId}`, { fresh: true }))
     setVersions(null)
     setView('studio')
   }
@@ -258,11 +258,11 @@ export function useAdStudio() {
     const body = result.body
     saveLastAdId(id)
     setAd(body)
-    setCreateStartedAt(now()) // 서버 시각(created)은 시간대가 없어 어긋날 수 있어, 다시 연 때부터 잰다
+    setCreateStartedAt(startedAt(`ad:${id}`)) // 이 브라우저에서 시작했으면 그 시각, 아니면 다시 연 때부터 잰다
     if (body.status === 'ready') {
       loadVersions(id)
       // 고치는 중에 새로고침했으면 그 고치기를 이어서 묻는다
-      if (body.editing_plan_id) setEdit({ planId: body.editing_plan_id, status: 'queued', queue_position: null, startedAt: now(), fast: null })
+      if (body.editing_plan_id) setEdit({ planId: body.editing_plan_id, status: 'queued', queue_position: null, startedAt: startedAt(`plan:${body.editing_plan_id}`), fast: null })
     }
   }
 
@@ -271,7 +271,7 @@ export function useAdStudio() {
     if (openId.current !== id || !result.ok) return
     setAd(result.body)
     loadVersions(id)
-    if (result.body.editing_plan_id) setEdit({ planId: result.body.editing_plan_id, status: 'queued', queue_position: null, startedAt: now(), fast: null })
+    if (result.body.editing_plan_id) setEdit({ planId: result.body.editing_plan_id, status: 'queued', queue_position: null, startedAt: startedAt(`plan:${result.body.editing_plan_id}`), fast: null })
   }
 
   async function loadVersions(id) {
@@ -364,7 +364,7 @@ export function useAdStudio() {
       if (result.status === 409 || result.status === 404) refreshAd(adId)
       return
     }
-    setEdit({ planId: plan.planId, status: 'queued', queue_position: null, startedAt: now(), fast: plan.fast })
+    setEdit({ planId: plan.planId, status: 'queued', queue_position: null, startedAt: startedAt(`plan:${plan.planId}`, { fresh: true }), fast: plan.fast })
     setEditPhase('idle')
   }
 

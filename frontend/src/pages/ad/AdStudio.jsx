@@ -48,7 +48,8 @@ function AdWork({ studio }) {
   async function save() {
     setSaveError('')
     const ext = USE_SAMPLE ? 'jpg' : 'png'
-    const saved = await downloadAd(ad.image_url, `${productName || '광고'}-${ad.current ?? 'original'}.${ext}`)
+    // 파일 이름은 화면의 버전 이름과 같게 한국어로 쓴다. 예: 참도미-처음광고, 참도미-2번째수정
+    const saved = await downloadAd(ad.image_url, `${productName || '광고'}-${versionName(ad.current ?? 'original').replace(/\s/g, '')}.${ext}`)
     if (!saved) setSaveError('광고 사진을 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.')
   }
 

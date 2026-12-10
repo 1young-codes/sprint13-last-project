@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { postSlides, usageSlides } from '../postSlides.js'
 import { formatDuration, redoSeconds } from '../anglePresets.js'
 
@@ -38,6 +38,11 @@ export default function PostCard({
 }) {
   const label = LABELS[kind]
   const slides = kind === 'usage' ? usageSlides(result) : postSlides(result, pendingAngles)
+  const urls = slides.map((item) => item.url).filter(Boolean).join(' ')
+  // 다 만든 사진은 미리 받아 둔다. 넘길 때마다 받기 시작하면 서버 사진이 5~10초 회색 빈칸으로 보였다 (12/9 재시연)
+  useEffect(() => {
+    for (const url of urls.split(' ').filter(Boolean)) new Image().src = url
+  }, [urls])
   const [index, setIndex] = useState(0)
   const current = Math.min(index, slides.length - 1)
   const slide = slides[current]
@@ -199,5 +204,29 @@ function SlideView({ slide, empty, dimmed }) {
   if (slide.error) return <span className="slide-wait">{slide.label}: {slide.error}</span>
   if (!slide.url) return <span>{empty}</span>
   // key: 사진을 넘길 때 새 사진이 받아지기 전까지 이전 사진이 남아 보이지 않게 한다
-  return <img key={slide.url} src={slide.url} alt={slide.label} className={dimmed ? 'dimmed' : undefined} />
+  return <SlideImage key={slide.url} slide={slide} dimmed={dimmed} />
+}
+
+// 사진을 받는 동안에는 빈 회색 칸 대신 "불러오는 중" 표시를 보여 준다. 사진은 그 위에 겹쳐 그려진다.
+function SlideImage({ slide, dimmed }) {
+  const [state, setState] = useState('loading') // loading | loaded | failed
+  return (
+    <>
+      {state === 'loading' && (
+        <span className="slide-wait">
+          <span className="spinner" aria-hidden="true" />
+          사진을 불러오는 중입니다
+        </span>
+      )}
+      {state === 'failed' && <span className="slide-wait">사진을 불러오지 못했습니다. 잠시 뒤 다시 넘겨 보세요.</span>}
+      <img
+        src={slide.url}
+        alt={slide.label}
+        className={dimmed ? 'dimmed' : undefined}
+        style={state === 'failed' ? { display: 'none' } : undefined}
+        onLoad={() => setState('loaded')}
+        onError={() => setState('failed')}
+      />
+    </>
+  )
 }

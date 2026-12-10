@@ -14,13 +14,38 @@ export const TABS = [
   { id: 'ad', label: '광고 만들기' }, // 레이어 광고 만들기·고치기 (#74, 계약 #80 안건 1)
 ]
 
+// 지금 열린 탭을 이 브라우저 창에 적어 둔다. 새로고침해도 보던 탭이 그대로 열린다 (12/9: 광고 탭에서 새로고침하면 게시글 만들기로 돌아갔다).
+const TAB_KEY = 'store-sns.tab'
+
+function loadTab() {
+  try {
+    const saved = sessionStorage.getItem(TAB_KEY)
+    return TABS.some((tab) => tab.id === saved) ? saved : 'post'
+  } catch {
+    return 'post'
+  }
+}
+
+function saveTab(id) {
+  try {
+    sessionStorage.setItem(TAB_KEY, id)
+  } catch {
+    // 저장이 안 되는 브라우저: 새로고침하면 게시글 만들기부터 보인다
+  }
+}
+
 export function useApp() {
   const [account, setAccount] = useState(loadAccount) // 연결된 인스타그램 계정 (없으면 null)
   const [showGuide, setShowGuide] = useState(false) // 계정 만드는 방법 화면을 보고 있는지
   const [connecting, setConnecting] = useState(false)
   const [store, setStore] = useState(loadStore) // 가게 정보 (가게 이름 등)
   const [feed, setFeed] = useState(loadFeed) // 게시한 게시글 목록 (최신이 앞)
-  const [current, setCurrent] = useState('post')
+  const [current, setCurrentTab] = useState(loadTab)
+
+  function setCurrent(id) {
+    saveTab(id)
+    setCurrentTab(id)
+  }
 
   async function connect() {
     setConnecting(true)
