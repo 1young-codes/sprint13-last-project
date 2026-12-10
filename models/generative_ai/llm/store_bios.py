@@ -14,11 +14,22 @@ MAX_BIO_LENGTH = 150  # 인스타그램 소개 칸 길이 제한
 
 def generate_store_bios(store_name: str, category: str = "", mood: str = "", note: str = "") -> list[str]:
     """가게 이름과 사장님이 적은 정보로 인스타그램 소개글 후보를 최대 세 개 반환합니다. 실패하면 빈 목록입니다."""
-    store = {"store_name": store_name, "category": category, "mood": mood, "note": note}
-    store = {key: " ".join(value.split()) for key, value in store.items()}
-    if not store["store_name"]:
+    name = store_name.strip()
+    if not name:
         return []
-    store = {key: value for key, value in store.items() if value}  # 비운 칸은 보내지 않는다
+
+    details = {
+        key: " ".join(value.split())
+        for key, value in (("category", category), ("mood", mood), ("note", note))
+        if value.strip()
+    }
+    if not details:
+        if len(name) > MAX_BIO_LENGTH:
+            return []
+        bio = f"{name}입니다."
+        return [bio if len(bio) <= MAX_BIO_LENGTH else name]
+
+    store = {"store_name": " ".join(name.split()), **details}
 
     try:
         instructions = PROMPT_PATH.read_text(encoding="utf-8")
