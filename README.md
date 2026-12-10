@@ -53,7 +53,9 @@ flowchart TD
 
 ```text
 sprint13-last-project/
-├── frontend/                       # 화면. app.py는 결과 확인용 임시 화면
+├── frontend/                       # 사장님이 쓰는 화면 (React). 실행 방법은 frontend/README.md
+│   ├── src/                        # 화면 코드: 모양(pages, components), 동작(hooks), 서버 연결(api)
+│   └── app.py                      # 초기(11월) 결과 확인용 Streamlit 화면. 지금은 쓰지 않음
 ├── models/
 │   └── generative_ai/              # 생성형 AI 기능. 기능마다 폴더 하나, 그 안 tests/에 검증 코드
 │       ├── camera_angle_presets/   # 카메라 각도 바꾸기
@@ -89,7 +91,7 @@ sprint13-last-project/
 | Language | Python, JavaScript |
 | Image Model | Qwen-Image 2.1 (각도 바꾸기), PixRestore XL (업스케일) |
 | Text Model | OpenAI API (gpt-5-mini) |
-| Framework | PyTorch, Diffusers, FastAPI (예정), React |
+| Framework | PyTorch, Diffusers, FastAPI, React (Vite) |
 | Environment | GCP VM (g2-standard-4, NVIDIA L4), Docker |
 | Project Management | Jira |
 | Version Control | Git, GitHub |
