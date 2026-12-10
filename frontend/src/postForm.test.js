@@ -6,6 +6,7 @@ import {
   formatElapsed,
   hasUsage,
   missingFields,
+  hasStarted,
   parsePrice,
   readSuggestions,
   toggleUsageSelection,
@@ -35,6 +36,15 @@ test('빠진 칸: 다 넣으면 비어 있고, 기타는 비어도 된다', () =
 
 test('빠진 칸: 화면에 보이는 이름으로 순서대로 알려 준다', () => {
   assert.deepEqual(missingFields(null, EMPTY_FORM), ['제품 사진', '품목', '단위', '가격', '활용 예시'])
+})
+
+test('입력 시작: 아무것도 안 넣거나 빈칸만 넣으면 아직 시작 전이고, 사진이나 칸 하나라도 넣으면 시작이다', () => {
+  assert.equal(hasStarted(null, EMPTY_FORM), false)
+  assert.equal(hasStarted(null, { ...EMPTY_FORM, productName: '   ', notes: ' ' }), false)
+  assert.equal(hasStarted({ name: 'domi.jpg' }, EMPTY_FORM), true)
+  assert.equal(hasStarted(null, { ...EMPTY_FORM, price: '2' }), true)
+  assert.equal(hasStarted(null, { ...EMPTY_FORM, notes: '무첨가 빼주세요' }), true)
+  assert.equal(hasStarted(null, { ...EMPTY_FORM, usageSelections: ['회'] }), true)
 })
 
 test('빠진 칸: 빈칸만 넣거나 가격이 잘못되면 빠진 것으로 본다', () => {
