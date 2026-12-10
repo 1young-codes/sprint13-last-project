@@ -1,4 +1,5 @@
 import json
+import unicodedata
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -103,6 +104,22 @@ class UsageSuggestionsTest(unittest.TestCase):
             {"name": "참도미 소금구이", "reason": "저녁 한 상에 어울립니다."},
             {"name": "참도미 회", "reason": ""},
             {"name": "참도미 맑은탕", "reason": ""},
+        ])
+
+    def test_deduplicates_spacing_unicode_and_case_variants_keeping_first(self):
+        self.create.return_value.output_text = json.dumps(
+            {"suggestions": [
+                {"name": "새우 튀김", "reason": "바삭한 안주로 좋습니다."},
+                {"name": "새우튀김", "reason": "공백만 다른 중복"},
+                {"name": unicodedata.normalize("NFD", "새우 튀김"), "reason": "유니코드 정규화 중복"},
+                {"name": "새우 BBQ", "reason": "캠핑 구이로 어울립니다."},
+                {"name": "새우bbq", "reason": "대소문자·공백 중복"},
+            ]}
+        )
+
+        self.assertEqual(generate_usage_suggestions_with_reasons("새우"), [
+            {"name": "새우 튀김", "reason": "바삭한 안주로 좋습니다."},
+            {"name": "새우 BBQ", "reason": "캠핑 구이로 어울립니다."},
         ])
 
     def test_skips_model_for_empty_name(self):

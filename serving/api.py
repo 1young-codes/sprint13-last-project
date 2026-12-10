@@ -16,6 +16,8 @@ import sys
 import threading
 import time
 import tomllib
+import unicodedata
+from collections.abc import Iterable
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime
 from functools import cache
@@ -156,9 +158,30 @@ def reload_gpu_models() -> None:
     log.info("모델 다시 올리기 %.1f초", time.perf_counter() - started)
 
 
+def usage_key(text: str) -> str:
+    """공백·유니코드 정규화·영문 대소문자 차이를 무시한 활용 예시 중복 판별용 키."""
+    return re.sub(r"\s+", "", unicodedata.normalize("NFC", text)).casefold()
+
+
+def dedupe_usages(items: Iterable[str]) -> list[str]:
+    """앞뒤·연속 공백을 정리하고, 공백·표기만 다른 중복은 처음 등장한 표기만 남긴다."""
+    seen: set[str] = set()
+    result: list[str] = []
+    for item in items:
+        cleaned = " ".join(item.split())
+        if not cleaned:
+            continue
+        key = usage_key(cleaned)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        result.append(cleaned)
+    return result
+
+
 def usage_items(text: str) -> list[str]:
-    """활용 예시 칸을 쉼표로 나눈다(화면 postForm.js의 usageItems와 같다). 겹치면 한 번만 둔다."""
-    return list(dict.fromkeys(item.strip() for item in re.split(r"[,，、]", text) if item.strip()))
+    """활용 예시 칸을 쉼표로 나눈다(화면 postForm.js의 usageItems와 같다). 겹치면 처음 표기만 한 번 둔다."""
+    return dedupe_usages(re.split(r"[,，、]", text))
 
 
 def usage_photo_process(folder: Path, usages: list[str], seed: int = 0) -> list[Image.Image | None]:
@@ -758,7 +781,7 @@ def create_app() -> FastAPI:
         if use_usage_details:
             usage_parts = ([usage_memo] if usage_memo else []) + selections
             usage_example = ", ".join(usage_parts)
-            usages = list(dict.fromkeys(usage_parts))
+            usages = dedupe_usages(usage_parts)
         else:
             usages = usage_items(usage_example)
         # 화면에 그대로 보여주므로 값 이름 대신 화면에 보이는 이름으로 쓴다

@@ -1,9 +1,11 @@
+import { hasUsage, usageKey } from '../postForm.js'
+
 // 활용 예시 추천 후보. 직접 입력과 별개로 누르면 선택되고, 다시 누르면 해제된다.
 // 추천 이유(#44)가 있으면 후보마다 한 줄씩 옆에 보여 주고, 하나도 없으면 예전처럼 버튼만 한 줄로 놓는다.
 export default function UsageSuggestions({ suggestions, suggesting, picked, onPick }) {
   const options = [
     ...suggestions,
-    ...picked.filter((name) => !suggestions.some((item) => item.name === name)).map((name) => ({ name })),
+    ...picked.filter((name) => !suggestions.some((item) => usageKey(item.name) === usageKey(name))).map((name) => ({ name })),
   ]
   const loading = suggesting && (
     <p className="suggest-wait" role="status">
@@ -13,18 +15,21 @@ export default function UsageSuggestions({ suggestions, suggesting, picked, onPi
   )
   if (options.length === 0) return loading || null
   const withReasons = options.some((item) => item.reason)
-  const chip = (item) => (
-    <button
-      key={item.name}
-      type="button"
-      className={picked.includes(item.name) ? 'chip on' : 'chip'}
-      aria-pressed={picked.includes(item.name)}
-      onClick={() => onPick(item.name)}
-    >
-      {picked.includes(item.name) ? '✓ ' : '+ '}
-      {item.name}
-    </button>
-  )
+  const chip = (item) => {
+    const selected = hasUsage(picked, item.name)
+    return (
+      <button
+        key={item.name}
+        type="button"
+        className={selected ? 'chip on' : 'chip'}
+        aria-pressed={selected}
+        onClick={() => onPick(item.name)}
+      >
+        {selected ? '✓ ' : '+ '}
+        {item.name}
+      </button>
+    )
+  }
   if (!withReasons) {
     return (
       <div className="suggest">
