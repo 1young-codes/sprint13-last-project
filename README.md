@@ -1,6 +1,6 @@
-# 우리 가게 SNS: 소상공인 인스타그램 게시글 생성 서비스 (가제)
+# 우리 가게 SNS: 소상공인 인스타그램 게시글 생성 서비스
 
-소상공인이 제품 사진 한 장과 상품 정보를 넣으면, 인스타그램에 올릴 게시글 2개(실물 소개, 활용 예시)의 사진과 문구를 만들어 주는 서비스입니다.
+소상공인이 제품 사진 한 장과 상품 정보를 넣으면, 인스타그램에 올릴 게시글 2개(제품 소개, 활용 예시)의 사진과 문구를 만들고 인스타그램에 올려 주는 서비스입니다.
 
 > Codeit AI Engineer Bootcamp 13기 고급 프로젝트 (1팀)  
 > Project Period: **2026.11.19 ~ 2026.12.18**
@@ -10,21 +10,30 @@
 - 대상: 광고와 콘텐츠 제작이 어렵거나 생소한 소상공인
 - 목표: 디자인과 글쓰기 경험이 없어도 SNS 게시글을 올릴 수 있게 한다
 - 메인 기능: 제품 사진과 상품 정보(품목, 단위, 가격, 활용 예시)를 넣으면 게시글 2개가 나온다
-  - 실물 소개: 원본 제품을 보존한 채 각도, 해상도, 색감을 다듬은 사진과 소개 문구
+  - 제품 소개: 원본 제품을 보존한 채 각도, 해상도, 색감을 다듬은 사진과 소개 문구
   - 활용 예시: 제품을 쓰는 장면을 연출한 사진과 활용 문구
-- 다음 단계: 인스타그램 비즈니스 계정 연결, 가게 프로필(사진, 소개글) 만들기
+- 그 밖의 기능
+  - 가게 설정: 가게 이름, 한 줄 소개, 업종, 분위기를 넣으면 프로필에 쓸 로고와 소개글 후보를 만든다
+  - 게시: 만든 게시글을 팀 시연용 인스타그램 계정에 올린다. 올린 글은 내 피드에 쌓인다
+  - 광고 만들기: 글자가 들어간 광고 사진을 만들고 말로 고친다
+- 하지 않은 것: 사장님 본인의 인스타그램 계정으로 로그인하기. 조사한 내용은 [docs/instagram-login.md](docs/instagram-login.md)에 있다
 
 ### 서비스 흐름
 
 ```mermaid
 flowchart TD
-    A[입력: 제품 사진 + 상품 정보 + 카메라 각도 선택] --> B[실물 사진: 각도 → 업스케일 → 보정]
-    A --> C[활용 예시 사진]
-    A --> D[문구 2개: 상품 소개, 활용 예시]
-    B --> E[API 서버]
+    S["가게 설정: 가게 이름, 한 줄 소개, 업종, 분위기"] --> S2["로고와 소개글 후보"]
+    A["게시글 만들기 입력: 제품 사진 + 상품 정보 + 카메라 각도 선택"] --> B["제품 소개 사진: 각도 → 업스케일 → 보정"]
+    A --> C["활용 예시 사진"]
+    A --> D["문구 2개와 해시태그"]
+    B --> E["API 서버"]
     C --> E
     D --> E
-    E --> F[화면: 게시글 2개 미리보기]
+    E --> F["화면: 게시글 2개 미리보기, 문구 고치기, 사진 다시 만들기"]
+    F --> G["인스타그램 게시"]
+    G --> H["내 피드"]
+    P["광고 만들기 입력: 사진 + 품목 + 가격"] --> Q["광고 사진"]
+    Q --> R["말로 고치기, 버전 되돌리기, 내려받기"]
 ```
 
 ## 👥 Team
@@ -59,11 +68,16 @@ sprint13-last-project/
 ├── models/
 │   └── generative_ai/              # 생성형 AI 기능. 기능마다 폴더 하나, 그 안 tests/에 검증 코드
 │       ├── camera_angle_presets/   # 카메라 각도 바꾸기
-│       ├── fast_image_generation/  # 이미지 생성 모델 불러오기와 속도 개선
 │       ├── upscales/               # 사진 키우기
-│       └── llm/                    # 상품 소개, 활용 예시 문구 생성
-├── serving/                        # 모델 결과를 화면에 잇는 코드
-├── docs/                           # 결과 파일 형식, PR 전후 이미지
+│       ├── photo_retouch/          # 사진 보정
+│       ├── usage_examples/         # 활용 예시 사진 만들기
+│       ├── ad_layers/              # 광고 사진 만들기와 고치기
+│       ├── logo_generation/        # 가게 로고 만들기
+│       ├── fast_image_generation/  # 이미지 생성 모델 불러오기와 속도 개선
+│       └── llm/                    # 문구 생성: 상품 소개, 활용 예시, 활용 예시 추천, 가게 소개글, 해시태그
+├── serving/                        # API 서버와 인스타그램 게시. 주소와 값은 docs/api-spec.md
+├── evaluation/                     # 평가 도구와 결과: 상품 보존, 수정 요청 분기
+├── docs/                           # API 명세, 광고 연결 문서, 인스타그램 로그인 조사, PR 전후 이미지
 ├── Dockerfile
 ├── docker-compose.yml              # 시연용 실행 환경
 ├── requirements.txt
@@ -82,15 +96,16 @@ sprint13-last-project/
 | `/data/venvs/기능이름` | 공용 환경과 버전이 달라야 하는 기능의 환경 |
 | `/data/datasets` | 입력 사진 |
 | `/data/outputs/기능이름` | 기능별 결과 |
-| `/data/outputs/demo` | 임시 화면이 읽는 결과. 형식은 [docs/result-format.md](docs/result-format.md) |
+| `/data/outputs/demo` | 예전 임시 화면(`frontend/app.py`)이 읽던 결과. 형식은 [docs/result-format.md](docs/result-format.md) |
 
 ## 🛠️ Development Environment
 
 | Category | Stack |
 | --- | --- |
 | Language | Python, JavaScript |
-| Image Model | Qwen-Image 2.1 (각도 바꾸기), PixRestore XL (업스케일) |
-| Text Model | OpenAI API (gpt-5-mini) |
+| Image Model | Qwen-Image 2.1 (각도 바꾸기, 광고, 로고), MOSS-Image SFT (활용 예시, 로고), PixRestore XL (업스케일), BiRefNet (제품 영역 나누기) |
+| Text Model | OpenAI API (gpt-5-mini: 문구, 활용 예시 추천, 가게 소개글), Gemini API (gemini-3.5-flash-lite: 해시태그) |
+| External | Instagram API (게시), Google Cloud Storage (게시용 사진 주소) |
 | Framework | PyTorch, Diffusers, FastAPI, React (Vite) |
 | Environment | GCP VM (g2-standard-4, NVIDIA L4), Docker |
 | Project Management | Jira |
@@ -113,8 +128,9 @@ sprint13-last-project/
 ## ⚠️ 알려진 한계
 
 - Qwen-Image 2.1은 비상업 연구용 라이선스입니다. 실제 서비스로 내려면 별도 라이선스나 다른 모델이 필요합니다.
-- 인스타그램에 실제로 게시하려면 Meta의 앱 심사가 필요합니다. 시연은 팀이 관리하는 계정으로 진행할 예정입니다.
-- 사진 한 장을 끝까지 만드는 데 수 분이 걸립니다. 모델을 미리 띄워 두는 방식으로 줄일 계획입니다.
+- 사장님 본인의 인스타그램 계정으로 올리려면 Meta의 앱 심사가 필요합니다. 지금은 팀이 관리하는 시연용 계정 하나에만 올립니다. 조사한 내용은 [docs/instagram-login.md](docs/instagram-login.md)에 있습니다.
+- 게시글 2개를 만드는 데 약 5분이 걸립니다(각도를 고르지 않았을 때, 11월 30일 실제 서버에서 304.7초). 기능별 시간은 [frontend/README.md](frontend/README.md)의 표에 있습니다.
+- 내 피드는 브라우저에만 저장됩니다. 다른 브라우저나 기기에서는 보이지 않습니다.
 
 ## 📎 Reports
 
