@@ -85,7 +85,7 @@ export default function InputStep({ post }) {
         onPick={pickSuggestion}
       />
       {/* 직접 적은 메모는 쉼표가 있어도 사진 1장이라(#73), 여러 장을 기대하지 않게 장수를 알려 준다 */}
-      <p className="hint">추천을 고르거나 활용 방법을 직접 적어주세요. 사진은 고른 추천마다 1장, 직접 적은 내용은 쉼표가 있어도 통째로 1장 만들어요. 여러 장을 받으려면 추천을 여러 개 고르세요.</p>
+      <p className="hint">추천을 고르거나 활용 방법을 직접 적어주세요. 사진은 고른 추천마다 1장, 직접 적은 내용은 쉼표가 있어도 통째로 1장 만듭니다.</p>
 
       <label className="field-label" htmlFor="notes">기타 <span className="optional">(선택)</span></label>
       <textarea
