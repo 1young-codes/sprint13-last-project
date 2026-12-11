@@ -1359,3 +1359,96 @@ def test_interpret_failure_is_502_and_answer_can_be_retried(client, ad, monkeypa
     assert client.post(f"{url}/answer", json={"answers": ["text_size"]}).status_code == 502
     monkeypatch.setattr(api, "answer_clarify", lambda folder, part, branch: [dict(STEP, branch=branch)])
     assert client.post(f"{url}/answer", json={"answers": ["text_size"]}).json()["clarify"] == []
+
+
+FAKE_LOGO = '''
+import json, sys, time
+from pathlib import Path
+from PIL import Image
+
+fields_path, output = Path(sys.argv[1]), Path(sys.argv[2])
+fields = json.loads(fields_path.read_text(encoding="utf-8"))
+name = fields["store_name"]
+if name == "느림":
+    time.sleep(30)
+if name == "고장":
+    sys.exit(1)
+items = []
+for model in ("qwen", "moss"):
+    for seed in (1, 2, 3):
+        folder = output / f"seed{seed}" / model
+        folder.mkdir(parents=True)
+        Image.new("RGBA", (8, 8)).save(folder / "normalized.png")
+        items.append({"model": model, "seed": seed, "file": f"seed{seed}/{model}/normalized.png"})
+(output / "candidates.json").write_text(json.dumps({"brief": {}, "candidates": items}), encoding="utf-8")
+'''
+
+LOGO_FIELDS = {"store_name": "달빛문고", "category": "독립서점", "mood": "warm_craft"}
+
+
+@pytest.fixture
+def logo_dir(client, tmp_path, monkeypatch):
+    script = tmp_path / "fake_logo.py"
+    script.write_text(FAKE_LOGO, encoding="utf-8")
+    folder = tmp_path / "logos"
+    monkeypatch.setattr(api, "LOGO_DIR", folder)
+    monkeypatch.setattr(api, "logo_command", [sys.executable, str(script)])
+    monkeypatch.setattr(api, "gpu_released", contextlib.nullcontext)
+    return folder
+
+
+def wait_logo(client, logo_id, until=("ready", "failed", "cancelled")):
+    for _ in range(400):
+        body = client.get(f"/logos/{logo_id}").json()
+        if body["status"] in until:
+            return body
+        time.sleep(0.05)
+    raise AssertionError(f"로고가 {until}이 되지 않았습니다")
+
+
+def test_logo_makes_six_candidates_and_reads_from_disk_after_restart(client, logo_dir):
+    logo_id = client.post("/logos", data=LOGO_FIELDS).json()["logo_id"]
+    body = wait_logo(client, logo_id)
+    assert body["status"] == "ready" and body["fields"]["store_name"] == "달빛문고" and body["fields"]["logo_type"] == ""
+    assert [(c["model"], c["seed"]) for c in body["candidates"]] == [("qwen", 1), ("qwen", 2), ("qwen", 3),
+                                                                     ("moss", 1), ("moss", 2), ("moss", 3)]
+    assert client.get(body["candidates"][5]["image_url"]).status_code == 200
+    assert client.get(f"/logos/{logo_id}/candidates/6.png").status_code == 404
+    del api.logos[logo_id]  # 서버를 다시 켠 것처럼
+    assert len(client.get(f"/logos/{logo_id}").json()["candidates"]) == 6
+    assert client.post(f"/logos/{logo_id}/cancel").status_code == 409
+
+
+def test_logo_failure_and_timeout_leave_no_folder(client, logo_dir, monkeypatch):
+    body = wait_logo(client, client.post("/logos", data={**LOGO_FIELDS, "store_name": "고장"}).json()["logo_id"])
+    assert body["status"] == "failed" and body["message"] == api.LOGO_FAILED and body["candidates"] == []
+    monkeypatch.setattr(api, "LOGO_TIMEOUT", 1)
+    logo_id = client.post("/logos", data={**LOGO_FIELDS, "store_name": "느림"}).json()["logo_id"]
+    assert wait_logo(client, logo_id)["status"] == "failed" and not (logo_dir / logo_id).exists()
+
+
+def test_logo_cancel_while_queued_and_while_running(client, logo_dir):
+    slow = client.post("/logos", data={**LOGO_FIELDS, "store_name": "느림"}).json()["logo_id"]
+    wait_logo(client, slow, until=("running",))
+    queued = client.post("/logos", data=LOGO_FIELDS).json()["logo_id"]
+    assert client.get(f"/logos/{queued}").json()["queue_position"] == 1
+    assert client.post(f"/logos/{queued}/cancel").json() == {"logo_id": queued, "status": "cancelled"}
+    assert client.post(f"/logos/{slow}/cancel").json()["status"] == "running"
+    assert wait_logo(client, slow)["message"] == api.LOGO_CANCELLED
+    assert client.post("/logos/nope/cancel").status_code == 404 and client.get("/logos/nope").status_code == 404
+
+
+@pytest.mark.parametrize("fields, detail", [
+    ({"store_name": " "}, "가게 이름을 입력해 주세요."),
+    ({"category": ""}, "업종을 입력해 주세요."),
+    ({"logo_type": "big"}, "로고 모양은 symbol_only, symbol_with_text, wordmark 중 하나여야 합니다."),
+    ({"store_name": "가" * 31}, "가게 이름은 30자, 나머지 칸은 150자 이하로 적어 주세요."),
+])
+def test_logo_bad_input_is_422(client, logo_dir, fields, detail):
+    response = client.post("/logos", data={**LOGO_FIELDS, **fields})
+    assert response.status_code == 422 and response.json()["detail"] == detail
+
+
+def test_logo_without_models_is_409(client, logo_dir, monkeypatch):
+    monkeypatch.setattr(api, "logo_command", None)
+    assert client.post("/logos", data=LOGO_FIELDS).status_code == 409

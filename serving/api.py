@@ -68,6 +68,12 @@ AD_CANCELLED = "광고 만들기를 그만두었습니다."
 AD_STAGES = ("brief", "scene", "typeset", "compose")
 AD_FIELDS = ("product_name", "unit", "price_krw", "usage_example", "notes")
 INTERPRET_FAILED = "수정 요청을 해석하지 못했습니다. 다시 시도해 주세요."
+LOGO_DIR = Path(os.environ.get("API_LOGO_DIR", "/data/outputs/logos"))  # 로고 후보 폴더(candidates.json과 이미지)
+LOGO_TIMEOUT = 1200  # Qwen 3장과 MOSS 3장, 모델 두 번 불러오기. VM 실측 후 조정
+LOGO_FAILED = "로고를 만들지 못했습니다. 다시 시도해 주세요."
+LOGO_CANCELLED = "로고 만들기를 그만두었습니다."
+LOGO_FIELDS = ("store_name", "category", "mood", "note", "logo_type", "colors", "avoid")
+LOGO_TYPES = ("symbol_only", "symbol_with_text", "wordmark")
 
 log = logging.getLogger("api")
 
@@ -91,6 +97,8 @@ lock = threading.Lock()
 work: queue.Queue = queue.Queue()
 usage_process: subprocess.Popen | None = None  # 지금 도는 활용 예시 사진 프로세스. 취소하면 끝낸다
 ad_process: subprocess.Popen | None = None  # 지금 도는 광고 생성 프로세스. 취소하면 끝낸다
+logos: dict[str, dict] = {}  # 로고 작업. 다 만든 뒤에는 디스크(LOGO_DIR)가 기준이다
+logo_process: subprocess.Popen | None = None  # 지금 도는 로고 생성 프로세스. 취소하면 끝낸다
 
 
 class Cancelled(Exception):
@@ -110,6 +118,7 @@ make_angle = no_angle_model  # 서버를 켤 때 모델을 불러 바꾼다. 테
 retouch_photo = None  # 서버를 켤 때 보정 모델을 불러 채운다. None이면 보정 없이 원본을 쓴다.
 make_usage_photo = None  # 서버를 켤 때 채운다. None이면 활용 예시 사진을 만들지 않는다(image_url은 null).
 ad_command: list[str] | None = None  # 서버를 켤 때 광고 생성 명령을 채운다. None이면 광고를 만들지 않는다(--no-models).
+logo_command: list[str] | None = None  # 서버를 켤 때 로고 생성 명령(serving/logo_run.py)을 채운다. None이면 로고를 만들지 않는다
 
 
 def new_id() -> str:
@@ -410,6 +419,75 @@ def run_ad_task(ad_id: str) -> None:
         ad.update(update, stage=None)
 
 
+def logo_candidates(logo_id: str) -> list[dict] | None:
+    """다 만든 로고 후보(모델, 시드, 이미지 파일). 아직 없거나 없는 작업이면 None."""
+    path = LOGO_DIR / logo_id / "candidates.json"
+    if logo_id != Path(logo_id).name or not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))["candidates"]
+
+
+def logo_create_process(logo_id: str) -> None:
+    """로고 생성 명령을 서버 모델을 내린 동안 별도 프로세스로 돌린다. 후보가 한 장 이상 있어야 다 만든 것이다."""
+    global logo_process
+    logo = logos[logo_id]
+    folder = LOGO_DIR / logo_id
+    folder.mkdir(parents=True, exist_ok=True)
+    fields = folder / "fields.json"
+    fields.write_text(json.dumps(logo["fields"], ensure_ascii=False), encoding="utf-8")
+    logs = LOGO_DIR / ".logs"
+    logs.mkdir(exist_ok=True)
+    with gpu_released(), open(logs / f"{logo_id}.log", "w", encoding="utf-8") as out:
+        process = subprocess.Popen([*logo_command, str(fields), str(folder)], cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
+        with lock:
+            logo_process = process
+            if logo["cancel"]:  # 서버 모델을 내리는 사이에 들어온 취소
+                process.terminate()
+        try:
+            code = process.wait(timeout=LOGO_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            raise TimeoutError(f"로고 생성이 {LOGO_TIMEOUT}초를 넘었습니다")
+        finally:
+            with lock:
+                logo_process = None
+    if code == 0 and logo_candidates(logo_id):
+        return  # 다 만든 뒤 들어온 취소는 결과를 바꾸지 않는다
+    if logo["cancel"]:
+        raise Cancelled
+    raise RuntimeError(f"로고 생성 프로세스 종료 코드 {code}")
+
+
+def run_logo_task(logo_id: str) -> None:
+    global running
+    logo = logos[logo_id]
+    with lock:
+        if logo["status"] == "cancelled":  # 기다리다 취소된 차례. 취소할 때 waiting에서 이미 뺐다
+            return
+        waiting.remove(logo_id)
+        running += 1
+        logo["status"] = "running"
+    started = time.perf_counter()
+    try:
+        logo_create_process(logo_id)
+        update = {"status": "ready"}
+    except Cancelled:
+        log.info("%s 로고 취소", logo_id)
+        update = {"status": "cancelled", "message": LOGO_CANCELLED}
+    except Exception:
+        log.exception("%s 로고 생성 실패", logo_id)
+        update = {"status": "failed", "message": LOGO_FAILED}
+    finally:
+        with lock:
+            running -= 1
+        log.info("%s 로고 생성 끝 %.1f초", logo_id, time.perf_counter() - started)
+    if update["status"] != "ready":
+        shutil.rmtree(LOGO_DIR / logo_id, ignore_errors=True)  # 만들다 만 후보는 남기지 않는다. 로그는 .logs에 남는다
+    with lock:
+        logo.update(update)
+
+
 def ad_view(ad_id: str) -> dict:
     """다 만든 광고. 고치거나 되돌린 뒤에도 맞도록 지금 버전을 디스크에서 읽는다(서버를 다시 켠 뒤에도 같다)."""
     folder = AD_DIR / ad_id
@@ -675,6 +753,9 @@ def worker() -> None:
             continue
         if job_id in ads:  # 광고 최초 생성은 ad_id로 선다
             run_ad_task(job_id)
+            continue
+        if job_id in logos:  # 로고는 logo_id로 선다
+            run_logo_task(job_id)
             continue
         with lock:  # 대기열에서 빼기와 running 표시를 한 번에. 사이에 조회가 끼면 queue_position을 못 구한다
             if jobs[job_id]["skip"]:  # 기다리다 취소된 차례. 취소할 때 waiting에서 이미 뺐다
@@ -1176,6 +1257,72 @@ def create_app() -> FastAPI:
         items = generate_usage_suggestions_with_reasons(product_name)
         return {"suggestions": [item["name"] for item in items], "items": items}
 
+    @app.post("/logos", status_code=202)
+    def create_logo(store_name: str = Form(""), category: str = Form(""), mood: str = Form(""), note: str = Form(""),
+                    logo_type: str = Form(""), colors: str = Form(""), avoid: str = Form("")):
+        if logo_command is None:
+            raise HTTPException(status_code=409, detail="지금 서버는 모델 없이 켜져 있어 로고를 만들 수 없습니다.")
+        fields = {key: value.strip() for key, value in zip(LOGO_FIELDS, (store_name, category, mood, note, logo_type, colors, avoid))}
+        if not fields["store_name"]:
+            bad("가게 이름을 입력해 주세요.")
+        if not fields["category"]:
+            bad("업종을 입력해 주세요.")
+        if fields["logo_type"] not in ("", *LOGO_TYPES):
+            bad("로고 모양은 symbol_only, symbol_with_text, wordmark 중 하나여야 합니다.")
+        if len(fields["store_name"]) > MAX_STORE_NAME or any(len(fields[key]) > MAX_STORE_TEXT for key in LOGO_FIELDS[1:]):
+            bad(f"가게 이름은 {MAX_STORE_NAME}자, 나머지 칸은 {MAX_STORE_TEXT}자 이하로 적어 주세요.")
+        logo_id = new_id()
+        with lock:
+            logos[logo_id] = {"logo_id": logo_id, "status": "queued", "message": "", "fields": fields,
+                              "created": datetime.now().isoformat(timespec="seconds"), "cancel": False}
+            waiting.append(logo_id)
+        work.put((logo_id, None, None))
+        return {"logo_id": logo_id}
+
+    @app.get("/logos/{logo_id}")
+    def logo_status(logo_id: str):
+        with lock:
+            logo = logos.get(logo_id)
+            if logo is not None and logo["status"] != "ready":
+                return {key: logo[key] for key in ("logo_id", "status", "message", "fields", "created")} | {
+                    "queue_position": waiting.index(logo_id) + running if logo["status"] == "queued" else None,
+                    "candidates": []}
+        items = logo_candidates(logo_id)  # 메모리에 없으면(서버를 다시 켠 뒤) 디스크에서 찾는다
+        if items is None:
+            raise HTTPException(status_code=404, detail="없는 로고 작업입니다.")
+        fields = json.loads((LOGO_DIR / logo_id / "fields.json").read_text(encoding="utf-8"))
+        return {"logo_id": logo_id, "status": "ready", "message": "", "fields": fields,
+                "created": logo["created"] if logo else None, "queue_position": None,
+                "candidates": [{"model": item["model"], "seed": item["seed"],
+                                "image_url": f"/logos/{logo_id}/candidates/{n}.png"} for n, item in enumerate(items)]}
+
+    @app.get("/logos/{logo_id}/candidates/{n}.png")
+    def logo_file(logo_id: str, n: int):
+        items = logo_candidates(logo_id) or []
+        if not 0 <= n < len(items):
+            raise HTTPException(status_code=404, detail="없는 로고 후보입니다.")
+        return FileResponse(LOGO_DIR / logo_id / items[n]["file"], media_type="image/png")
+
+    @app.post("/logos/{logo_id}/cancel")
+    def cancel_logo(logo_id: str):
+        """기다리는 중이면 바로 빠지고, 만드는 중이면 생성 프로세스를 끝낸다(모델을 다시 올린 뒤 cancelled)."""
+        with lock:
+            logo = logos.get(logo_id)
+            if logo is None:
+                if logo_candidates(logo_id) is None:
+                    raise HTTPException(status_code=404, detail="없는 로고 작업입니다.")
+                raise HTTPException(status_code=409, detail="이미 끝난 작업입니다.")
+            if logo["status"] == "queued":
+                waiting.remove(logo_id)
+                logo.update(status="cancelled", message=LOGO_CANCELLED)
+            elif logo["status"] == "running":
+                logo["cancel"] = True
+                if logo_process is not None:
+                    logo_process.terminate()
+            else:
+                raise HTTPException(status_code=409, detail="이미 끝난 작업입니다.")
+            return {"logo_id": logo_id, "status": logo["status"]}
+
     @app.get("/store/bio-suggestions")
     def store_bio_suggestions(store_name: str = "", category: str = "", mood: str = "", note: str = ""):
         # 인스타그램 API로는 프로필을 바꿀 수 없어서, 소개글 후보를 돌려주고 사장님이 복사해 붙여 넣는다.
@@ -1210,4 +1357,5 @@ if __name__ == "__main__":
         if not args.no_usage_photo:
             make_usage_photo = usage_photo_process
         ad_command = [sys.executable, "-m", "models.generative_ai.ad_layers.generate"]  # 모델 담당의 생성 명령(계약 문서 3-1 (1))
+        logo_command = [sys.executable, str(ROOT / "serving" / "logo_run.py")]
     uvicorn.run(create_app(), host="127.0.0.1", port=args.port)

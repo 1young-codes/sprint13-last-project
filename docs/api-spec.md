@@ -495,6 +495,49 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 
 그 버전의 완성 광고 그림입니다.
 
+## 로고 만들기
+
+가게 정보로 프로필 사진용 로고 후보 6장(Qwen 3장, MOSS 3장, 투명 배경 PNG)을 만듭니다. 생성은 `models/generative_ai/logo_generation`을 `serving/logo_run.py`로 부릅니다.
+광고와 같은 작업 줄에 서고, 만드는 동안 서버 모델을 내렸다가 다시 올립니다.
+
+### POST /logos
+
+`multipart/form-data`.
+
+| 이름 | 필수 | 길이 | 설명 |
+| --- | --- | --- | --- |
+| `store_name` | 예 | 30자 | 가게 이름 |
+| `category` | 예 | 150자 | 업종 |
+| `mood` | | 150자 | `minimal`(기본), `warm_craft`, `retro`, `cute`, `luxury` 또는 자유로운 설명 |
+| `note` | | 150자 | 사장님이 쓴 가게 소개 |
+| `logo_type` | | | `symbol_only`(기본, 그림만), `symbol_with_text`(그림과 상호), `wordmark`(글자 로고) |
+| `colors` | | 150자 | 원하는 색 |
+| `avoid` | | 150자 | 피하고 싶은 요소 |
+
+`202`와 `{ "logo_id": "20261211-143012-a1b2c3" }`를 돌려줍니다. 값이 틀리면 `422`, 서버를 `--no-models`로 켰으면 `409`입니다.
+
+### GET /logos/{logo_id}
+
+`ready`가 될 때까지 2초마다 부릅니다. `status`, `queue_position`, `message`는 `GET /ads/{ad_id}`와 같습니다.
+
+```json
+{
+  "logo_id": "20261211-143012-a1b2c3",
+  "status": "ready",
+  "message": "",
+  "fields": { "store_name": "달빛문고", "category": "독립서점", "mood": "warm_craft", "note": "", "logo_type": "", "colors": "", "avoid": "" },
+  "created": "2026-12-11T14:30:12",
+  "queue_position": null,
+  "candidates": [ { "model": "qwen", "seed": 20261208, "image_url": "/logos/20261211-143012-a1b2c3/candidates/0.png" } ]
+}
+```
+
+`candidates`는 `ready`일 때만 채워지고 Qwen 다음 MOSS 순서입니다. 서버를 다시 켜도 다 만든 로고는 `ready`로 나옵니다(`created`는 `null`). 만들던 중이던 작업은 `404`입니다.
+
+### POST /logos/{logo_id}/cancel
+
+`POST /ads/{ad_id}/cancel`과 같습니다.
+
 ## GET /store/bio-suggestions
 
 가게 설정에서 쓰는 인스타그램 소개글 후보를 최대 3개 돌려줍니다. 인스타그램 API는 프로필(사진, 소개글)을 바꾸는 기능이 없어서(계정 정보는 읽기만 됩니다), 화면은 후보를 보여 주고 사장님이 복사해 인스타그램 앱의 "프로필 편집"에 붙여 넣습니다.
