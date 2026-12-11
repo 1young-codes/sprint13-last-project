@@ -74,7 +74,7 @@ export default function InputStep({ post }) {
       <textarea
         id="usageNote"
         rows={2}
-        placeholder="예: 회로 먹거나, 소금구이, 맑은 탕으로 끓이기"
+        placeholder="예: 소금구이로 구워 먹기"
         value={form.usageNote}
         onChange={(event) => setField('usageNote', event.target.value)}
       />
@@ -84,7 +84,8 @@ export default function InputStep({ post }) {
         picked={form.usageSelections}
         onPick={pickSuggestion}
       />
-      <p className="hint">추천을 고르거나 활용 방법을 직접 적어주세요. 둘 다 입력하면 함께 반영됩니다.</p>
+      {/* 직접 적은 메모는 쉼표가 있어도 사진 1장이라(#73), 여러 장을 기대하지 않게 장수를 알려 준다 */}
+      <p className="hint">추천을 고르거나 활용 방법을 직접 적어주세요. 사진은 고른 추천마다 1장, 직접 적은 내용은 쉼표가 있어도 통째로 1장 만들어요. 여러 장을 받으려면 추천을 여러 개 고르세요.</p>
 
       <label className="field-label" htmlFor="notes">기타 <span className="optional">(선택)</span></label>
       <textarea
