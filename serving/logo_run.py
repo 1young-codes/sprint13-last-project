@@ -6,6 +6,7 @@
 끝나면 결과 폴더에 candidates.json(모델, 시드, 투명 로고 경로)을 쓴다. 서버는 이 파일이 있어야 다 만든 것으로 본다.
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -15,11 +16,13 @@ from models.generative_ai.logo_generation.brief import compile_job, interpret_br
 from models.generative_ai.logo_generation.generate import run_generation  # noqa: E402
 from models.generative_ai.logo_generation.settings import create_interpreter, load_settings, save_json  # noqa: E402
 
-SEEDS = 3  # 모델마다 3장, 모두 6장
+SEEDS = 2  # 모델마다 2장, 모두 4장
 MODELS = ("qwen", "moss")
+DEFAULT_MOSS_STEPS = "30"
 
 
 def main(fields_path: Path, output: Path) -> None:
+    os.environ.setdefault("LOGO_GEN_GENERATION_MOSS_STEPS", DEFAULT_MOSS_STEPS)
     settings = load_settings()
     owner = normalize_owner_input(json.loads(fields_path.read_text(encoding="utf-8")))
     brief = interpret_brief(create_interpreter(settings), owner, settings=settings)

@@ -1375,7 +1375,7 @@ if name == "고장":
     sys.exit(1)
 items = []
 for model in ("qwen", "moss"):
-    for seed in (1, 2, 3):
+    for seed in (1, 2):
         folder = output / f"seed{seed}" / model
         folder.mkdir(parents=True)
         Image.new("RGBA", (8, 8)).save(folder / "normalized.png")
@@ -1406,16 +1406,16 @@ def wait_logo(client, logo_id, until=("ready", "failed", "cancelled")):
     raise AssertionError(f"로고가 {until}이 되지 않았습니다")
 
 
-def test_logo_makes_six_candidates_and_reads_from_disk_after_restart(client, logo_dir):
+def test_logo_makes_four_candidates_and_reads_from_disk_after_restart(client, logo_dir):
     logo_id = client.post("/logos", data=LOGO_FIELDS).json()["logo_id"]
     body = wait_logo(client, logo_id)
     assert body["status"] == "ready" and body["fields"]["store_name"] == "달빛문고" and body["fields"]["logo_type"] == ""
-    assert [(c["model"], c["seed"]) for c in body["candidates"]] == [("qwen", 1), ("qwen", 2), ("qwen", 3),
-                                                                     ("moss", 1), ("moss", 2), ("moss", 3)]
-    assert client.get(body["candidates"][5]["image_url"]).status_code == 200
-    assert client.get(f"/logos/{logo_id}/candidates/6.png").status_code == 404
+    assert [(c["model"], c["seed"]) for c in body["candidates"]] == [("qwen", 1), ("qwen", 2),
+                                                                     ("moss", 1), ("moss", 2)]
+    assert client.get(body["candidates"][3]["image_url"]).status_code == 200
+    assert client.get(f"/logos/{logo_id}/candidates/4.png").status_code == 404
     del api.logos[logo_id]  # 서버를 다시 켠 것처럼
-    assert len(client.get(f"/logos/{logo_id}").json()["candidates"]) == 6
+    assert len(client.get(f"/logos/{logo_id}").json()["candidates"]) == 4
     assert client.post(f"/logos/{logo_id}/cancel").status_code == 409
 
 

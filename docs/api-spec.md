@@ -497,7 +497,7 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 
 ## 로고 만들기
 
-가게 정보로 프로필 사진용 로고 후보 6장(Qwen 3장, MOSS 3장, 투명 배경 PNG)을 만듭니다. 생성은 `models/generative_ai/logo_generation`을 `serving/logo_run.py`로 부릅니다.
+가게 정보로 프로필 사진용 로고 후보 4장(Qwen 2장, MOSS 2장, MOSS 30단계, 투명 배경 PNG)을 만듭니다. 생성은 `models/generative_ai/logo_generation`을 `serving/logo_run.py`로 부릅니다.
 광고와 같은 작업 줄에 서고, 만드는 동안 서버 모델을 내렸다가 다시 올립니다.
 
 ### POST /logos
