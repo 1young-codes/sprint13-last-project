@@ -287,6 +287,16 @@ behind each. Consider the neighbouring name, avoid piling up tags. Prefer unboxe
 read naturally despite changes in light. Choose paper if any detail
 loses contrast on an uneven background and the tag fixes this without making the type hard to read.
 Return JSON {"pick":"unboxed or paper","reason":"specific evidence in Korean"}."""
+tone_prompt = """Compare real phone-size Korean posters. Colour previews are followed by their
+monochrome proofs in the same order. Without guessing the intended copy, inspect each line separately.
+Which preview best separates all headline strokes and the intended emphasis from the actual surface,
+including tiny final consonants? Also check that brighter lighting has not hidden pale product edges,
+that darker lighting has not swallowed dark ones, and that no halo or artificial cutout edge appears.
+If a coloured hook has less presence than the lead-in, prefer a clearer version retaining the product's
+pigment. Use monochrome as a second look at weak areas, not a requirement to flatten expressive colour.
+Prefer natural depth, craft and character over absolute contrast. Retain the original for a tie.
+Return JSON {"pick":"one listed identifier","reason":"compare actual Korean words, surface and product in Korean"}.
+Preview order: """
 cover_prompt = """Review alternative magazine covers as a Korean lettering and art director.
 First come small posters in the order listed below. Then one full-resolution crop per alternative,
 excluding base, showing the actual contact between the headline and the subject.

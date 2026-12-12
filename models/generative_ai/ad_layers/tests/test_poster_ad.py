@@ -1639,3 +1639,34 @@ def test_cover_no_shared_silhouette_does_not_invent_depth():
     mask = np.zeros((256, 160), dtype=bool)
     mask[30:200, 90:150] = True
     assert not list(poster_depth.cover_options(layer, mask, {"placed_xyxy": [10, 20, 56, 51]}))
+
+
+def test_colour_comparison_keeps_alpha_photo_and_original_product_pixels(tmp_path):
+    from models.generative_ai.ad_layers import poster_tones
+
+    plate = Image.new("RGB", (240, 240), "#646E74")
+    mask = np.zeros((240, 240), dtype=bool)
+    mask[20:200, 140:190] = True
+    title = Image.new("RGBA", plate.size)
+    ImageDraw.Draw(title).rectangle((20, 32, 130, 74), fill="#D39531")
+    support = Image.new("RGBA", plate.size)
+    palette = {"ink": "#271804", "paper": "#FFFBED", "accent": "#D39531"}
+    choices = {k: (p, t) for k, p, t in poster_tones.tone_options(plate, title, mask, palette)}
+    assert {"base", "pigment", "light"} == choices.keys()
+    assert choices["base"] == (plate, title)
+    assert choices["pigment"][1].getpixel((80, 50)) != title.getpixel((80, 50))
+    for scene, text in choices.values():
+        assert np.array_equal(np.array(scene)[mask], np.array(plate)[mask])
+        assert np.array_equal(np.array(text)[:, :, 3], np.array(title)[:, :, 3])
+    assert choices["light"][0].getpixel((40, 10)) != plate.getpixel((40, 10))
+    assert choices["light"][0].getpixel((220, 220)) == plate.getpixel((220, 220))
+    ai = FakeAI({"pick": "light", "reason": "첫 줄과 강조어가 함께 선명함"}, {"pick": "pigment"})
+    scene, text, comparison = poster_tones.choose_tones(
+        ai, plate, title, support, mask, palette, load_settings()["poster"], tmp_path, 0)
+    assert scene.tobytes() == choices["light"][0].tobytes() and text is title
+    assert comparison["pick"] == "light" and len(ai.calls[0][1]) == 6
+    assert all((tmp_path / name).exists() for name in comparison["files"].values())
+    assert all(np.array_equal(mono[:,:,0], mono[:,:,1]) for mono in ai.calls[0][1][3:])
+    scene, text, comparison = poster_tones.choose_tones(
+        ai, plate, title, support, mask, palette, load_settings()["poster"], tmp_path, 1)
+    assert scene is plate and text is title and comparison["pick"] == "base"

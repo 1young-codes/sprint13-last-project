@@ -2615,11 +2615,12 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         number += 1
         archive = folder / f"rejected-{number}"
     archive.mkdir()
-    artifacts = ["plate.png", "subject_mask.png", "failed_ad.png", "text_layer.png", "guide.png", "poster.json"]
+    artifacts = ["plate.png", "plate_source.png", "subject_mask.png", "failed_ad.png", "text_layer.png", "guide.png", "poster.json"]
     artifacts.extend(group["guide_file"] for group in record.get("split_polarity_groups", []))
     for attempt in record["attempts"]:
         artifacts.extend(attempt.get("raw_files", []))
         artifacts.extend(attempt.get("cover", {}).get("files", {}).values())
+        artifacts.extend(attempt.get("tones", {}).get("files", {}).values())
         for step in (attempt, attempt.get("before_edge", {}), attempt.get("before_support", {}),
                      attempt.get("before_refinement", {})):
             if step.get("candidate_file"):
@@ -2754,6 +2755,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
     min_fg_ratio = float(rule.get("min_headline_px_ratio", 0.004))
     repair_font = None
 
+    source_plate = plate
     price_options = {}
 
     def draw_support(items, *, preserve=()):
@@ -2802,6 +2804,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
         if attempts and attempts[-1].get("lettering_mismatch"):
             repair_font = (DISPLAY_FONTS.get(axes.get("type_voice"), "pretendard_bold")
                            if not repair_font else "noto_sans_kr")
+        plate = source_plate
         used_seed = base_seed + attempt
         title_shifts.clear()
         raw_name = f"raw_s{used_seed}.png"
@@ -2855,15 +2858,6 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 placed_headline, plate, headline_boxes, palette, concept.get("baseline") if repair_font else None)
             placement_info["inks"] = inks
             placed_headline, placement_info = _balance_ink(plate, placed_headline, placement_info)
-        # 실제 배치된 제목 픽셀과 바로 뒤 plate 픽셀 간의 실측 밝기 대비 기록
-        if not placement_info.get("empty"):
-            hl_a = np.asarray(placed_headline.getchannel("A"), dtype=np.uint8) > 128
-            if hl_a.any():
-                hl_rgb = np.asarray(placed_headline.convert("RGB"), dtype=np.float32)[hl_a]
-                pl_rgb = np.asarray(plate.convert("RGB"), dtype=np.float32)[hl_a]
-                hl_l = 0.299 * hl_rgb[:, 0] + 0.587 * hl_rgb[:, 1] + 0.114 * hl_rgb[:, 2]
-                pl_l = 0.299 * pl_rgb[:, 0] + 0.587 * pl_rgb[:, 1] + 0.114 * pl_rgb[:, 2]
-                placement_info["actual_placed_contrast_gap"] = round(float(np.abs(hl_l - pl_l).mean()), 1)
         last_placement = placement_info
 
         adj_support_boxes, overlap_unresolved = _resolve_support_overlaps(
@@ -2953,6 +2947,19 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
             misreads.append(wrong)
             attempts.append(entry)
             continue
+        if palette and plate_subject_mask is not None:
+            from .poster_tones import choose_tones
+
+            plate, placed_headline, entry["tones"] = choose_tones(
+                ai, plate, placed_headline, support_layer, plate_subject_mask, palette, rule, folder, used_seed)
+            if entry["tones"]["pick"] != "base":
+                text_layer = Image.alpha_composite(placed_headline, support_layer)
+                final = Image.alpha_composite(plate.convert("RGBA"), text_layer).convert("RGB")
+                if entry["tones"]["pick"] == "pigment":
+                    placement_info["initial_inks"] = placement_info.pop("inks")
+                    rgba = np.asarray(placed_headline)
+                    colours = rgba[rgba[:, :, 3] == 255, :3]
+                    placement_info["inks"] = ["#%02X%02X%02X" % tuple(c) for c in np.unique(colours, axis=0)]
         if depth_behind_subject and palette and plate_subject_mask is not None:
             from .poster_depth import choose_cover
 
@@ -2967,6 +2974,15 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)
                 text_layer = Image.alpha_composite(placed_headline, support_layer)
                 final = Image.alpha_composite(plate.convert("RGBA"), text_layer).convert("RGB")
+        # 실제 배치된 제목 픽셀과 바로 뒤 plate 픽셀 간의 실측 밝기 대비 기록
+        if not placement_info.get("empty"):
+            hl_a = np.asarray(placed_headline.getchannel("A"), dtype=np.uint8) > 128
+            if hl_a.any():
+                hl_rgb = np.asarray(placed_headline.convert("RGB"), dtype=np.float32)[hl_a]
+                pl_rgb = np.asarray(plate.convert("RGB"), dtype=np.float32)[hl_a]
+                hl_l = 0.299 * hl_rgb[:, 0] + 0.587 * hl_rgb[:, 1] + 0.114 * hl_rgb[:, 2]
+                pl_l = 0.299 * pl_rgb[:, 0] + 0.587 * pl_rgb[:, 1] + 0.114 * pl_rgb[:, 2]
+                placement_info["actual_placed_contrast_gap"] = round(float(np.abs(hl_l - pl_l).mean()), 1)
         # 국소 수정 후 새로 확인된 보조 문구 문제까지 한 번 더 조정합니다.
         suffix = ""
         for revision in range(3):
@@ -3100,6 +3116,9 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
     else:
         final.save(failed_path)
         ad_path.unlink(missing_ok=True)
+    if plate is not source_plate:
+        source_plate.save(folder / "plate_source.png")
+        plate.save(folder / "plate.png")
     text_layer.save(folder / "text_layer.png")
     blueprint.save(folder / "guide.png")
     subject_mask_file: str | None = None
