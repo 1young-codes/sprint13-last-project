@@ -307,6 +307,18 @@ behind each. Consider the neighbouring name, avoid piling up tags. Prefer unboxe
 read naturally despite changes in light. Choose paper if any detail
 loses contrast on an uneven background and the tag fixes this without making the type hard to read.
 Return JSON {"pick":"unboxed or paper","reason":"specific evidence in Korean"}."""
+sales_prompt = """Inspect the product name and price as a Korean art director. First two images are
+the current poster and a surface lighting alternative at actual phone size. Each subsequent group of
+three crops shows one local background before lettering, then the SAME area in the current poster
+and in the alternative. Distinguish ink from the underlying scene. Trace each character, price digit,
+small unit and rules across the surface. Does a graphic edge, highlight, pattern or shadow behind
+the letters break the rhythm or weaken a specific character even if still decipherable?
+Prefer lit if it materially clarifies the lettering while keeping the natural shadow, product contour,
+headline and mood intact. Prefer base when equally good. Reject fake halos, washed-out merchandise
+and distracting pale or dark bands. Neither an intentional overlap nor a patterned background is
+a defect on its own. When both designs still have a distracting intersection or weak contrast,
+pick product, price or support (both) to reposition or restyle only those details.
+Respond with JSON {"pick":"base, lit, product, price or support","reason":"identify the actual affected strokes, differences at phone size and the clearest remedy in Korean"}."""
 tone_prompt = """Compare real phone-size Korean posters. Colour previews are followed by their
 monochrome proofs in the same order. Without guessing the intended copy, inspect each line separately.
 Which preview best separates all headline strokes and the intended emphasis from the actual surface,

@@ -1702,3 +1702,30 @@ def test_source_conflict_requires_an_independent_check_and_binds_to_input(tmp_pa
     assert poster_ad.make_poster(None, ai, Image.new("RGB", photo.size), concept, TEXTS, photo.size,
                                  settings, tmp_path)
     assert len(called) == 2
+
+
+@pytest.mark.parametrize("choice", ["base", "lit", "product", "price", "support", "invalid"])
+def test_sales_surface_keeps_subject_and_flags_persisting_interference(tmp_path, choice):
+    from models.generative_ai.ad_layers import poster_tones
+
+    plate = Image.new("RGB", (240, 240), "#9B7750")
+    ImageDraw.Draw(plate).line((0, 190, 150, 230), fill="ivory", width=8)
+    mask = np.zeros((240, 240), dtype=bool)
+    mask[60:165, 48:190] = True
+    title = Image.new("RGBA", plate.size)
+    support = Image.new("RGBA", plate.size)
+    ImageDraw.Draw(support).rectangle((20, 195, 130, 220), fill="#271804")
+    masks = [np.asarray(support)[:, :, 3] > 0]
+    palette = {"ink": "#271804", "paper": "#FFFBED"}
+    boxes = [{"role": "product"}]
+    ai = FakeAI({"pick": choice, "reason": "상품명 아래로 밝은 선이 겹친다."})
+    scene, evidence = poster_tones.choose_sales_surface(
+        ai, plate, title, support, masks, boxes, mask, palette, load_settings()["poster"], tmp_path, "v1")
+    assert len(ai.calls[0][1]) == 5
+    assert (scene is plate) == (choice != "lit")
+    assert np.array_equal(np.asarray(scene)[mask], np.asarray(plate)[mask])
+    assert scene.getpixel((40, 15)) == plate.getpixel((40, 15))
+    assert evidence["pick"] == ("base" if choice == "invalid" else choice)
+    assert (tmp_path / evidence["files"]["lit"]).is_file()
+    boxes[0]["badge"] = "ribbon"
+    assert poster_tones.sales_lighting(plate, support, masks, boxes, mask, palette) is plate

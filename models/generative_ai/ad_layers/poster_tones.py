@@ -117,3 +117,89 @@ def choose_tones(ai, plate, title, support, subject, palette, rule, folder, seed
         record["reason"] = "배색 비교 응답이 불명확해 원안 검수"
     chosen_plate, chosen_title = options[record["pick"]]
     return chosen_plate, chosen_title, record
+
+
+def sales_lighting(plate, support, masks, boxes, subject, palette):
+    """보조 문구의 뒤쪽 면만 조정합니다. 서로 다른 방향의 문구를 한 영역으로 묶지 않습니다."""
+    if subject is None:
+        return plate
+    from scipy.ndimage import distance_transform_edt
+
+    surface = np.asarray(Image.fromarray(np.asarray(subject, dtype=bool)).resize(plate.size, Image.Resampling.NEAREST))
+    if not surface.any():
+        return plate
+    rgb = np.asarray(plate, dtype=np.float32)
+    values = np.asarray(plate.convert("L"))
+    actual = np.asarray(support.convert("L"))
+    alpha = np.asarray(support.getchannel("A"))
+    center = np.array(np.nonzero(surface)).mean(axis=1)
+    weight = np.zeros(surface.shape, dtype=np.float32)
+    change = np.zeros_like(rgb)
+    edge = None
+    for item, mask in zip(boxes, masks):
+        if item.get("badge") in ("ribbon", "pill", "circle"):
+            continue
+        ink = np.asarray(mask, dtype=bool) & (alpha > 127)
+        if not ink.any():
+            continue
+        y, x = np.nonzero(ink)
+        origin = np.array([y.mean(), x.mean()])
+        axis = center - origin
+        length = np.linalg.norm(axis)
+        if not length:
+            continue
+        width = min(np.ptp(x) + 1, np.ptp(y) + 1)
+        # 가까운 면을 같은 재질의 그늘/빛으로 연결하고 피사체 주위에서 부드럽게 감쇠합니다.
+        rows, columns = np.ogrid[:plate.height, :plate.width]
+        along = ((rows-origin[0])*axis[0] + (columns-origin[1])*axis[1]) / length
+        distance = np.clip(1 - along / length, 0, 1)
+        field = distance * distance * (3 - 2 * distance)
+        if edge is None:
+            edge = distance_transform_edt(~surface)
+        field *= np.minimum(1, edge / width)
+        ink_tone = float(np.median(actual[ink]))
+        opposite = _colour(palette["paper"] if ink_tone < np.median(values[ink]) else palette["ink"])
+        field *= np.clip(1 - abs(ink_tone - np.median(values[ink])) / 255, 0, 1)
+        greater = field > weight
+        change[greater] = opposite - rgb[greater]
+        weight[greater] = field[greater]
+    if not weight.any():
+        return plate
+    return Image.fromarray(np.uint8(np.rint(rgb + weight[:, :, None] * change)))
+
+
+def choose_sales_surface(ai, plate, title, support, masks, boxes, subject, palette, rule, folder, stem):
+    from ..photo_retouch.interpret import parse_json
+    from .studio import phone_preview
+
+    alternative = sales_lighting(plate, support, masks, boxes, subject, palette)
+    if alternative is plate or alternative.tobytes() == plate.tobytes():
+        return plate, None
+    layers = Image.alpha_composite(title, support)
+    proposals = [plate, alternative]
+    posters = [Image.alpha_composite(im.convert("RGBA"), layers).convert("RGB") for im in proposals]
+    previews = [phone_preview([poster]) for poster in posters]
+    # 바탕과 글자를 같은 위치에서 보게 하여 밑줄과 배경 무늬를 구분할 수 있게 합니다.
+    for mask in masks:
+        bounds = Image.fromarray(mask).getbbox()
+        if bounds:
+            x1, y1, x2, y2 = bounds
+            pad = min(x2-x1, y2-y1) // 2
+            rect = max(0, x1-pad), max(0, y1-pad), min(plate.width, x2+pad), min(plate.height, y2+pad)
+            previews.extend(im.crop(rect) for im in (plate, *posters))
+    try:
+        verdict = parse_json(ai.ask("poster_sales_surface", [to_float(im) for im in previews],
+                                    rule["sales_prompt"], model=rule["check_model"]))
+    except ValueError:
+        verdict = {}
+    record = {"pick": "base", "files": {}}
+    for label, preview in zip(("base", "lit"), previews[:2]):
+        filename = f"{stem}_sales_{label}.png"
+        preview.save(folder / filename)
+        record["files"][label] = filename
+    if (verdict.get("pick") in ("base", "lit", "product", "price", "support")
+            and isinstance(verdict.get("reason"), str) and verdict["reason"].strip()):
+        record.update(pick=verdict["pick"], reason=verdict["reason"])
+        if verdict["pick"] == "lit":
+            return alternative, record
+    return plate, record

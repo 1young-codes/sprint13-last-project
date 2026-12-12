@@ -2671,6 +2671,8 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         artifacts.extend(attempt.get("raw_files", []))
         artifacts.extend(attempt.get("cover", {}).get("files", {}).values())
         artifacts.extend(attempt.get("tones", {}).get("files", {}).values())
+        for options in attempt.get("sales_surfaces", []):
+            artifacts.extend(options["files"].values())
         for step in (attempt, attempt.get("before_edge", {}), attempt.get("before_support", {}),
                      attempt.get("before_refinement", {})):
             if step.get("candidate_file"):
@@ -3043,8 +3045,19 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 placement_info["actual_placed_contrast_gap"] = round(float(np.abs(hl_l - pl_l).mean()), 1)
         # 국소 수정 후 새로 확인된 보조 문구 문제까지 한 번 더 조정합니다.
         suffix = ""
+        headline_plate = plate
         for revision in range(3):
             cand_name = f"candidate_s{used_seed}{suffix}.png"
+            surface_record = None
+            if palette and plate_subject_mask is not None:
+                from .poster_tones import choose_sales_surface
+
+                plate, surface_record = choose_sales_surface(
+                    ai, headline_plate, placed_headline, support_layer, support_masks, adj_support_boxes,
+                    plate_subject_mask, palette, rule, folder, Path(cand_name).stem)
+                if surface_record:
+                    entry.setdefault("sales_surfaces", []).append(surface_record)
+                final = Image.alpha_composite(plate.convert("RGBA"), text_layer).convert("RGB")
             final.save(folder / cand_name)
             final_rule = rule
             if any(_draws_product_divider(item) for item in adj_support_boxes):
@@ -3098,6 +3111,19 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 entry.setdefault("phone_reviews", []).append({"file": cand_name, **phone})
                 if phone["finding"] != "ready":
                     review = phone
+            if (surface_record and surface_record["pick"] in SUPPORT_REPAIRS
+                    and review["finding"] in ("ready", *SUPPORT_REPAIRS)):
+                surface_role = surface_record["pick"]
+                roles = set(SUPPORT_REPAIRS[surface_role]) | set(SUPPORT_REPAIRS.get(review["finding"], ()))
+                if review["finding"] == "ready":
+                    review = {"finding": surface_role, "keep": "Keep the photo, title and unaffected details.",
+                              "observation": surface_record["reason"],
+                              "fix": "Move the affected copy onto a quieter field, preserving readable scale. "
+                                     + surface_record["reason"]}
+                else:
+                    review = {**review, "finding": "support" if len(roles) > 1 else surface_role,
+                              "observation": review["observation"] + " " + surface_record["reason"],
+                              "fix": review["fix"] + " Also resolve: " + surface_record["reason"]}
             entry["review"] = review
             if review["finding"] == "ready":
                 entry["status"] = "ok"
