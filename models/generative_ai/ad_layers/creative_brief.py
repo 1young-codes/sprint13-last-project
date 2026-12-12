@@ -38,6 +38,8 @@ naturally. Convey one specific idea that pairs with the photograph. Avoid repeat
 has its own line. Leave the full product description, usage instructions and price to the supporting copy.
 Do not state a number of pieces or a sales unit (such as 두 마리 or 6개입): the photograph may show a different
 number. Keep claims grounded in the supplied information.
+Before submitting your own copy, proofread Korean spelling, final consonants, spacing and adverb endings
+(-이 / -히). Resolve doubtful phrasing by choosing a natural, unambiguous short expression.
 Return only JSON with "headline"."""
 
 LAYOUT = """You handle layout. Use the supplied scene and exact copy. Decide where and at what scale the product,
