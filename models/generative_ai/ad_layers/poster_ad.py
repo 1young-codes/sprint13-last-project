@@ -16,6 +16,7 @@ import hashlib
 import json
 import random
 import re
+import unicodedata
 from itertools import permutations
 from pathlib import Path
 
@@ -42,7 +43,7 @@ GUIDE_FONTS = {
 
 
 def squeeze(text: str) -> str:
-    return "".join(text.split())
+    return unicodedata.normalize("NFC", "".join(text.split()))
 
 
 def poster_texts(fields: dict, headline: str) -> list[str]:
@@ -240,6 +241,80 @@ def lettering_matches(seen: list[str], texts: list[str]) -> bool:
     joined = squeeze("".join(seen))
     targets = [squeeze(text) for text in texts]
     return any(joined == "".join(order) for order in permutations(targets))
+
+
+def _isolated_letters(alpha, lines):
+    """한글만 있는 행에서 획 사이를 자르지 않고 음절 순서를 섞어 문맥을 숨깁니다."""
+    ink = np.asarray(alpha.getchannel("A")) > 127
+
+    def spans(active, weights):
+        where = np.flatnonzero(active)
+        if not where.size or not weights:
+            return []
+        start, end = int(where[0]), int(where[-1]) + 1
+        pitch = (end - start) / sum(weights)
+        blanks = np.flatnonzero(~active)
+        edges = [start]
+        for offset in np.cumsum(weights)[:-1]:
+            mid = start + offset * pitch
+            nearby = blanks[np.abs(blanks - mid) < pitch * 0.22]
+            edges.append(int(nearby[np.argmin(abs(nearby - mid))]) if nearby.size else None)
+        edges.append(end)
+        return list(zip(edges, edges[1:]))
+
+    glyphs = []
+    for line, (top, bottom) in zip(lines, spans(ink.any(axis=1), [1] * len(lines))):
+        if top is None or bottom is None:
+            continue
+        word = squeeze(line)
+        if not re.fullmatch("[가-힣]+", word):
+            continue
+        weights = [1.0] * len(word)
+        line = unicodedata.normalize("NFC", line.strip())
+        for gap in re.finditer(r"\s+", line):
+            i = len(squeeze(line[:gap.start()]))
+            weights[i-1] += 0.15
+            weights[i] += 0.15
+        parts = spans(ink[top:bottom].any(axis=0), weights)
+        for char, (left, right) in zip(word, parts):
+            if left is not None and right is not None:
+                glyphs.append((char, alpha.crop((left, top, right, bottom))))
+    if len(glyphs) < 2:
+        return None
+    glyphs = glyphs[1::2][::-1] + glyphs[::2]
+    cols = min(len(glyphs), 5)
+    grid = Image.new("RGB", (cols * 176, ((len(glyphs) + cols - 1) // cols) * 176), "white")
+    for i, (_, glyph) in enumerate(glyphs):
+        mask = ImageOps.contain(glyph.getchannel("A"), (144, 144), Image.Resampling.LANCZOS)
+        x, y = (i % cols) * 176, (i // cols) * 176
+        grid.paste("black", (x + (176 - mask.width) // 2, y + (176 - mask.height) // 2), mask)
+    return grid, "".join(char for char, _ in glyphs)
+
+
+def _check_strokes(ai, alpha, lines, rule):
+    from ..photo_retouch.interpret import parse_json
+
+    proof = _isolated_letters(alpha, lines)
+    if proof is None:
+        return None
+    grid, expected = proof
+    seen = read_lettering(ai, grid, {**rule, "check_prompt": rule["syllable_prompt"]})
+    if seen is None:
+        return "(판독 응답 오류)"
+    reading = squeeze("".join(seen))
+    if reading == expected:
+        return None
+    if len(reading) != len(expected):
+        return "(음절 판독 개수 불일치)"
+    for i, (target, actual) in enumerate(zip(expected, reading)):
+        if actual == target:
+            continue
+        x, y = (i % 5) * 176, (i // 5) * 176
+        crop = grid.crop((x, y, x + 176, y + 176))
+        result = parse_json(ai.ask("poster_glyph", [to_float(crop)], rule["stroke_prompt"], model=rule["check_model"]))
+        if result.get("glyph") != target:
+            return f"음절 대조: {target} → {actual}"
+    return None
 
 
 def _check_lettering(ai, poster: Image.Image, texts: list[str], rule: dict) -> tuple[str | None, list[str] | None]:
@@ -933,6 +1008,18 @@ VOICE_BLUEPRINT_FONTS: dict[str, str] = {
     "refined_literary_myeongjo": "gowun_batang",
 }
 
+# 획이 바뀐 경우에도 연출별 서체와 줄바꿈, 색, 윤곽선은 유지합니다.
+DISPLAY_FONTS = {
+    "plump_rounded_pop": "do_hyeon",
+    "ultra_heavy_blocky_poster": "black_han_sans",
+    "high_contrast_editorial_serif": "nanum_myeongjo",
+    "expressive_korean_brush": "nanum_brush",
+    "crisp_architectural_geometric": "pretendard_bold",
+    "playful_hand_lettered": "do_hyeon",
+    "outlined_2d_pop_sticker": "black_han_sans",
+    "refined_literary_myeongjo": "noto_serif_kr",
+}
+
 
 _BACKDROP_CLAUSE_RE = re.compile(
     r"(?:(?:^|[.,;]\s*|,\s*|\s+)(?:both\s+)?(?:sharply\s+|clearly\s+|effortlessly\s+)?"
@@ -1092,8 +1179,17 @@ def render_headline_blueprint(headline_boxes: list[dict], size: tuple[int, int],
             x = x_left + (tot_w - tw)
         else:
             x = (width - tw) // 2
-        sw = max(3, round(best * 0.055)) if outline_fill is not None else 0
-        _draw_styled_text(draw, x, y_cur, text, info, fill, stroke_w=sw, stroke_fill=outline_fill)
+        if outline_fill is not None:
+            # 글꼴의 윤곽선 방향에 따라 분리된 자모의 테두리가 사라지는 경우를 피합니다.
+            from scipy.ndimage import distance_transform_edt
+
+            sw = max(3, round(best * 0.055))
+            ink = Image.new("L", (tw + 2 * sw, th + 2 * sw))
+            ImageDraw.Draw(ink).text((sw - info["left"], sw - info["top"]), text, font=info["main_font"], fill=255)
+            distance = distance_transform_edt(np.asarray(ink) < 128)
+            border = Image.fromarray((255 * np.clip(sw + 0.5 - distance, 0, 1)).astype(np.uint8))
+            canvas.paste(outline_fill, (x - sw, y_cur - sw), border)
+        _draw_styled_text(draw, x, y_cur, text, info, fill)
         y_cur += th + line_gap
 
     return canvas.convert("RGB"), {
@@ -1501,7 +1597,7 @@ def _silhouette_iou(guide: Image.Image, raw_alpha: Image.Image, bg_is_black: boo
 SUPPORT_REPAIRS = {"price": ("price",), "product": ("product",), "support": ("price", "product")}
 
 
-def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=None, issue=None):
+def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=None, issue=None, proof=None):
     """사진과 완성본의 검수 기준을 분리하고, 근거가 없는 응답은 보류합니다."""
     from ..photo_retouch.interpret import parse_json
 
@@ -1511,12 +1607,16 @@ def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=Non
     if stage == "poster":
         from .studio import phone_preview
 
-        choices = ("ready", "hold", "headline", *SUPPORT_REPAIRS)
+        choices = ("ready", "hold", "headline", "strokes", *SUPPORT_REPAIRS)
         facts.update(price=texts[2], intent=concept.get("big_idea"))
         images.append(phone_preview([image]))
         if previous is not None:
             images.append(previous)
             facts["previous_issue"] = issue
+        if proof:
+            for reference, rendered in proof:
+                images.extend((reference, rendered))
+            facts["headline_proof_pairs"] = len(proof)
     prompt = rule[f"{stage}_review_prompt"] + "\n" + rule["review_output"] + json.dumps(facts, ensure_ascii=False)
     try:
         review = parse_json(ai.ask(f"{stage}_review", [to_float(im) for im in images],
@@ -1532,6 +1632,18 @@ def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=Non
 
 def _repair_request(review):
     return f"\nCorrect the previous result: {review['fix']}\nPreserve: {review['keep']}"
+
+
+def _misread_support(seen, texts):
+    if not seen:
+        return None
+    reading = squeeze("".join(seen))
+    headline, product, price = map(squeeze, texts)
+    if headline not in reading:
+        return None
+    if product not in reading:
+        return "product" if price in reading else "support"
+    return "price" if price not in reading else None
 
 
 def _revise_support(ai, plate, headline, boxes, concept, texts, rule, review):
@@ -1953,19 +2065,29 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     last_subject_nudge: list[dict] = []
     max_border_noise = float(rule.get("max_border_noise", 28.0))
     min_fg_ratio = float(rule.get("min_headline_px_ratio", 0.004))
+    repair_font = None
+
+    def draw_title(guide, prompt, lines, black):
+        if repair_font:
+            return render_headline_blueprint(lines, size, black, target_aspect=_aspect_for(lines),
+                                             blueprint_font=repair_font)[0]
+        return model.edit(guide, prompt + headline_feedback, used_seed, steps, size=size).resize(size)
 
     for attempt in range(rule["tries"]):
+        if attempts and attempts[-1].get("lettering_mismatch"):
+            repair_font = (DISPLAY_FONTS.get(axes.get("type_voice"), "pretendard_bold")
+                           if not repair_font else "noto_sans_kr")
         used_seed = base_seed + attempt
         raw_name = f"raw_s{used_seed}.png"
         if not split_polarity:
             attempt_raw_files = [raw_name]
-            raw = model.edit(blueprint, headline_prompt + headline_feedback, used_seed, steps, size=size).resize(size)
+            raw = draw_title(blueprint, headline_prompt, headline_boxes, bg_is_black)
             raw.save(folder / raw_name)
             noop_guide, guide_diff_max = is_exact_noop(blueprint, raw)
             raw_alpha, ext_meta = extract_headline_bw(raw, bg_is_black=bg_is_black)
             guide_shape_iou = _silhouette_iou(blueprint, raw_alpha, bg_is_black=bg_is_black)
             placed_headline, placement_info = place_headline_block(raw_alpha, headline_boxes, size)
-            raw_for_ocr = [([texts[0]], raw)]
+            raw_for_ocr = [([texts[0]], raw, raw_alpha)]
         else:
             attempt_raw_files = []
             placed_headline = Image.new("RGBA", size, (0, 0, 0, 0))
@@ -1975,7 +2097,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             for gi, (grp_black, grp_boxes, gbp, _, g_prompt) in enumerate(group_specs):
                 g_raw_name = raw_name if gi == 0 else f"raw_s{used_seed}_p{gi}.png"
                 attempt_raw_files.append(g_raw_name)
-                g_raw = model.edit(gbp, g_prompt + headline_feedback, used_seed, steps, size=size).resize(size)
+                g_raw = draw_title(gbp, g_prompt, grp_boxes, grp_black)
                 g_raw.save(folder / g_raw_name)
                 g_noop, g_diff = is_exact_noop(gbp, g_raw)
                 noop_guide = noop_guide or g_noop
@@ -1987,7 +2109,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
                 if not g_pinfo.get("empty") and g_pinfo.get("placed_xyxy"):
                     placed_headline = Image.alpha_composite(placed_headline, g_placed)
                     all_xyxy.append(g_pinfo["placed_xyxy"])
-                raw_for_ocr.append(([it["text"] for it in grp_boxes], g_raw))
+                raw_for_ocr.append(([it["text"] for it in grp_boxes], g_raw, g_alpha))
             ext_meta = {"bg_mode": "split_bw", "border_p99": max_bp99, "fg_ratio": min_fg}
             if all_xyxy:
                 uxy = [
@@ -2032,6 +2154,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
 
         entry: dict = {
             "seed": used_seed,
+            "repair_font": repair_font,
             "raw_file": raw_name,
             "raw_files": attempt_raw_files,
             "bg_mode": ext_meta["bg_mode"],
@@ -2054,7 +2177,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             "status": "failed",
             "reason": None,
         }
-        if noop_guide:
+        if noop_guide and not repair_font:
             wrong = "(밑그림 무변환)"
             entry["reason"] = wrong
             misreads.append(wrong)
@@ -2074,8 +2197,10 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             continue
         raw_wrong = None
         raw_ocr_seen_all: list[str] = []
-        for expected_texts, ocr_img in raw_for_ocr:
+        for spec, (expected_texts, ocr_img, alpha) in zip(group_specs, raw_for_ocr):
             gw, gseen = _check_lettering(ai, ocr_img, expected_texts, rule)
+            if gw is None and not repair_font:
+                gw = _check_strokes(ai, alpha, [line["text"] for line in spec[1]], rule)
             if gseen:
                 raw_ocr_seen_all.extend(gseen)
             if gw is not None and raw_wrong is None:
@@ -2084,6 +2209,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         entry["raw_ocr_lettering"] = raw_ocr_seen_all if raw_ocr_seen_all else None
         entry["raw_ocr_ok"] = raw_wrong is None
         if raw_wrong is not None:
+            entry["lettering_mismatch"] = raw_wrong != "(판독 응답 오류)"
             wrong = f"(원본 제목 오독: {raw_wrong})"
             entry["reason"] = wrong
             misreads.append(wrong)
@@ -2105,16 +2231,31 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             if wrong is not None:
                 entry["reason"] = wrong
                 misreads.append(wrong)
-                break
-            review = review_visual(ai, photo, final, concept, texts, rule, stage="poster",
-                                   previous=previous, issue=issue)
+                role = _misread_support(ocr_seen, texts)
+                if not role:
+                    entry["lettering_mismatch"] = ocr_seen is not None
+                    break
+                review = {"finding": role, "observation": f"보조 문구 판독 불일치: {wrong}",
+                          "keep": "the photo, headline and correctly read details",
+                          "fix": f"Improve legibility of {role} with clearer strokes and spacing, keeping exact copy."}
+            else:
+                proof = [] if repair_font else [
+                    (spec[2], rendered) for spec, (_, rendered, _) in zip(group_specs, raw_for_ocr)
+                ]
+                review = review_visual(ai, photo, final, concept, texts, rule, stage="poster",
+                                       previous=previous, issue=issue, proof=proof)
             entry["review"] = review
             if review["finding"] == "ready":
                 entry["status"] = "ok"
                 break
             entry["reason"] = review["observation"]
             previous, issue = final, review
+            if review["finding"] == "strokes":
+                entry["lettering_mismatch"] = True
+                wrong = entry["reason"]
+                break
             if review["finding"] == "headline":
+                repair_font = None
                 headline_feedback = _repair_request(review)
                 break
             if review["finding"] not in SUPPORT_REPAIRS or revision:
@@ -2123,7 +2264,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             if revised == adj_support_boxes:
                 break
             entry["before_support"] = {k: entry.pop(k) for k in ("candidate_file", "review", "support_boxes",
-                                                                 "ocr_lettering", "support_overlap_unresolved")}
+                                                                 "ocr_ok", "ocr_lettering", "support_overlap_unresolved")}
             entry["reason"] = None
             adj_support_boxes = revised
             last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)
@@ -2132,7 +2273,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             text_layer = Image.alpha_composite(placed_headline, support_layer)
             final = Image.alpha_composite(plate.convert("RGBA"), text_layer).convert("RGB")
         attempts.append(entry)
-        if revision or ("review" in entry and entry["review"]["finding"] != "headline"):
+        if revision or ("review" in entry and entry["review"]["finding"] not in ("headline", "strokes")):
             break
 
     ok = bool(attempts and attempts[-1]["status"] == "ok")
@@ -2167,7 +2308,8 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             })
     (folder / "poster.json").write_text(json.dumps(
         {**plate_meta,
-         "headline_prompt": headline_prompt, "headline_render_mode": "qwen_highcontrast_block",
+         "headline_prompt": headline_prompt,
+         "headline_render_mode": "typeset_repair" if repair_font else "qwen_highcontrast_block",
          "support_render_mode": "pil_raster_2d", "bg_mode": "pure_black" if bg_is_black else "pure_white",
          "blueprint_geom": blueprint_geom, "split_polarity_groups": split_polarity_groups,
          "subject_mask_file": subject_mask_file,

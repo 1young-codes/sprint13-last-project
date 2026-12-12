@@ -262,7 +262,7 @@ def test_unverified_product_never_reaches_lettering(tmp_path, review):
     assert len(model.seeds) == count and not (tmp_path / "ad.png").exists()
 
 
-@pytest.mark.parametrize("finding", ["ready", "price", "support", "headline", "hold", "error"])
+@pytest.mark.parametrize("finding", ["ready", "price", "support", "headline", "hold", "error", "strokes", "price_ocr"])
 def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, finding):
     plate = Image.new("RGB", (400, 400), "#222222")
     styled = Image.new("RGB", plate.size, "black")
@@ -272,8 +272,10 @@ def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, fin
         {"role": "product", "text": TEXTS[1], "box": [0.1, 0.6, 0.9, 0.7]},
         {"role": "price", "text": TEXTS[2], "box": [0.1, 0.8, 0.5, 0.9]},
     ]}
-    monkeypatch.setattr(poster_ad, "render_headline_blueprint",
-                        lambda *a, **kw: (Image.new("RGB", plate.size), {}))
+    def blueprint(*args, blueprint_font, **kwargs):
+        return (styled if blueprint_font == "pretendard_bold" else Image.new("RGB", plate.size)), {}
+
+    monkeypatch.setattr(poster_ad, "render_headline_blueprint", blueprint)
     monkeypatch.setattr(poster_ad, "_has_support_overlap", lambda *a: True)
 
     def render(image, items):
@@ -285,11 +287,13 @@ def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, fin
     monkeypatch.setattr(poster_ad, "render_guide_layer", render)
     review = {**READY, "finding": finding, "fix": "increase contrast"} if finding != "error" else {}
     answers = [{"lettering": []}, READY, boxes, {"lettering": TEXTS[:1]}, {"lettering": TEXTS}, review]
-    if finding in ("price", "support"):
+    if finding == "price_ocr":
+        answers[-2:] = [{"lettering": [*TEXTS[:2], "6,800원"]}]
+    if finding in ("price", "support", "price_ocr"):
         moved = {**boxes["items"][-1], "box": [0.5, 0.8, 0.9, 0.9]}
         other = {**boxes["items"][1], "box": [0.3, 0.5, 0.7, 0.6]}
         answers.extend([{"items": [other, moved]}, {"lettering": TEXTS}, READY])
-    if finding == "headline":
+    if finding in ("headline", "strokes"):
         answers.extend([{"lettering": TEXTS[:1]}, {"lettering": TEXTS}, READY])
     ai = FakeAI(*answers)
     model = FakeModel([plate, styled, styled])
@@ -301,7 +305,7 @@ def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, fin
     assert len(model.seeds) == (3 if finding == "headline" else 2)
     assert not ai.answers and ai.calls[-1][1][2].shape[:2] == (360, 360)
     if finding in ("price", "support", "headline"):
-        assert len(ai.calls[-1][1]) == 4 and review["fix"] in ai.requests[-1]
+        assert len(ai.calls[-1][1]) == 6 and review["fix"] in ai.requests[-1]
         assert review["fix"] in (model.prompts[-1] if finding == "headline" else ai.requests[-3])
     if finding in ("price", "support"):
         attempt = meta["attempts"][0]
@@ -310,6 +314,14 @@ def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, fin
         assert (before["support_boxes"][0] == attempt["support_boxes"][0]) == (finding == "price")
         assert (tmp_path / "candidate_s0_support.png").exists()
         assert (tmp_path / "candidate_s0.png").read_bytes() != (tmp_path / "ad.png").read_bytes()
+    if finding == "strokes":
+        assert meta["attempts"][0]["lettering_mismatch"] and meta["attempts"][0]["ocr_ok"]
+        assert meta["headline_render_mode"] == "typeset_repair"
+        assert [len(images) for step, images in ai.calls if step == "poster_review"] == [5, 4]
+    if finding == "price_ocr":
+        before = meta["attempts"][0]["before_support"]
+        assert not before["ocr_ok"] and before["review"]["finding"] == "price"
+        assert meta["attempts"][0]["ocr_ok"]
 
 
 def test_is_poster_completed_rejects_stale_ad_with_failed_metadata(tmp_path):
@@ -435,6 +447,28 @@ def test_resolve_support_overlaps_pushes_colliding_product_below_headline():
     assert unres_imp is True
 
 
+def test_lettering_accepts_decomposed_hangul_but_not_missing_strokes():
+    assert poster_ad.lettering_matches(["듬뿍 올려"], ["듬뿍 올려"])
+    assert not poster_ad.lettering_matches(["듬뿍 을려"], ["듬뿍 올려"])
+
+
+def test_isolated_reading_hides_copy_and_confirms_suspected_strokes():
+    alpha = Image.new("RGBA", (120, 48))
+    draw = ImageDraw.Draw(alpha)
+    for x in (10, 70):
+        draw.rectangle((x, 5, x + 39, 40), fill="white")
+    rule = load_settings()["poster"]
+    for actual in ("올", "을"):
+        ai = FakeAI({"lettering": ["려", "을"]}, {"glyph": actual})
+        result = poster_ad._check_strokes(ai, alpha, ["올려"], rule)
+        assert (result is None) == (actual == "올")
+        assert "올려" not in ai.requests[0]
+        assert ai.calls[1][1][0].shape == (176, 176, 3)
+    # 획이 붙어 경계를 알 수 없으면 억지로 잘라서 오독을 유도하지 않습니다.
+    draw.rectangle((35, 10, 80, 20), fill="white")
+    assert poster_ad._isolated_letters(alpha, ["올려"]) is None
+
+
 def test_raw_headline_ocr_rejects_typo_before_full_poster_ocr(tmp_path, monkeypatch):
     settings = load_settings()
     settings["poster"]["tries"] = 2
@@ -478,6 +512,20 @@ def test_raw_headline_ocr_rejects_typo_before_full_poster_ocr(tmp_path, monkeypa
     assert rec["attempts"][0]["raw_ocr_checked"] is True and rec["attempts"][0]["raw_ocr_ok"] is False
     assert rec["attempts"][0]["ocr_checked"] is False and "원본 제목 오독" in rec["attempts"][0]["reason"]
     assert rec["attempts"][1]["raw_ocr_ok"] is True and rec["attempts"][1]["ocr_ok"] is True
+    assert rec["headline_render_mode"] == "typeset_repair"
+    assert rec["attempts"][1]["repair_font"] == "pretendard_bold"
+    assert len(model.prompts) == 2  # 사진과 첫 제목만 모델을 호출합니다.
+
+
+def test_outline_surrounds_every_component_of_a_syllable():
+    title, _ = poster_ad.render_headline_blueprint(
+        [{"text": "녹아내린", "color": "#E93924", "outline_color": "#321A12"}],
+        (1024, 1024), False, blueprint_font="black_han_sans",
+    )
+    red = np.array(title)[:, :, 0]
+    fill = (red > 200) & (np.array(title)[:, :, 1] < 90)
+    assert fill.any()
+    assert not (fill[:, :-1] & (red[:, 1:] == 255)).any()
 
 
 def test_blueprint_uses_medium_weight_and_outline_badge_is_flat_2d_frame():
@@ -1112,7 +1160,7 @@ def test_final_ocr_attempts_preserve_per_seed_candidate_images(tmp_path, monkeyp
             {"role": "price", "text": "6,500원", "box": [0.20, 0.84, 0.80, 0.94], "align": "center", "color": "#FFF0C8"},
         ]},
         {"lettering": ["커피 곁의", "딸기 달콤함"]},  # seed0 raw OCR ok
-        {"lettering": ["커피 곁의", "딸기 달콤함", "딸기 생크림 케이그", "6,500원"]},  # seed0 final OCR fail
+        {"lettering": ["커피 겹의", "딸기 달콤함", "딸기 생크림 케이크", "6,500원"]},  # seed0 final OCR fail
         {"lettering": ["커피 곁의", "딸기 달콤함"]},  # seed1 raw OCR ok
         {"lettering": ["커피 곁의", "딸기 달콤함", "딸기 생크림 케이크", "6,500원"]},  # seed1 final OCR ok
         READY,
