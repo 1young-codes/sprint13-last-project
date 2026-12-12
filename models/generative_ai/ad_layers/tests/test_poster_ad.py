@@ -319,7 +319,7 @@ def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, fin
     if finding == "strokes":
         assert meta["attempts"][0]["lettering_mismatch"] and meta["attempts"][0]["ocr_ok"]
         assert meta["headline_render_mode"] == "typeset_repair"
-        assert [len(images) for step, images in ai.calls if step == "poster_review"] == [5, 4]
+        assert [len(images) for step, images in ai.calls if step == "poster_review"] == [5, 6]
     if finding == "dark_edge":
         assert meta["attempts"][0]["before_edge"]["review"]["finding"] == finding
         assert (tmp_path / "candidate_s0_edge.png").read_bytes() != (tmp_path / "candidate_s0.png").read_bytes()
@@ -1225,3 +1225,48 @@ def test_make_poster_saves_subject_mask_when_computed(tmp_path, monkeypatch):
     assert saved_mask.size == (128, 128) and saved_mask.mode == "L"
     assert np.array_equal(np.asarray(saved_mask) > 127, fake_mask)
     assert "placed_xyxy_before_subject" in meta["placement_1to1"]
+
+
+def test_object_inks_exclude_backdrop_and_follow_actual_strokes():
+    photo = Image.new("RGB", (100, 100), "#00FFFF")
+    photo.paste("#B43816", (20, 20, 80, 80))
+    photo.paste("#FFCC77", (30, 30, 50, 50))
+    subject = np.zeros((100, 100), bool)
+    subject[20:80, 20:80] = True
+    palette = poster_ad._product_palette(photo, subject)
+    assert palette["base"] == "#B43816" and palette["accent"] == "#FFCC77"
+    assert "#00FFFF" not in palette.values()
+    assert not poster_ad._product_palette(photo, ~np.ones_like(subject))
+    plate = Image.new("RGB", photo.size, "#191208")
+    plate.paste("#FFF1E9", (0, 50, 100, 100))
+    title = Image.new("RGBA", photo.size)
+    title.paste("#111111", (0, 15, 100, 40))
+    title.paste("#FFFFFF", (0, 60, 100, 85))
+    boxes = [{"color": "#111111"}, {"color": "#FFFFFF"}]
+    result, inks = poster_ad._ink_headline(title, plate, boxes, palette)
+    assert np.array_equal(result.getchannel("A"), title.getchannel("A"))
+    assert set(inks) <= set(palette.values())
+    assert poster_ad._hex_luma(inks[0]) > 160 and poster_ad._hex_luma(inks[1]) < 90
+    items = poster_ad._ink_support(plate, [{"box": [0, 0, 1, 0.4], "badge": "pill",
+                                            "bg_color": "#111111", "color": "#121212"}], palette)
+    assert items[0]["color"] in palette.values()
+    assert items[0]["bg_color"] in palette.values()
+    assert poster_ad._hex_luma(items[0]["bg_color"]) > poster_ad._hex_luma(items[0]["color"])
+
+
+def test_repair_preserves_emphasis_without_changing_guide():
+    lines = [{"text": "제주의", "_line_font": "gowun_batang", "_line_scale": 0.72},
+             {"text": "여름빛"}]
+    result, _ = poster_ad.render_headline_blueprint(lines, (640, 640), False, blueprint_font="nanum_brush")
+    rows = np.flatnonzero((np.asarray(result.convert("L")) < 128).any(axis=1))
+    first, second = np.split(rows, [np.argmax(np.diff(rows)) + 1])
+    assert np.ptp(first) < np.ptp(second)
+
+
+def test_wordmark_follows_arch_without_clipping_or_thinning_stems():
+    src = Image.new("RGB", (160, 160), "white")
+    ImageDraw.Draw(src).rectangle((20, 60, 140, 100), fill="black")
+    assert poster_ad._shape_wordmark(src, "straight") is src
+    bent = np.asarray(poster_ad._shape_wordmark(src, "arch").convert("L")) < 128
+    assert np.flatnonzero(bent[:, 80])[0] < np.flatnonzero(bent[:, 20])[0]
+    assert np.all(bent[:, 20:141].sum(axis=0) == 41)

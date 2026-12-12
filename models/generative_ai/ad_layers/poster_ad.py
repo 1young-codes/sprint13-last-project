@@ -214,6 +214,8 @@ def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict,
 def plate_request(concept: dict, rule: dict) -> str:
     return rule["plate_prompt"].format(
         backdrop=concept.get("backdrop", ""),
+        art_direction=concept.get("art_direction") or "Follow the silhouette with shaped light",
+        swatches=concept.get("product_palette", {}),
         scene_layout=concept.get("scene_layout") or concept.get("layout", ""),
         accents=concept.get("accents", "none"),
     )
@@ -348,7 +350,9 @@ def _fallback_boxes(concept: dict, texts: list[str]) -> list[dict]:
 
 
 def _typography_summary(concept: dict) -> str:
-    parts = [f"{k}: {concept[k]}" for k in ("headline_style", "product_style", "price_style", "lettering") if concept.get(k)]
+    parts = [f"{k}: {concept[k]}" for k in ("headline_style", "product_style", "price_style", "lettering", "art_direction") if concept.get(k)]
+    if concept.get("product_palette"):
+        parts.append(f"Use only these product inks for all type, accents and tags: {concept['product_palette']}")
     axes = concept.get("creative_axes")
     if isinstance(axes, dict):
         summary_axes = ", ".join(
@@ -950,6 +954,122 @@ def _ensure_headline_presence(headline_boxes: list[dict], support_boxes: list[di
     return out_hl, out_sup
 
 
+def _product_palette(photo, subject):
+    """원본 상품에서 바탕색과 구별되는 주조색, 강조색과 같은 색조의 명암을 얻습니다."""
+    if subject is None:
+        return {}
+    sample = photo.convert("RGB")
+    sample.thumbnail((256, 256))
+    mask = Image.fromarray(np.asarray(subject, dtype=bool)).resize(sample.size, Image.Resampling.NEAREST)
+    pixels = np.asarray(sample)[np.asarray(mask)]
+    if not pixels.size:
+        return {}
+    reduced = Image.fromarray(pixels.reshape(-1, 1, 3)).quantize(colors=16, method=Image.Quantize.FASTOCTREE).convert("RGB")
+    swatches = sorted(reduced.getcolors(), reverse=True)
+    base = np.array(swatches[0][1])
+    # 작은 반사광 한 점보다 실제 면적이 있는 색에 가중치를 둡니다.
+    def prominence(pair):
+        count, rgb = pair
+        return count ** 0.5 * np.linalg.norm(base - rgb) * (1 + np.ptp(rgb) / 128)
+
+    accent = np.array(max(swatches, key=prominence)[1])
+    vivid = max(swatches, key=lambda pair: pair[0] ** 0.35 * np.ptp(pair[1]))[1]
+    colors = {"base": base, "accent": accent}
+    if vivid not in (tuple(base), tuple(accent)):
+        colors["vivid"] = np.array(vivid)
+    for name, rgb in list(colors.items()):
+        colors[name + "_shade"] = rgb * 0.55
+        colors[name + "_tint"] = rgb * 0.45 + 255 * 0.55
+    colors["ink"] = base * 0.18
+    colors["paper"] = base * 0.09 + 255 * 0.91
+    return {name: "#%02X%02X%02X" % tuple(np.rint(rgb).astype(int)) for name, rgb in colors.items()}
+
+
+def _palette_ink(palette, target, background):
+    """요청색과 가까우면서 실제 획 밑의 밝기 변화에도 잘 보이는 상품색을 고릅니다."""
+    desired = np.array(_hex_to_rgba(target)[:3])
+    low, high = np.percentile(background, [10, 90])
+
+    def preference(color):
+        luma = _hex_luma(color)
+        gap = max(low - luma, luma - high, 0)
+        distance = np.linalg.norm(desired - _hex_to_rgba(color)[:3])
+        return min(gap, 145) - 0.27 * distance
+
+    return max(palette.values(), key=preference)
+
+
+def _shape_wordmark(image, rhythm):
+    """한글의 획 두께를 유지하면서 상품을 따라 제목의 기준선을 휩니다."""
+    if rhythm not in ("arch", "bowl", "rise", "fall"):
+        return image
+    from scipy.ndimage import map_coordinates
+
+    ink = np.asarray(image.convert("L"))
+    ys, xs = np.nonzero(ink < 128)
+    if not xs.size:
+        return image
+    x = (np.arange(image.width) - xs.min()) / max(1, np.ptp(xs))
+    bend = 4 * (x - 0.5) ** 2 - 0.5 if rhythm in ("arch", "bowl") else x - 0.5
+    height = min(np.ptp(xs) * 0.09, np.ptp(ys) * 0.24, ys.min(), image.height - 1 - ys.max())
+    offset = bend * height * (1 if rhythm in ("arch", "fall") else -1)
+    yy, xx = np.indices(ink.shape, dtype=np.float32)
+    yy -= offset
+    warped = map_coordinates(ink, [yy, xx], order=1, cval=255)
+    return Image.fromarray(warped).convert("RGB")
+
+
+def _ink_headline(layer, plate, boxes, palette):
+    """배치가 끝난 획에 색을 입힙니다. 행간이 없으면 획을 가르지 않고 한 색으로 둡니다."""
+    alpha = layer.getchannel("A")
+    mask = np.asarray(alpha) > 127
+    rows = np.flatnonzero(mask.any(axis=1))
+    if not rows.size or not boxes:
+        return layer, []
+    cuts = [0, layer.height]
+    if len(boxes) == 2:
+        mid = (rows[0] + rows[-1]) / 2
+        blanks = np.flatnonzero(~(np.asarray(alpha) > 8).any(axis=1))
+        gaps = blanks[abs(blanks - mid) < (rows[-1] - rows[0]) * 0.2]
+        if gaps.size:
+            cuts.insert(1, int(gaps[np.argmin(abs(gaps - mid))]))
+    inks = []
+    background = np.asarray(plate.convert("L"))
+    result = Image.new("RGBA", layer.size)
+    for box, start, end in zip(boxes, cuts, cuts[1:]):
+        behind = background[start:end][mask[start:end]]
+        color = _palette_ink(palette, box.get("color", palette["ink"]), behind)
+        result.paste(color, (0, int(start), layer.width, int(end)))
+        inks.append(color)
+    result.putalpha(alpha)
+    return result, inks
+
+
+def _ink_support(plate, boxes, palette):
+    if not palette:
+        return boxes
+    result = []
+    for item in boxes:
+        x1, y1, x2, y2 = [max(0, min(1, float(v))) for v in item["box"]]
+        if x2 <= x1 or y2 <= y1:
+            result.append(item)
+            continue
+        crop = plate.crop((x1 * plate.width, y1 * plate.height, x2 * plate.width, y2 * plate.height))
+        if not crop.width or not crop.height:
+            result.append(item)
+            continue
+        background = np.asarray(crop.convert("L"))
+        item = dict(item)
+        if item.get("badge") in ("circle", "pill", "ribbon"):
+            item["bg_color"] = _palette_ink(palette, item.get("bg_color") or palette["accent"], background)
+            background = [_hex_luma(item["bg_color"])]
+        item["color"] = _palette_ink(palette, item.get("color") or palette["ink"], background)
+        if item.get("accent_color"):
+            item["accent_color"] = _palette_ink(palette, item["accent_color"], background)
+        result.append(item)
+    return result
+
+
 def _rescue_headline_plate_contrast(plate: Image.Image, headline_boxes: list[dict],
                                     subject_mask: np.ndarray | None = None) -> list[dict]:
     """무외곽선 제목 글자 색이 실제 배경(plate) 밝기와 너무 비슷해 묻히는 경우 고대비 잉크로 보정합니다."""
@@ -1152,10 +1272,15 @@ def render_headline_blueprint(headline_boxes: list[dict], size: tuple[int, int],
     max_w = max(24, int(width * max_w_ratio))
     max_h = max(16, int(height * max_h_ratio))
 
+    def measure_lines(px):
+        return [_measure_styled_text(item["text"], item.get("_line_font", font_key),
+                                     round(px * item.get("_line_scale", 1)), "headline")
+                for item in headline_boxes]
+
     lo, hi, best = 12, min(280, max(24, height // 2)), 24
     while lo <= hi:
         mid = (lo + hi) // 2
-        dims = [_measure_styled_text(text, font_key, mid, "headline")[:2] for text in lines]
+        dims = [dim[:2] for dim in measure_lines(mid)]
         tot_w = max(tw for tw, _ in dims)
         line_gap = round(mid * eff_gap) if len(lines) > 1 else 0
         tot_h = sum(th for _, th in dims) + line_gap * (len(lines) - 1)
@@ -1165,7 +1290,7 @@ def render_headline_blueprint(headline_boxes: list[dict], size: tuple[int, int],
         else:
             hi = mid - 1
 
-    measured = [_measure_styled_text(text, font_key, best, "headline") for text in lines]
+    measured = measure_lines(best)
     tot_w = max(tw for tw, _, _ in measured)
     line_gap = round(best * eff_gap) if len(lines) > 1 else 0
     tot_h = sum(th for _, th, _ in measured) + line_gap * (len(lines) - 1)
@@ -1633,7 +1758,10 @@ def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=Non
         finding = review.get("finding")
         required = ("observation", "keep") if finding == "ready" else ("observation", "keep", "fix")
         if finding in choices and all(isinstance(review.get(k), str) and review[k].strip() for k in required):
-            return {k: review[k].strip() for k in ("finding", *required)}
+            result = {k: review[k].strip() for k in ("finding", *required)}
+            if finding == "headline" and review.get("typeface") in DISPLAY_FONTS.values():
+                result["typeface"] = review["typeface"]
+            return result
     except ValueError:
         pass
     return {"finding": "error", "observation": "시각 검수 응답을 확인하지 못했습니다"}
@@ -1986,6 +2114,9 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
 
     folder.mkdir(parents=True, exist_ok=True)
     ad_path, failed_path = folder / "ad.png", folder / "failed_ad.png"
+    palette = _product_palette(photo, _compute_subject_mask(mask_model, photo)) if mask_model is not None else {}
+    if palette:
+        concept = {**concept, "product_palette": palette}
     plate, plate_attempts = make_plate(model, ai, photo, concept, size, settings, texts)
     last_plate = plate_attempts[-1]
     plate_meta = {
@@ -2011,8 +2142,13 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     support_boxes = [item for item in boxes if item.get("role") != "headline"]
 
     headline_boxes, support_boxes = _ensure_headline_presence(raw_headline_boxes, support_boxes, plate_subject_mask)
-    headline_boxes = _rescue_headline_plate_contrast(plate, headline_boxes, plate_subject_mask)
-    headline_boxes, bg_is_black = _choose_blueprint_bg(headline_boxes)
+    if palette:
+        # 자형 생성과 배색을 분리해 흰색이나 검정색 획의 내부가 바탕으로 지워지지 않게 합니다.
+        headline_boxes = [{**b, "outline_color": None, "_bg_is_black": False} for b in headline_boxes]
+        bg_is_black = False
+    else:
+        headline_boxes = _rescue_headline_plate_contrast(plate, headline_boxes, plate_subject_mask)
+        headline_boxes, bg_is_black = _choose_blueprint_bg(headline_boxes)
     polarities = {bool(it.get("_bg_is_black", bg_is_black)) for it in headline_boxes}
     split_polarity = len(polarities) > 1
 
@@ -2036,20 +2172,29 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         polarity_groups = [(bg_is_black, headline_boxes)]
 
     axes = concept.get("creative_axes") if isinstance(concept.get("creative_axes"), dict) else {}
-    bp_font = _blueprint_font_for_voice(axes.get("type_voice"))
+    focus = concept.get("emphasis_line")
     group_specs = []
     for grp_black, grp_boxes in polarity_groups:
+        # 원본과 생성본의 글자 구조를 대조할 수 있게 밑그림에는 장식을 넣지 않습니다.
+        guide_boxes = [{**item, "outline_color": None} for item in grp_boxes]
+        if palette:
+            guide_boxes = [{**b, "color": "#FFFFFF" if grp_black else "#000000"} for b in guide_boxes]
         gbp, ggeom = render_headline_blueprint(
-            grp_boxes, size, grp_black, target_aspect=_aspect_for(grp_boxes), blueprint_font=bp_font,
+            guide_boxes, size, grp_black, target_aspect=_aspect_for(grp_boxes), blueprint_font="pretendard_medium",
         )
-        g_lines_fmt = "\n".join(f'  Line {i + 1}: "{item["text"]}"' for i, item in enumerate(grp_boxes))
         clean_hl_style = _sanitize_headline_style_for_block(concept.get("headline_style") or fallback_style)
+        if palette:
+            clean_hl_style = concept.get("letterform") or clean_hl_style
         g_prompt = rule["headline_block_prompt"].format(
             headline_style=clean_hl_style,
-            lines_formatted=g_lines_fmt,
             bg_name="black" if grp_black else "white",
         )
-        if split_polarity:
+        if len(grp_boxes) == 2 and focus in (1, 2):
+            g_prompt += f" Make line {focus} the dominant hook, with the other line in smaller complementary lettering."
+        if palette:
+            ink = "white" if grp_black else "black"
+            g_prompt += f" Use solid {ink} ink only. Ignore colour and outline directions. No hollow or outlined type."
+        elif split_polarity:
             grp_colors = list(dict.fromkeys(
                 str(it.get("color", "")).strip() for it in grp_boxes if str(it.get("color", "")).strip()
             ))
@@ -2078,8 +2223,16 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
 
     def draw_title(guide, prompt, lines, black):
         if repair_font:
-            return render_headline_blueprint(lines, size, black, target_aspect=_aspect_for(lines),
-                                             blueprint_font=repair_font)[0]
+            if palette:
+                lines = [{**b, "color": "#000000"} for b in lines]
+                if len(lines) == 2 and focus in (1, 2):
+                    # 오자를 복구해도 주제어와 도입부의 크기와 필체를 구분합니다.
+                    lead = lines[1 if focus == 1 else 0]
+                    lead["_line_font"] = _blueprint_font_for_voice(axes.get("type_voice"))
+                    lead["_line_scale"] = 0.72
+            title = render_headline_blueprint(lines, size, black, target_aspect=_aspect_for(lines),
+                                              blueprint_font=repair_font)[0]
+            return _shape_wordmark(title, concept.get("baseline", "arch")) if palette else title
         return model.edit(guide, prompt + headline_feedback, used_seed, steps, size=size).resize(size)
 
     for attempt in range(rule["tries"]):
@@ -2133,6 +2286,9 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             placed_headline, placement_info, plate_subject_mask, size,
             depth_behind_subject=depth_behind_subject,
         )
+        if palette:
+            placed_headline, inks = _ink_headline(placed_headline, plate, headline_boxes, palette)
+            placement_info["inks"] = inks
         # 실제 배치된 제목 픽셀과 바로 뒤 plate 픽셀 간의 실측 밝기 대비 기록
         if not placement_info.get("empty"):
             hl_a = np.asarray(placed_headline.getchannel("A"), dtype=np.uint8) > 128
@@ -2152,6 +2308,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             overlap_unresolved = True
         last_overlap_unresolved = overlap_unresolved
         last_subject_nudge = subject_nudge
+        adj_support_boxes = _ink_support(plate, adj_support_boxes, palette)
         support_layer, _ = render_guide_layer(plate, adj_support_boxes)
         candidate_layer = Image.alpha_composite(placed_headline, support_layer)
         candidate = Image.alpha_composite(plate.convert("RGBA"), candidate_layer).convert("RGB")
@@ -2225,8 +2382,8 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             attempts.append(entry)
             continue
         # 판독을 통과한 제목은 다시 생성하지 않고 필요한 층만 한 번 고칩니다.
+        suffix = ""
         for revision in range(2):
-            suffix = ("_edge" if issue["finding"] in HEADLINE_EDGES else "_support") if revision else ""
             cand_name = f"candidate_s{used_seed}{suffix}.png"
             final.save(folder / cand_name)
             final_rule = rule
@@ -2248,7 +2405,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
                           "keep": "the photo, headline and correctly read details",
                           "fix": f"Improve legibility of {role} with clearer strokes and spacing, keeping exact copy."}
             else:
-                proof = [] if repair_font else [
+                proof = [
                     (spec[2], rendered) for spec, (_, rendered, _) in zip(group_specs, raw_for_ocr)
                 ]
                 review = review_visual(ai, photo, final, concept, texts, rule, stage="poster",
@@ -2264,23 +2421,34 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
                 wrong = entry["reason"]
                 break
             if review["finding"] == "headline":
-                repair_font = None
+                # 거의 같은 가이드가 반복되면 재시도 경로 자체를 바꿉니다.
+                if palette:
+                    selected = review.get("typeface")
+                    repair_font = selected if selected in DISPLAY_FONTS.values() else DISPLAY_FONTS.get(
+                        axes.get("type_voice"), "do_hyeon")
+                    if repair_font == entry["repair_font"]:
+                        repair_font = "nanum_myeongjo" if repair_font == "nanum_brush" else "nanum_brush"
+                else:
+                    repair_font = None
                 headline_feedback = _repair_request(review)
                 break
             if revision:
                 break
             if review["finding"] in HEADLINE_EDGES:
-                placed_headline = _outline_headline(placed_headline, HEADLINE_EDGES[review["finding"]])
-                before = "before_edge"
+                tone = "paper" if review["finding"] == "light_edge" else "ink"
+                edge = palette.get(tone, HEADLINE_EDGES[review["finding"]])
+                placed_headline = _outline_headline(placed_headline, edge)
+                before, suffix = "before_edge", "_edge"
             elif review["finding"] in SUPPORT_REPAIRS:
                 revised = _revise_support(ai, plate, placed_headline, adj_support_boxes, concept, texts, rule, review)
                 if revised == adj_support_boxes:
                     break
-                adj_support_boxes = revised
+                adj_support_boxes = _ink_support(plate, revised, palette)
+                support_boxes = adj_support_boxes
                 last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)
                 last_subject_nudge = []
                 support_layer, _ = render_guide_layer(plate, adj_support_boxes)
-                before = "before_support"
+                before, suffix = "before_support", "_support"
             else:
                 break
             entry[before] = {k: entry.pop(k) for k in ("candidate_file", "review", "support_boxes",
@@ -2289,7 +2457,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             text_layer = Image.alpha_composite(placed_headline, support_layer)
             final = Image.alpha_composite(plate.convert("RGBA"), text_layer).convert("RGB")
         attempts.append(entry)
-        if revision or ("review" in entry and entry["review"]["finding"] not in ("headline", "strokes")):
+        if "review" in entry and entry["review"]["finding"] not in ("headline", "strokes"):
             break
 
     ok = bool(attempts and attempts[-1]["status"] == "ok")
