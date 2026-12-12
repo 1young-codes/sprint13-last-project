@@ -565,12 +565,8 @@ def plan_guide_boxes(ai, plate: Image.Image, concept: dict, texts: list[str], ru
         price_item["text"] = texts[2]
         for extra in price_items[1:]:
             items.remove(extra)
-        x1, y1, x2, y2 = [float(v) for v in price_item["box"]]
-        min_price_w = 0.20 if (price_item.get("badge") or "").strip().lower() == "circle" else 0.26
-        if (x2 - x1) < min_price_w and not (previous is not None and price_item.get("move_only") is True):  # 가격 숫자가 좁아 0이 빠지거나 두 줄로 쪼개지지 않게 최소 너비 보장
-            half = min_price_w / 2.0
-            cx = min(max((x1 + x2) / 2.0, half + 0.04), 0.96 - half)
-            price_item["box"] = [round(cx - half, 3), y1, round(cx + half, 3), y2]
+        # 임의로 폭을 키우면 인접 문구의 여백을 침범합니다. 한 줄 맞춤은
+        # render_guide_layer에서 처리하고 실제 판독성은 합성 후 확인합니다.
     return items
 
 
@@ -2183,7 +2179,7 @@ def _verify_support_reading(ai, final, texts, seen, rule, entry, boxes, masks):
     return None
 
 
-def _revise_support(ai, plate, headline, boxes, concept, texts, rule, review, previous):
+def _revise_support(ai, plate, headline, boxes, concept, texts, rule, review, previous, *, prior=None):
     roles = SUPPORT_REPAIRS[review["finding"]]
     fixed = Image.alpha_composite(plate.convert("RGBA"), headline)
     unchanged = [item for item in boxes if item["role"] not in roles]
@@ -2195,6 +2191,14 @@ def _revise_support(ai, plate, headline, boxes, concept, texts, rule, review, pr
               "boxes, preserving what already works. For a move alone set move_only=true on the item "
               "and give its new box. Keep legible at phone size. Previous labels: "
               + json.dumps(boxes, ensure_ascii=False) + _repair_request(review))
+    if prior and set(roles).intersection(SUPPORT_REPAIRS[prior["review"]["finding"]]):
+        # 직전 조정으로 해결되지 않은 경우 같은 지시를 되풀이하지 않습니다.
+        layout += ("\nThe previous correction did not resolve this label. Compare image 2 with the earlier "
+                   "geometry below. Treat suggested shifts as a diagnosis, not a command. Instead of "
+                   "another small nudge, design a different treatment for the affected label. Inspect "
+                   "the free space in image 1 and change the shape or wrapping to fit, or find a new "
+                   "visual anchor. Keep the price on one line, retain outer breathing room and preserve "
+                   "readable size. Earlier labels: " + json.dumps(prior["support_boxes"], ensure_ascii=False))
     proposed = plan_guide_boxes(ai, fixed.convert("RGB"), {**concept, "type_layout": layout}, texts, rule,
                                 previous=previous)
     replacements = {item["role"]: item for item in proposed if not item.get("fallback")}
@@ -2214,6 +2218,25 @@ def _revise_support(ai, plate, headline, boxes, concept, texts, rule, review, pr
         result.append(change or item)
     return result, preserve
 
+
+def _compare_support(ai, plate, headline, current, local, joint, review, rule):
+    """반복된 보류에 한해 실제 조판한 두 안을 비교합니다. 채택 후에도 본 검수는 별도입니다."""
+    from ..photo_retouch.interpret import parse_json
+    from .studio import phone_preview
+
+    fixed = Image.alpha_composite(plate.convert("RGBA"), headline)
+    previews = [current] + [Image.alpha_composite(fixed, layer).convert("RGB") for layer in (local, joint)]
+    try:
+        answer = parse_json(ai.ask("poster_support_options",
+                                   [to_float(phone_preview([im])) for im in previews],
+                                   rule["support_options_prompt"] + review["observation"],
+                                   model=rule["check_model"]))
+        if isinstance(answer, dict) and answer.get("pick") in ("local", "joint") and (
+                isinstance(answer.get("reason"), str) and answer["reason"].strip()):
+            return {"pick": answer["pick"], "reason": answer["reason"]}
+    except ValueError:
+        pass
+    return {"pick": "local", "reason": "비교 응답이 불명확해 부분 수정안부터 검수합니다."}
 
 
 def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, int],
@@ -3016,9 +3039,27 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 placed_headline = _outline_headline(placed_headline, edge)
                 before, suffix = "before_edge", "_edge"
             elif review["finding"] in SUPPORT_REPAIRS:
-                revised, preserve = _revise_support(
-                    ai, plate, placed_headline, adj_support_boxes, concept, texts, rule, review, final)
-                updated, layer, masks = draw_support(revised, preserve=preserve)
+                prior = entry.get("before_support")
+
+                def option(request):
+                    revised, preserve = _revise_support(
+                        ai, plate, placed_headline, adj_support_boxes, concept, texts, rule, request, final,
+                        prior=prior)
+                    return draw_support(revised, preserve=preserve)
+
+                updated, layer, masks = option(review)
+                if (prior and review["finding"] != "support"
+                        and review["finding"] in SUPPORT_REPAIRS[prior["review"]["finding"]]):
+                    joint = option({**review, "finding": "support",
+                                    "keep": "Photo, title, exact copy, colour harmony and hierarchy.",
+                                    "fix": "Recompose product and price together as a related pair. "
+                                           "Leave visible space between them, the subject and outer edges. "
+                                           "Make both easy to read at phone size. Resolve: " + review["observation"]})
+                    if joint[1].tobytes() not in (support_layer.tobytes(), layer.tobytes()):
+                        decision = _compare_support(ai, plate, placed_headline, final, layer, joint[1], review, rule)
+                        entry["support_comparison"] = decision
+                        if decision["pick"] == "joint":
+                            updated, layer, masks = joint
                 if layer.tobytes() == support_layer.tobytes():
                     break
                 adj_support_boxes, support_layer, support_masks = updated, layer, masks

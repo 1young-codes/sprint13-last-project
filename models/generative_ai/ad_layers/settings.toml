@@ -287,6 +287,13 @@ behind each. Consider the neighbouring name, avoid piling up tags. Prefer unboxe
 read naturally despite changes in light. Choose paper if any detail
 loses contrast on an uneven background and the tag fixes this without making the type hard to read.
 Return JSON {"pick":"unboxed or paper","reason":"specific evidence in Korean"}."""
+support_options_prompt = """Image 1 is a rejected poster. Compare the two rendered alternatives at phone size:
+image 2 (local) adjusts only the affected element and image 3 (joint) can rebalance both sales details.
+Read the complete name and price including the currency in both alternatives. Follow each edge of each
+label against the product, other text and canvas. Which option solves the observed issue while preserving
+clarity, hierarchy, colour harmony and breathing room? Prefer local when equally effective. You are
+selecting a candidate for review, not approving publication. Return JSON with pick (local or joint)
+and reason (specific visible differences in Korean). Previous issue: """
 phone_prompt = """You see only the small phone preview of an ad. Locate the product name and price.
 Judge whether an ordinary viewer can take in the full name and price at a glance in this image.
 Describe both and the local background. Is either reduced to fine print, hard to distinguish, or

@@ -108,7 +108,7 @@ def test_plate_first_pipeline_highcontrast_headline_and_rejects_polluted_or_empt
         {"lettering": ["SALE"]},  # 첫 번째 바탕에 엉뚱한 글자 → 바탕 재시도
         {"lettering": []},        # 두 번째 바탕 깨끗함 확인
         READY,
-        boxes,                    # 깨끗한 바탕 위 밑그림 배치 (오타·좁은 가격 상자 자동 보정 확인)
+        boxes,                    # 깨끗한 바탕 위 밑그림 배치 (문구 보정과 가격 상자 위치 보존 확인)
         {"lettering": ["커피 곁의", "딸기 달콤함"]},  # 시드 2 원본 고해상도 제목 OCR 통과
         {"lettering": TEXTS},     # 시드 2 검수 통과 (시드 0 바탕 오염, 시드 1 빈 제목으로 건너뜀)
         READY,
@@ -133,7 +133,7 @@ def test_plate_first_pipeline_highcontrast_headline_and_rejects_polluted_or_empt
     assert any("제목 추출 부족" in reason for reason in record["misreads"])
     assert [item["text"] for item in record["boxes"]] == ["커피 곁의", "딸기 달콤함", FIELDS["product_name"], "6,500원"]
     price_box = [item["box"] for item in record["boxes"] if item["role"] == "price"][0]
-    assert (price_box[2] - price_box[0]) >= 0.259
+    assert price_box == boxes["items"][-1]["box"]
     assert "Berry Stack" not in record["plate_prompt"] and "Twosome" not in record["plate_prompt"]
     assert "champagne gold foil editorial serif" in record["headline_prompt"]
     assert (tmp_path / "c1" / "ad.png").is_file()
@@ -293,7 +293,9 @@ def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, fin
         refine = {**review, "finding": "price", "fix": "move it left"}
         shift = {**moved, "move_only": True, "box": [0.2, 0.8, 0.3, 0.9], "color": "#FFFFFF"}
         answers.extend([{"items": [moved]}, {"lettering": TEXTS}, refine,
-                        {"items": [shift]}, {"lettering": TEXTS}, READY if finding == "refine" else refine])
+                        {"items": [shift]}, {"items": boxes["items"]},
+                        {"pick": "local" if finding == "refine" else "joint", "reason": "가격 여백"},
+                        {"lettering": TEXTS}, READY if finding == "refine" else refine])
     if finding == "price_ocr":
         answers[-2:] = [{"lettering": [*TEXTS[:2], "6,800원"]}]
     if finding == "dark_edge":
@@ -318,10 +320,17 @@ def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, fin
         assert attempt["before_support"]["candidate_file"] == "candidate_s0.png"
         assert attempt["before_refinement"]["candidate_file"] == "candidate_s0_support.png"
         assert attempt["candidate_file"] == "candidate_s0_support_refined.png"
-        assert attempt["support_boxes"][-1]["box"] == pytest.approx([0.2, 0.8, 0.7, 0.9])
-        assert attempt["support_boxes"][-1]["color"] == "#440022"
-        assert [len(ims) for step, ims in ai.calls if step == "poster_guide_boxes"] == [1, 2, 2]
-        assert "move it left" in ai.requests[-3]
+        if finding == "refine":
+            assert attempt["support_boxes"][-1]["box"] == pytest.approx([0.2, 0.8, 0.7, 0.9])
+            assert attempt["support_boxes"][-1]["color"] == "#440022"
+        else:
+            assert attempt["support_boxes"][-1]["box"] == boxes["items"][-1]["box"]
+            assert attempt["support_comparison"]["pick"] == "joint"
+        assert [len(ims) for step, ims in ai.calls if step == "poster_guide_boxes"] == [1, 2, 2, 2]
+        assert "move it left" in ai.requests[-5]
+        assert "Earlier labels" in ai.requests[-5] and "Earlier labels" not in ai.requests[-8]
+        assert "Recompose product and price" in ai.requests[-4]
+        assert ai.calls[-3][0] == "poster_support_options" and len(ai.calls[-3][1]) == 3
     if finding in ("price", "support", "headline"):
         assert len(ai.calls[-1][1]) == 6 and review["fix"] in ai.requests[-1]
         assert review["fix"] in (model.prompts[-1] if finding == "headline" else ai.requests[-3])
