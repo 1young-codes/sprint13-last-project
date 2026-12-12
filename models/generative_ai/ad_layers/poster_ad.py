@@ -214,11 +214,36 @@ def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict,
     return concepts[:rule["concepts"]]
 
 
+def _plan_ground(ai, photo, concept, palette, rule, *, previous=None, feedback=None):
+    """상품에서 고른 제목색과 배경 연출을 함께 정하고 서로 충돌하는 기존 지시를 교체합니다."""
+    from ..photo_retouch.interpret import parse_json
+
+    images = [photo]
+    brief = {key: concept.get(key) for key in ("scene_layout", "art_direction", "backdrop", "accents",
+                                               "headline_lines", "type_layout", "headline_style", "creative_axes")}
+    brief["swatches"] = palette
+    if previous is not None:
+        images.append(previous)
+        brief["revision"] = feedback
+    prompt = rule["ground_prompt"] + json.dumps(brief, ensure_ascii=False)
+    try:
+        plan = parse_json(ai.ask("poster_ground", [to_float(im) for im in images], prompt, model=rule["check_model"]))
+    except ValueError:
+        return concept
+    fields = ("backdrop", "scene_layout", "art_direction", "accents", "open_field")
+    if not isinstance(plan, dict) or not all(isinstance(plan.get(k), str) and plan[k].strip() for k in fields):
+        return concept
+    keys = plan.get("inks")
+    if not isinstance(keys, list) or not 1 <= len(keys) <= 2 or not all(isinstance(k, str) and k in palette for k in keys):
+        return concept
+    return {**concept, **{k: plan[k] for k in fields}, "planned_inks": [palette[k] for k in keys]}
+
+
 def plate_request(concept: dict, rule: dict) -> str:
     return rule["plate_prompt"].format(
         backdrop=concept.get("backdrop", ""),
         art_direction=concept.get("art_direction") or "Follow the silhouette with shaped light",
-        swatches=concept.get("product_palette", {}),
+        open_field=concept.get("open_field", ""),
         scene_layout=concept.get("scene_layout") or concept.get("layout", ""),
         accents=concept.get("accents", "none"),
     )
@@ -333,7 +358,7 @@ def _check_lettering(ai, poster: Image.Image, texts: list[str], rule: dict) -> t
 
 def _reread_typeset(ai, image, alpha, expected, rule, seen, entry, stage):
     """서체 복구본도 판독을 생략하지 않고, 판독이 다르면 확대해 원문 없이 다시 읽습니다."""
-    bounds = alpha.getchannel("A").getbbox()
+    bounds = alpha.getbbox()
     if not bounds or not seen:
         return None
     left, top, right, bottom = bounds
@@ -373,6 +398,9 @@ def _typography_summary(concept: dict) -> str:
     parts = [f"{k}: {concept[k]}" for k in ("headline_style", "product_style", "price_style", "lettering", "art_direction") if concept.get(k)]
     if concept.get("product_palette"):
         parts.append(f"Use only these product inks for all type, accents and tags: {concept['product_palette']}")
+    if concept.get("planned_inks"):
+        parts.append(f"Open field: {concept['open_field']}. Use these headline inks in line order: "
+                     f"{concept['planned_inks']}. These supersede earlier colour suggestions.")
     axes = concept.get("creative_axes")
     if isinstance(axes, dict):
         summary_axes = ", ".join(
@@ -656,7 +684,7 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
             # 배지 바탕색 자체가 뒤 배경 사진과 거의 같은 밝기/무채색이면(예: 흰 바탕 위 흰 원형 배지, poster37 vegetables/c3 반례)
             # 배지 윤곽이 사라지지 않도록 고대비 플랫 배지색으로 보정
             bg_chroma = max(bg_rgba[:3]) - min(bg_rgba[:3])
-            if abs(pill_luma - plate_bg_mean) < 28 and bg_chroma < 30:
+            if not item.get("palette_managed") and abs(pill_luma - plate_bg_mean) < 28 and bg_chroma < 30:
                 bg_rgba = (34, 32, 30, 255) if plate_bg_mean >= 128 else (250, 244, 232, 255)
                 pill_luma = 0.299 * bg_rgba[0] + 0.587 * bg_rgba[1] + 0.114 * bg_rgba[2]
             if abs(fg_luma - pill_luma) < 75:
@@ -701,7 +729,7 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
             _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, unit_fill=unit_fill)
         else:
             t_mean_gap, t_worst_gap = _local_contrast_gaps(text_patch, fg_luma)
-            if t_mean_gap < 48:
+            if not item.get("palette_managed") and t_mean_gap < 48:
                 bg_mean = float(text_patch.mean())
                 rgba = (255, 249, 238, 255) if bg_mean < 128 else (28, 24, 22, 255)
                 fg_luma = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
@@ -711,6 +739,8 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
             elif t_worst_gap < 35:
                 stroke_w = max(2, round(3 * width / 1024))
             else:
+                stroke_w = 0
+            if item.get("palette_managed"):
                 stroke_w = 0
             stroke_fill = (250, 245, 235, 255) if fg_luma < 128 else (25, 20, 18, 255)
             if stroke_w and unit_fill is not None:
@@ -1000,8 +1030,10 @@ def _product_palette(photo, subject):
     for name, rgb in list(colors.items()):
         colors[name + "_shade"] = rgb * 0.55
         colors[name + "_tint"] = rgb * 0.45 + 255 * 0.55
-    colors["ink"] = base * 0.18
-    colors["paper"] = base * 0.09 + 255 * 0.91
+    # 컵의 그림자나 흰 접시가 면적을 차지해도 진한 잉크와 종이색에는 상품의 색조를 남깁니다.
+    pigment = np.array(vivid, dtype=float)
+    colors["ink"] = pigment * (48 / max(48, max(pigment)))
+    colors["paper"] = pigment * 0.15 + 255 * 0.85
     return {name: "#%02X%02X%02X" % tuple(np.rint(rgb).astype(int)) for name, rgb in colors.items()}
 
 
@@ -1013,8 +1045,15 @@ def _palette_ink(palette, target, background):
     def preference(color):
         luma = _hex_luma(color)
         gap = max(low - luma, luma - high)
-        distance = np.linalg.norm(desired - _hex_to_rgba(color)[:3])
-        return min(gap, 150) - 0.12 * distance
+        rgb = np.array(_hex_to_rgba(color)[:3])
+        # 밝은 후보와 어두운 후보는 같은 색조 안에서 각각의 명도 목표로 비교합니다.
+        reference = desired.astype(float)
+        if (desired.mean() < 128) != (luma < 128):
+            reference += (230 if luma >= 128 else 25) - desired.mean()
+        distance = np.linalg.norm(reference - rgb)
+        hue_change = np.linalg.norm((desired - desired.mean()) - (rgb - rgb.mean()))
+        # 충분히 구별되는 색들 사이에서는 명암 차를 키우기보다 원래 배색을 우선합니다.
+        return min(gap, 105) - 0.22 * distance - 0.48 * hue_change
 
     return max(palette.values(), key=preference)
 
@@ -1058,27 +1097,39 @@ def _shape_wordmark(image, rhythm):
     return Image.fromarray(warped).convert("RGB")
 
 
-def _ink_headline(layer, plate, boxes, palette):
+def _ink_headline(layer, plate, boxes, palette, rhythm=None):
     """배치가 끝난 획에 색을 입힙니다. 행간이 없으면 획을 가르지 않고 한 색으로 둡니다."""
     alpha = layer.getchannel("A")
     mask = np.asarray(alpha) > 127
     rows = np.flatnonzero(mask.any(axis=1))
     if not rows.size or not boxes:
         return layer, []
-    cuts = [0, layer.height]
-    if len(boxes) == 2:
-        mid = (rows[0] + rows[-1]) / 2
-        blanks = np.flatnonzero(~(np.asarray(alpha) > 8).any(axis=1))
-        gaps = blanks[abs(blanks - mid) < (rows[-1] - rows[0]) * 0.2]
-        if gaps.size:
-            cuts.insert(1, int(gaps[np.argmin(abs(gaps - mid))]))
+    zones = [np.ones(mask.shape, dtype=bool)]
+    if len(boxes) == 2 and boxes[0].get("color") != boxes[1].get("color"):
+        # 굽은 제목은 수평 절단선 대신 기준선을 따라 두 줄 사이의 빈 공간을 찾습니다.
+        yy, xx = np.nonzero(np.asarray(alpha) > 8)
+        x = (np.arange(layer.width) - xx.min()) / max(1, np.ptp(xx))
+        bend = 4 * (x - 0.5) ** 2 - 0.5 if rhythm in ("arch", "bowl") else x - 0.5
+        sign = {"arch": 1, "fall": 1, "rise": -1, "bowl": -1}.get(rhythm, 0)
+        for strength in (0, 0.19, 0.16, 0.22) if sign else (0,):
+            offset = np.rint(bend * np.ptp(yy) * sign * strength).astype(int)
+            heights = yy - offset[xx]
+            mid = (heights.min() + heights.max()) / 2
+            blank = np.setdiff1d(np.arange(heights.min(), heights.max()), heights)
+            gaps = blank[abs(blank - mid) < np.ptp(heights) * 0.18]
+            if gaps.size:
+                line = gaps[np.argmin(abs(gaps - mid))]
+                first = np.arange(layer.height)[:, None] < line + offset
+                if (first & mask).any() and (~first & mask).any():
+                    zones = [first, ~first]
+                    break
     inks = []
     background = np.asarray(plate.convert("L"))
     result = Image.new("RGBA", layer.size)
-    for box, start, end in zip(boxes, cuts, cuts[1:]):
-        behind = background[start:end][mask[start:end]]
+    for box, zone in zip(boxes, zones):
+        behind = background[mask & zone]
         color = _palette_ink(palette, box.get("color", palette["ink"]), behind)
-        result.paste(color, (0, int(start), layer.width, int(end)))
+        result.paste(color, (0, 0, *layer.size), Image.fromarray(zone))
         inks.append(color)
     result.putalpha(alpha)
     return result, inks
@@ -1119,7 +1170,38 @@ def _balance_ink(plate, layer, info):
                     "placed_xyxy": [left, top, left + w, top + h]}
 
 
-def _reading_detail(plate, final, layer):
+def _choose_price(ai, plate, boxes, palette, rule):
+    """같은 위치의 가격 두 가지를 실제 배경에 올려 숫자부터 원까지 눈으로 비교합니다."""
+    from ..photo_retouch.interpret import parse_json
+
+    price = next((b for b in boxes if b["role"] == "price"), None)
+    if not price or (price.get("badge") or "none") != "none":
+        return boxes
+    alternate = {**price, "color": palette["ink"], "bg_color": palette["paper"], "badge": "pill"}
+    alternate.pop("accent_color", None)
+    previews = []
+    for proposal in (price, alternate):
+        label, _ = render_guide_layer(plate, [proposal])
+        bounds = label.getbbox()
+        if not bounds:
+            return boxes
+        x1, y1, x2, y2 = bounds
+        pad = round(plate.height * 0.03)
+        preview = Image.alpha_composite(plate.convert("RGBA"), label).convert("RGB")
+        previews.append(preview.crop((max(x1-pad, 0), max(y1-pad, 0),
+                                      min(x2+pad, plate.width), min(y2+pad, plate.height))))
+    try:
+        decision = parse_json(ai.ask("poster_price_colour", [to_float(im) for im in previews],
+                                     rule["price_colour_prompt"], model=rule["check_model"]))
+    except ValueError:
+        return boxes
+    if decision.get("pick") == "paper" and decision.get("reason"):
+        alternate["price_colour_reason"] = decision["reason"]
+        return [alternate if b is price else b for b in boxes]
+    return boxes
+
+
+def _reading_detail(plate, final, layer, support_masks=()):
     """전체 검수와 함께 볼 획 주변을 찾습니다. 대비 값은 확대 위치를 고르는 데만 씁니다."""
     from scipy.ndimage import uniform_filter
 
@@ -1131,7 +1213,19 @@ def _reading_detail(plate, final, layer):
     width, height = min(plate.width, 5 * side), min(plate.height, 3 * side)
     left = min(plate.width - width, max(0, x - width // 2))
     top = min(plate.height - height, max(0, y - height // 2))
-    return final.crop((left, top, left + width, top + height)).resize((width*2, height*2), Image.Resampling.LANCZOS)
+    details = [final.crop((left, top, left + width, top + height))]
+    for mask in support_masks:
+        bounds = Image.fromarray(mask).getbbox()
+        if bounds:
+            x1, y1, x2, y2 = bounds
+            details.append(final.crop((max(0, x1-12), max(0, y1-12),
+                                       min(plate.width, x2+12), min(plate.height, y2+12))))
+    strip = Image.new("RGB", (max(im.width for im in details), sum(im.height+8 for im in details)), "#888888")
+    offset = 0
+    for im in details:
+        strip.paste(im, (0, offset))
+        offset += im.height+8
+    return strip.resize((strip.width*2, strip.height*2), Image.Resampling.LANCZOS)
 
 
 def _ink_support(plate, boxes, palette):
@@ -1148,9 +1242,16 @@ def _ink_support(plate, boxes, palette):
             result.append(item)
             continue
         background = np.asarray(crop.convert("L"))
-        item = dict(item)
+        item = dict(item, palette_managed=True)
         if item.get("badge") in ("circle", "pill", "ribbon"):
-            item["bg_color"] = _palette_ink(palette, item.get("bg_color") or palette["accent"], background)
+            # 배지는 글자가 읽히는 자체 바탕입니다. 사진과의 대비 때문에 띠 전체를 검게 바꾸지 않습니다.
+            desired_bg = item.get("bg_color") or palette["accent"]
+            requested = _hex_to_rgba(desired_bg)[:3]
+            if abs(_hex_luma(desired_bg) - _hex_luma(item.get("color") or palette["ink"])) < 75:
+                item["bg_color"] = _palette_ink(palette, desired_bg, background)
+            else:
+                item["bg_color"] = min(palette.values(), key=lambda c: np.linalg.norm(
+                    np.array(_hex_to_rgba(c)[:3]) - requested))
             background = [_hex_luma(item["bg_color"])]
         item["color"] = _palette_ink(palette, item.get("color") or palette["ink"], background)
         if item.get("accent_color"):
@@ -1386,6 +1487,7 @@ def render_headline_blueprint(headline_boxes: list[dict], size: tuple[int, int],
 
     x_left = (width - tot_w) // 2
     y_cur = (height - tot_h) // 2
+    line_bounds = []
     for text, (tw, th, info), fill, outline_fill, align in zip(lines, measured, colors, outlines, aligns):
         if align == "left":
             x = x_left
@@ -1404,9 +1506,11 @@ def render_headline_blueprint(headline_boxes: list[dict], size: tuple[int, int],
             border = Image.fromarray((255 * np.clip(sw + 0.5 - distance, 0, 1)).astype(np.uint8))
             canvas.paste(outline_fill, (x - sw, y_cur - sw), border)
         _draw_styled_text(draw, x, y_cur, text, info, fill)
+        line_bounds.append((y_cur, y_cur + th))
         y_cur += th + line_gap
 
     return canvas.convert("RGB"), {
+        "line_bounds": line_bounds,
         "blueprint_font": font_key,
         "bg_rgb": list(bg_rgb),
         "aligns": aligns,
@@ -1826,11 +1930,13 @@ def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=Non
 
     images = [photo, image]
     facts = {"headline": texts[0], "product": texts[1], "scene": concept.get("scene_layout")}
-    choices = ("ready", "hold", "photo")
+    if concept.get("open_field") and concept.get("planned_inks"):
+        facts.update(open_field=concept["open_field"], planned_inks=concept["planned_inks"])
+    choices = ("ready", "hold", "photo", "ground")
     if stage == "poster":
         from .studio import phone_preview
 
-        choices = ("ready", "hold", "headline", "strokes", *HEADLINE_EDGES, *SUPPORT_REPAIRS)
+        choices = ("ready", "hold", "ground", "headline", "strokes", *HEADLINE_EDGES, *SUPPORT_REPAIRS)
         facts.update(price=texts[2], intent=concept.get("big_idea"))
         if detail:
             facts["enlarged_lettering_observation"] = detail
@@ -1900,6 +2006,24 @@ def _misread_support(seen, texts):
     return "price" if price not in reading else None
 
 
+def _verify_support_reading(ai, final, texts, seen, rule, entry, boxes, masks):
+    """제목과 다른 항목이 정확하면 오독된 보조 문구의 실제 출력 영역만 다시 읽습니다."""
+    role = _misread_support(seen, texts)
+    if role not in ("product", "price") or len(squeeze("".join(seen))) != len(squeeze("".join(texts))):
+        return None
+    expected = texts[1] if role == "product" else texts[2]
+    for item, mask in zip(boxes, masks):
+        if item["role"] == role:
+            verified = _reread_typeset(ai, final, Image.fromarray(mask), [expected], rule, seen, entry, role)
+            if verified:
+                # 원래 판독에서 정확히 일치한 제목·다른 항목과 별도 확인한 문구만 합칩니다.
+                for i in range(len(seen)):
+                    corrected = [*seen[:i], *verified, *seen[i+1:]]
+                    if lettering_matches(corrected, texts):
+                        return corrected
+    return None
+
+
 def _revise_support(ai, plate, headline, boxes, concept, texts, rule, review):
     roles = SUPPORT_REPAIRS[review["finding"]]
     fixed = Image.alpha_composite(plate.convert("RGBA"), headline)
@@ -1918,7 +2042,7 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
                settings: dict, texts: list[str]) -> tuple[Image.Image, list[dict]]:
     """글자와 상품 구성을 모두 확인한 사진만 다음 단계로 넘깁니다."""
     rule, generation = settings["poster"], settings["generation"]
-    base_prompt = prompt = plate_request(concept, rule)
+    prompt = plate_request(concept, rule)
     base_seed, steps = generation["seed"], generation["steps"]
     attempts = []
     for attempt in range(3):
@@ -1930,7 +2054,15 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
             continue
         review = review_visual(ai, photo, plate, concept, texts, rule, stage="plate")
         entry["review"] = review
-        if review["finding"] != "photo":
+        if review["finding"] == "ground" and attempt < 2 and concept.get("product_palette"):
+            revised = _plan_ground(ai, photo, concept, concept["product_palette"], rule,
+                                   previous=plate, feedback=review)
+            if revised is concept:
+                break
+            concept.update(revised)
+            prompt = plate_request(concept, rule)
+            continue
+        if review["finding"] != "photo" or attempt == 2:
             break
         # 지적한 소품을 다시 넣으라는 상충 지시가 남지 않도록 연출도 교체합니다.
         revised = {**concept,
@@ -2256,11 +2388,18 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         "Give each selling detail its own readable field. Make the framing, graphic and lettering interlock.")}
     fields = {"product_name": texts[1], "price_krw": int(texts[2].replace(",", "").removesuffix("원"))}
     generation = {**settings["generation"], "seed": settings["generation"]["seed"] + rule["tries"]}
-    try:
-        alternative = plan_concepts(ai, photo, fields, brief, {**rule, "concepts": 1},
-                                    diversity_seed=generation["seed"], avoid_layout=layout)[0]
-    except ValueError:
-        return False
+    previous = None
+    if review.get("finding") == "ground" and record.get("concept", {}).get("product_palette"):
+        # 배경 문제만 지적되면 구도와 서체를 다시 추첨하지 않습니다.
+        alternative = record["concept"]
+        with Image.open(folder / "failed_ad.png") as rejected:
+            previous = rejected.convert("RGB")
+    else:
+        try:
+            alternative = plan_concepts(ai, photo, fields, brief, {**rule, "concepts": 1},
+                                        diversity_seed=generation["seed"], avoid_layout=layout)[0]
+        except ValueError:
+            return False
     # 이전 검수의 증거는 그대로 보관하고, 통과 판정은 새 시안에서 처음부터 다시 받습니다.
     archive = folder / "rejected"
     number = 1
@@ -2282,11 +2421,11 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     alternative["previous_layout"] = layout
     alternative["revision_reason"] = reason
     return _render_concept(model, ai, photo, alternative, texts, size, {**settings, "generation": generation},
-                           folder, mask_model=mask_model)
+                           folder, mask_model=mask_model, previous=previous, issue=review if previous else None)
 
 
 def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[str], size: tuple[int, int], settings: dict,
-                folder: Path, *, mask_model=None) -> bool:
+                folder: Path, *, mask_model=None, previous=None, issue=None) -> bool:
     rule, generation = settings["poster"], settings["generation"]
     base_seed, steps = generation["seed"], generation["steps"]
     misreads: list[str] = []
@@ -2296,7 +2435,8 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
     ad_path, failed_path = folder / "ad.png", folder / "failed_ad.png"
     palette = _product_palette(photo, _compute_subject_mask(mask_model, photo)) if mask_model is not None else {}
     if palette:
-        concept = {**concept, "product_palette": palette}
+        concept = _plan_ground(ai, photo, {**concept, "product_palette": palette}, palette, rule,
+                               previous=previous, feedback=issue)
     plate, plate_attempts = make_plate(model, ai, photo, concept, size, settings, texts)
     last_plate = plate_attempts[-1]
     plate_meta = {
@@ -2324,7 +2464,10 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
     headline_boxes, support_boxes = _ensure_headline_presence(raw_headline_boxes, support_boxes, plate_subject_mask)
     if palette:
         # 자형 생성과 배색을 분리해 흰색이나 검정색 획의 내부가 바탕으로 지워지지 않게 합니다.
-        headline_boxes = [{**b, "outline_color": None, "_bg_is_black": False} for b in headline_boxes]
+        inks = concept.get("planned_inks")
+        headline_boxes = [{**b, "outline_color": None, "_bg_is_black": False,
+                           **({"color": inks[min(i, len(inks)-1)]} if inks else {})}
+                          for i, b in enumerate(headline_boxes)]
         bg_is_black = False
     else:
         headline_boxes = _rescue_headline_plate_contrast(plate, headline_boxes, plate_subject_mask)
@@ -2392,7 +2535,6 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
     depth_behind_subject = bool(axes.get("depth_behind_subject"))
 
     final, text_layer, used_seed, wrong = plate.copy(), Image.new("RGBA", size), base_seed, "미실행"
-    previous = issue = None
     headline_feedback = ""
     last_placement: dict = {"empty": True}
     last_overlap_unresolved = False
@@ -2400,6 +2542,20 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
     max_border_noise = float(rule.get("max_border_noise", 28.0))
     min_fg_ratio = float(rule.get("min_headline_px_ratio", 0.004))
     repair_font = None
+
+    price_options = {}
+
+    def draw_support(items):
+        items = _ink_support(plate, items, palette)
+        if palette:
+            price = next((b for b in items if b["role"] == "price"), None)
+            if price:
+                key = json.dumps(price, sort_keys=True)
+                if key not in price_options:
+                    price_options[key] = _choose_price(ai, plate, [price], palette, rule)[0]
+                items = [price_options[key] if b is price else b for b in items]
+        layer, masks = render_guide_layer(plate, items)
+        return items, layer, masks
 
     def draw_title(guide, prompt, lines, black):
         if repair_font:
@@ -2410,24 +2566,18 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                     lead = lines[1 if focus == 1 else 0]
                     lead["_line_font"] = _blueprint_font_for_voice(axes.get("type_voice"))
                     lead["_line_scale"] = 0.72
-            title = render_headline_blueprint(lines, size, black, target_aspect=_aspect_for(lines),
-                                              blueprint_font=repair_font)[0]
+            title, geometry = render_headline_blueprint(lines, size, black, target_aspect=_aspect_for(lines),
+                                                         blueprint_font=repair_font)
             if palette and repair_font in ("black_han_sans", "do_hyeon"):
                 title = _round_terminals(title)
                 if repair_font == "black_han_sans":
                     # 매우 굵은 서체는 가는 도입부를 제외하고 외곽을 한 단계 덜어 냅니다.
-                    gray = title.convert("L")
-                    rows = np.flatnonzero((np.asarray(gray) < 128).any(axis=1))
-                    if rows.size:
-                        top, end = int(rows[0]), int(rows[-1]) + 1
-                        if len(lines) == 2 and focus in (1, 2):
-                            mid = (top + end) // 2
-                            if focus == 1:
-                                end = mid
-                            else:
-                                top = mid
-                        area = (0, top, title.width, end)
-                        title.paste(title.crop(area).filter(ImageFilter.MaxFilter(3)), area)
+                    bounds = geometry["line_bounds"]
+                    top, end = bounds[0][0], bounds[-1][1]
+                    if len(lines) == 2 and focus in (1, 2):
+                        top, end = bounds[focus - 1]
+                    area = (0, top, title.width, end)
+                    title.paste(title.crop(area).filter(ImageFilter.MaxFilter(3)), area)
             return _shape_wordmark(title, concept.get("baseline", "straight")) if palette else title
         return model.edit(guide, prompt + headline_feedback, used_seed, steps, size=size).resize(size)
 
@@ -2483,7 +2633,8 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
             depth_behind_subject=depth_behind_subject,
         )
         if palette:
-            placed_headline, inks = _ink_headline(placed_headline, plate, headline_boxes, palette)
+            placed_headline, inks = _ink_headline(
+                placed_headline, plate, headline_boxes, palette, concept.get("baseline") if repair_font else None)
             placement_info["inks"] = inks
             placed_headline, placement_info = _balance_ink(plate, placed_headline, placement_info)
         # 실제 배치된 제목 픽셀과 바로 뒤 plate 픽셀 간의 실측 밝기 대비 기록
@@ -2505,8 +2656,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
             overlap_unresolved = True
         last_overlap_unresolved = overlap_unresolved
         last_subject_nudge = subject_nudge
-        adj_support_boxes = _ink_support(plate, adj_support_boxes, palette)
-        support_layer, _ = render_guide_layer(plate, adj_support_boxes)
+        adj_support_boxes, support_layer, support_masks = draw_support(adj_support_boxes)
         candidate_layer = Image.alpha_composite(placed_headline, support_layer)
         candidate = Image.alpha_composite(plate.convert("RGBA"), candidate_layer).convert("RGB")
         final, text_layer = candidate, candidate_layer
@@ -2592,7 +2742,12 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 final_rule = {**rule, "check_prompt": rule["check_prompt"] +
                               " Ignore the decorative graphic divider rule/accent bar beside or under the product name."}
             wrong, ocr_seen = _check_lettering(ai, final, texts, final_rule)
-            if wrong and repair_font and ocr_seen and not _misread_support(ocr_seen, texts):
+            if wrong and palette and ocr_seen and _misread_support(ocr_seen, texts):
+                verified = _verify_support_reading(ai, final, texts, ocr_seen, final_rule, entry,
+                                                   adj_support_boxes, support_masks)
+                if verified:
+                    wrong, ocr_seen = None, verified
+            elif wrong and repair_font and ocr_seen and not _misread_support(ocr_seen, texts):
                 verified = _reread_typeset(ai, final, text_layer, texts, final_rule, ocr_seen, entry, "poster")
                 if verified:
                     wrong, ocr_seen = None, verified
@@ -2613,7 +2768,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 proof = [
                     (spec[2], rendered) for spec, (_, rendered, _) in zip(group_specs, raw_for_ocr)
                 ]
-                closeup = _reading_detail(plate, final, placed_headline) if palette else None
+                closeup = _reading_detail(plate, final, placed_headline, support_masks) if palette else None
                 review = review_visual(ai, photo, final, concept, texts, rule, stage="poster",
                                        previous=previous, issue=issue, proof=proof, closeup=closeup)
                 if review["finding"] == "strokes" and palette and repair_font:
@@ -2657,11 +2812,10 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 revised = _revise_support(ai, plate, placed_headline, adj_support_boxes, concept, texts, rule, review)
                 if revised == adj_support_boxes:
                     break
-                adj_support_boxes = _ink_support(plate, revised, palette)
+                adj_support_boxes, support_layer, support_masks = draw_support(revised)
                 support_boxes = adj_support_boxes
                 last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)
                 last_subject_nudge = []
-                support_layer, _ = render_guide_layer(plate, adj_support_boxes)
                 before, suffix = "before_support", "_support"
             else:
                 break

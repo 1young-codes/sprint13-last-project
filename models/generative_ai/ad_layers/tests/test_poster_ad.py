@@ -1252,6 +1252,7 @@ def test_object_inks_exclude_backdrop_and_follow_actual_strokes():
     assert items[0]["color"] in palette.values()
     assert items[0]["bg_color"] in palette.values()
     assert poster_ad._hex_luma(items[0]["bg_color"]) > poster_ad._hex_luma(items[0]["color"])
+    assert items[0]["palette_managed"]
 
 
 def test_repair_preserves_emphasis_without_changing_guide():
@@ -1341,3 +1342,102 @@ def test_replan_changes_layout_once_preserving_copy_and_failed_evidence(tmp_path
     assert len(calls) == 2 and "move label" in ai.requests[0]
     assert (tmp_path / "rejected" / "failed_ad.png").read_bytes() == b"1"
     assert (tmp_path / "failed_ad.png").read_bytes() == b"2"
+
+
+def test_product_recheck_cannot_override_extra_text_or_a_second_mismatch():
+    texts = ["함께", "모둠 초밥", "17,000원"]
+    image = Image.new("RGB", (160, 160))
+    mask = np.zeros((160, 160), bool)
+    mask[40:60, 20:120] = True
+    def check(seen, response):
+        ai = FakeAI({"lettering": [response]})
+        return poster_ad._verify_support_reading(ai, image, texts, seen, load_settings()["poster"],
+                                                 {}, [{"role": "product"}], [mask])
+    bad = ["함께", "모듬 초밥", "17,000원"]
+    assert check(bad, "모둠 초밥") == texts
+    assert check(bad, "모듬 초밥") is None
+    assert check([*bad, "특가"], "모둠 초밥") is None
+    assert check([*bad[:2], "11,000원"], "모둠 초밥") is None
+
+
+def test_readable_planned_colours_survive_even_if_black_has_more_contrast():
+    palette = {"base": "#A4A5A5", "accent": "#1E1E1D", "vivid_shade": "#414B55",
+               "ink": "#080808", "paper": "#F7F7F7"}
+    assert poster_ad._palette_ink(palette, "#414B55", [205, 230]) == "#414B55"
+    assert poster_ad._palette_ink(palette, "#414B55", [15, 28]) == "#F7F7F7"
+    layer = Image.new("RGBA", (200, 100))
+    for x in range(200):
+        dy = x // 12
+        layer.paste("black", (x, 10 + dy, x + 1, 36 + dy))
+        layer.paste("black", (x, 41 + dy, x + 1, 75 + dy))
+    boxes = [{"color": "#1E1E1D"}, {"color": "#414B55"}]
+    result, inks = poster_ad._ink_headline(layer, Image.new("RGB", layer.size, "white"), boxes, palette, "fall")
+    assert inks == ["#1E1E1D", "#414B55"]
+    assert np.array_equal(result.getchannel("A"), layer.getchannel("A"))
+
+
+def test_price_colour_compares_real_crops_without_overwriting_label():
+    price = {"role": "price", "box": [0.1, 0.1, 0.9, 0.6], "color": "#F9F5DE", "text": "5,500원"}
+    plate = Image.new("RGB", (320, 320), "#602C0C")
+    palette = {"ink": "#512714", "paper": "#F5EADD"}
+    for choice in ("unboxed", "paper"):
+        ai = FakeAI({"pick": choice, "reason": "원 글자의 배경 확인"})
+        out = poster_ad._choose_price(ai, plate, [price], palette, load_settings()["poster"])[0]
+        assert len(ai.calls[0][1]) == 2 and out["text"] == price["text"]
+        assert (out.get("badge") == "pill") == (choice == "paper")
+        assert "badge" not in price
+
+
+def test_ground_plans_from_swatches_and_replaces_conflicting_scene():
+    photo = Image.new("RGB", (48, 48), "blue")
+    palette = {"accent": "#405788", "paper": "#F0F1FF"}
+    plan = {"scene_layout": "product at right", "inks": ["accent"], "backdrop": "new surface", "art_direction": "folded fan",
+            "open_field": "pale blue at left", "accents": "light from above"}
+    concept = {**CONCEPT, "product_palette": palette}
+    rule = load_settings()["poster"]
+    ai = FakeAI({**plan, "inks": ["unknown"]}, plan)
+    assert poster_ad._plan_ground(ai, photo, concept, palette, rule) is concept
+    new = poster_ad._plan_ground(ai, photo, concept, palette, rule)
+    assert new["planned_inks"] == [palette["accent"]]
+    assert palette["accent"] in ai.requests[0] and palette["accent"] in poster_ad._typography_summary(new)
+    request = poster_ad.plate_request(new, rule)
+    assert "pale blue at left" in request and CONCEPT["backdrop"] not in request
+    assert "product at right" in request and CONCEPT["layout"] not in request
+    assert palette["accent"] not in request and "planned_inks" not in concept
+
+
+def test_ground_repair_rechecks_product_and_changes_set():
+    settings = load_settings()
+    image = Image.new("RGB", (48, 48), "yellow")
+    concept = {**CONCEPT, "product_palette": {"base": "#FFDE22"}}
+    plan = {"scene_layout": "product at right", "inks": ["base"], "backdrop": "dusk", "art_direction": "diagonal",
+            "open_field": "deep shade on left", "accents": "light from right"}
+    ai = FakeAI({"lettering": []}, {**READY, "finding": "ground", "fix": "replace bright area"},
+                plan, {"lettering": []}, READY)
+    model = FakeModel()
+    _, checks = poster_ad.make_plate(model, ai, image, concept, image.size, settings, TEXTS)
+    assert checks[-1]["review"]["finding"] == "ready"
+    assert len(ai.calls[2][1]) == 2 and "replace bright area" in ai.requests[2]
+    assert "deep shade on left" in model.prompts[1] and "dusk" not in model.prompts[0]
+    assert concept["planned_inks"] == ["#FFDE22"]
+
+
+def test_ground_failure_keeps_design_and_supplies_previous_for_comparison(tmp_path, monkeypatch):
+    concept = {**CONCEPT, "creative_axes": {"macro_layout": "framed_top_bottom_band"},
+               "product_palette": {"ink": "#181818"}}
+    review = {"finding": "ground", "fix": "replace the shadow", "keep": "composition"}
+    photo = Image.new("RGB", (12, 12))
+    calls = []
+
+    def render(model, ai, photo, planned, texts, size, settings, folder, **kwargs):
+        calls.append((planned, kwargs))
+        data = {"concept": planned, "product_verified": True, "attempts": [{"review": review}]}
+        (folder / "poster.json").write_text(json.dumps(data), encoding="utf8")
+        photo.save(folder / "failed_ad.png")
+        return False
+
+    monkeypatch.setattr(poster_ad, "_render_concept", render)
+    assert not poster_ad.make_poster(None, FakeAI(), photo, concept, TEXTS, photo.size, load_settings(), tmp_path)
+    revised, kwargs = calls[1]
+    assert revised["creative_axes"] == concept["creative_axes"]
+    assert kwargs["issue"] == review and kwargs["previous"].tobytes() == photo.tobytes()

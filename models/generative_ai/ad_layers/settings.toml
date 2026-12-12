@@ -231,6 +231,25 @@ Return JSON {"finding":"same or different or uncertain","evidence":"visible deta
 stroke_prompt = """Identify this isolated Korean syllable without inferring a word. Check each horizontal
 and vertical stroke, including short bars and vowel stems. Count only actual ink.
 Return JSON {"evidence":"visible strokes","glyph":"one exact syllable or ? if unclear"}."""
+ground_prompt = """Art direct the set and headline inks as one design using the real product in image 1.
+Choose one swatch key per headline line from swatches. Select a pigment that characterises the item,
+not an incidental cast shadow, reflective spot or vessel. Plan the surface behind those inks from scratch.
+Imagine the thinnest strokes at phone size. Choose a clearly separated value and harmonious hue for the
+entire reading area. Replace a conflicting surface, pattern or light direction, even if suggested in the brief.
+Carry one distinctive contour or detail from the item into an emphatic physical or graphic gesture
+that frames this area. Route seams, light transitions and cast shadows outside it. Preserve natural
+contact shadows at the product. No extra objects, imitations of the product, panels or sticker frames.
+If image 2 is provided it is the rejected design. Preserve its framing and successful details. Replace
+the conflicting background itself, respecting the revision feedback. Choose a DIFFERENT material and
+lighting setup. Omit the old surface material and old shadows entirely from every new description.
+Do not simply recolour the lettering.
+Return a JSON object with inks (array of one or two exact swatch keys), backdrop (new set),
+scene_layout (framing and position only, no mention of surfaces, shadows or light),
+art_direction (one graphic gesture, path and scale), accents (lighting) and open_field (exact location,
+colour and tone of the uninterrupted surface). Write all five scene descriptions in English with
+natural colour names, no codes, no references to words, lettering, graphics software or posters.
+Brief follows.
+"""
 plate_review_prompt = """Image 1 is the real product. Image 2 is the proposed photograph before lettering.
 Compare the two images directly. First inventory the actual product and included components in image 1,
 then locate them in image 2. Check identity, count of sale items, construction, material and visible
@@ -239,10 +258,18 @@ Allow new lighting, backgrounds, framing and removal of incidental clutter. Dist
 item from an incidental table surface or serving vessel. Inspect tails, heads, handles and rims for
 distortions and impossible fused parts. Do not treat a background prop as a missing or extra product
 unless it changes the actual offer or is visually indistinguishable from an included item. Do not require props for metaphors.
-Choose ready if faithful, photo to restore a missing, altered or invented product detail, or hold if uncertain
+When open_field is provided, inspect the actual field for the planned inks. Choose ground if a broad
+shadow, busy surface or value transition would swallow those strokes. Describe the problem and which
+surface or lighting to replace. Prioritize product integrity and copy accuracy above this check.
+Choose ready if faithful and usable, photo to restore a missing, altered or invented product detail, or hold if uncertain
 or a depicted detail contradicts the supplied product facts. Choose photo when the new scene invents
 an object or a motif resembles an extra product, so it can be removed. Do not attempt to verify sourcing,
 brand or production methods from pixels. Never invent an item to satisfy the copy."""
+price_colour_prompt = """Compare the same price unboxed in crop 1 and on a tinted paper tag in crop 2.
+Read the first digit, comma, last digit and smaller Korean 원 separately. Inspect the actual background
+behind each. Prefer unboxed if all are equally clear and well integrated. Choose paper if any detail
+loses contrast on an uneven background and the tag fixes this without making the type hard to read.
+Return JSON {"pick":"unboxed or paper","reason":"specific evidence in Korean"}."""
 poster_review_prompt = """Image 1 is the original product, image 2 the finished Korean ad, image 3 its phone preview.
 Judge if this specific ad is publishable. Describe what draws the eye first and the visible evidence.
 Check product fidelity, whether the image supports the copy, hierarchy, typography and fit to the product.
@@ -257,6 +284,10 @@ with independent text strips that could be pasted onto an unrelated photo, choos
 can excel through a precise contour, alignment, scale contrast or light/shadow relationship.
 Do not infer that a neutral photograph requires a restrained tone. A direct menu or price promotion
 is valid when consistent with the copy. If only a badge or price distracts, request a local repair.
+Judge colour harmony as a system. Identify the product pigment echoed in the typography. Check
+whether the hierarchy still works when reduced. For a warm or colourful product, avoid defaulting
+every role to flat near-black and white. A neutral product can support intentional monochrome.
+Flag a clashing label or outlined price with product or price. Preserve the mood of the art direction.
 Inspect headline, product name and price separately at phone size. For each describe the actual
 background behind its strokes in the observation. Even when you can decipher the text, check whether
 changes in tone, texture or strong edges crossing it disrupt grouping or make reading effortful.
@@ -265,16 +296,17 @@ affected text even if you can guess it. A generic outline alone is not bespoke d
 Allow expressive lettering, asymmetry, negative space and intentional overlap when effortless to read.
 Never reject merely for position, size, overlap, or personal taste.
 Choose ready if publishable, price if only the price needs repair, product if only the product name
-needs repair, support if both need repair. When headline strokes disappear on a mixed or similarly
-coloured background, choose light_edge for dark letters or dark_edge for light letters to separate them
-from the photograph without moving them. Choose headline for a lettering design defect.
+needs repair, support if both need repair. Choose ground if the background competes with or swallows
+the headline. Describe how to change the surface, graphic or lighting while retaining the strengths of
+the lettering. Do not solve a background problem with a border. Choose headline for a lettering design defect.
 A difference from a proposed type style alone is acceptable if the result suits the message.
 Choose hold for other issues or insufficient evidence.
 Only when previous_issue is supplied, image 4 is the previous version. Choose ready only if the identified
 problem is visibly fixed without sacrificing the strengths of the previous version.
-If last_image_is_detail is true, the last image is a crop of the finished poster, not a proof pair.
+If last_image_is_detail is true, the last image contains stacked crops of the headline, product and price
+in the finished poster, not a proof pair. Inspect all digits and the small 원 against the actual background.
 Use it to inspect whether any short final consonant or stroke blends into the local background.
-Choose light_edge or dark_edge if a small part of the headline disappears in a shadow or highlight.
+Reserve light_edge or dark_edge for an isolated stroke touching a product edge on an otherwise clean field.
 When headline_proof_pairs is supplied, the next images after the phone and any previous version are pairs of reference lettering then rendered
 lettering. Compare the Korean consonants, vowels and final consonants stroke by stroke in each pair.
 At full resolution check for broken ink or unwanted marks inside strokes. If a texture makes the
@@ -353,10 +385,10 @@ Name every colour in plain words. Never write hex codes or numbers for colours.
 """
 plate_prompt = """Transform this photograph into a publishable commercial brand studio photograph of the exact same product. Preserve the exact same product(s) and exact item count (NEVER drop, add, or crop out individual items from a set — even in asymmetric split-screen or side-framed layouts, scale the complete product group down so EVERY item fits cleanly inside the product half), original shape, natural texture, authentic colours, physically natural resting under gravity on the surface (NEVER unnaturally propped upright or floating), and photographic clarity with ZERO over-sharpening or harsh HDR contrast, while cleanly removing distracting amateur background clutter or unintended packaging noise.
 Setting: {backdrop}
-Use this palette sampled from the actual product for the set and graphic, overriding conflicting colours: {swatches}
 Composition: {scene_layout}
 Build the set around this defining graphic element, extending behind the real product: {art_direction}
 Lighting and atmosphere: {accents}
+Highest priority for the open surface: {open_field}
 Keep the gesture clearly visible alongside the actual product. Use even lighting and a consistent
 light or dark value across the open field. Do not cast dark shadows into this field. No people, hands, faces, characters, writing, letters, numbers or logos anywhere."""
 box_prompt = """Look at this commercial photograph (no text yet).
@@ -374,7 +406,10 @@ GENERAL COMMERCIAL LAYOUT PRINCIPLES:
    - Keep every box over calm high-contrast pixels and NEVER overlap two text boxes. (If the concept specifically uses `magazine_cover_depth`, the headline may span wide across the upper canvas slightly behind the topmost tip of the hero product while keeping all characters clearly visible.)
 3. SPLIT MULTI-LINE HEADLINES: Always put each line of a multi-line headline in its own separate JSON entry (NEVER put `\n` inside a `text` value). Split longer headlines naturally across 2 balanced lines whenever a single line would force cramped small glyphs. Align multi-line headlines consistently (`align: "center"`, `"left"`, or `"right"`).
 4. CONTEXT-AWARE TEXT COLOUR & PURPOSEFUL 2D GRAPHIC STYLING:
-   - Check the ACTUAL photo pixels behind each box: pick hex colours with STRONG contrast against the photo behind them (never blend into a similar colour!).
+   - Choose one characteristic ink from the object and echo it in the accent or label. Use a related
+shade for text and a tint for a light field. Avoid a black label plus outlined digits. Do not rely
+on outlines. If a broad light to dark transition crosses the price, relocate it or give it its own
+quiet coloured ground. Check the ACTUAL photo pixels behind each box: pick hex colours with STRONG contrast against the photo behind them (never blend into a similar colour!).
    - When the colour direction is restrained monochrome, keep headline, product, and price in one cohesive high-contrast colour family.
    - When the colour direction is two-tone editorial or vibrant multi-colour casual, give Headline Line 1 and Line 2 **two distinct, harmonious high-contrast hex colours** of the SAME luminance polarity (e.g., warm ivory `#FFF8EB` + sunny yellow `#FFE055` or coral `#FF7B6B` on dark/saturated backgrounds; OR deep ink `#1E1B18` + rich crimson `#B8293D` / cobalt `#1B459E` on bright backgrounds) and optionally pair a vivid contrasting `bg_color` badge on `product` or `price`!
    - When the direction specifies `outlined_2d_pop_sticker` / `outlined_pop_contrast`, set `outline_color` on each headline line to a crisp dark/contrasting flat 2D contour hex paired with a vivid fill colour that harmonises with THIS product's palette (avoid garish clashing neon cyan/magenta on refined matte-black/wood/stone products) so the flat 2D pop lettering jumps off colourful scenes!
