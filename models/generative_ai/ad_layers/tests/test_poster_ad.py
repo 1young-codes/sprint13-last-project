@@ -1527,3 +1527,31 @@ def test_final_title_closeup_preserves_other_readings():
         if out:
             assert poster_ad.lettering_matches(out, texts)
             assert "오늘" not in ai.requests[0] and ai.calls[0][1][0].shape[0] < final.height
+
+
+def test_placed_title_dispute_checks_new_pixels_and_never_overrides_wrong_glyph():
+    image = Image.new("RGB", (320, 160), "white")
+    layer = Image.new("RGBA", image.size)
+    for x in (44, 94, 144):
+        ImageDraw.Draw(layer).rectangle((x, 60, x+34, 100), fill="black")
+    texts = ["다나다", "상품", "4,000원"]
+    placement = {"placed_xyxy": [44, 60, 179, 101], "source_crop_xyxy": [0, 0, 270, 82]}
+    for glyph in ("라", "나"):
+        ai = FakeAI({"lettering": ["다라다"]}, {"glyph": glyph})
+        entry = {"placement_1to1": placement}
+        out = poster_ad._verify_title_reading(ai, image, layer, texts, ["다라다", *texts[1:]],
+                                              load_settings()["poster"], entry, lines=[texts[0]],
+                                              shifts=[np.zeros(300)])
+        assert bool(out) == (glyph == "나")
+        assert entry["rereads"][-1]["isolated"]["glyph"] == glyph
+        assert all(texts[0] not in prompt for prompt in ai.requests)
+
+
+def test_preview_review_uses_only_small_image_without_answers():
+    ai = FakeAI({**READY, "finding": "support", "fix": "enlarge both"}, {"finding": "ready"})
+    final = Image.new("RGB", (1024, 1024))
+    rule = load_settings()["poster"]
+    assert poster_ad._review_phone(ai, final, rule)["finding"] == "support"
+    assert len(ai.calls[0][1]) == 1 and ai.calls[0][1][0].shape[:2] == (360, 360)
+    assert all(value not in ai.requests[0] for value in TEXTS)
+    assert poster_ad._review_phone(ai, final, rule)["finding"] == "error"

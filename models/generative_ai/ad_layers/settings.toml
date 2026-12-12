@@ -255,7 +255,9 @@ the conflicting background itself, respecting the revision feedback. Choose a DI
 lighting setup. Omit the old surface material and old shadows entirely from every new description.
 Do not simply recolour the lettering.
 Return a JSON object with inks (array of one or two exact swatch keys), backdrop (new set),
-scene_layout (framing and position only, no mention of surfaces, shadows or light),
+scene_layout (framing, position and camera angle only, no mention of surfaces, shadows or light.
+Retain the source camera elevation when changing perspective would require turning or balancing
+the product. Keep objects that lie flat parallel to their support, with the same visible face),
 art_direction (one graphic gesture, path and scale), accents (lighting) and open_field (exact location,
 colour and tone of the uninterrupted surface). Write all five scene descriptions in English with
 natural colour names, no codes, no references to words, lettering, graphics software or posters.
@@ -267,7 +269,10 @@ then locate them in image 2. Check identity, count of sale items, construction, 
 components promised by the product name or headline. A planned scene is not evidence that an item is visible.
 Allow new lighting, backgrounds, framing and removal of incidental clutter. Distinguish the advertised
 item from an incidental table surface or serving vessel. Inspect tails, heads, handles and rims for
-distortions and impossible fused parts. Do not treat a background prop as a missing or extra product
+distortions and impossible fused parts. Reconstruct the viewing angle from the table, shadows and object.
+Check what physically supports the product. Choose photo for conflicting perspectives, a flat item
+standing on edge without support, or an unintended levitating object. Allow deliberate suspension
+present in the source or a clearly graphic composition. Do not treat a background prop as a missing or extra product
 unless it changes the actual offer or is visually indistinguishable from an included item. Do not require props for metaphors.
 When open_field is provided, inspect the actual field for the planned inks. Choose ground if a broad
 shadow, busy surface or value transition would swallow those strokes. Describe the problem and which
@@ -282,6 +287,15 @@ behind each. Consider the neighbouring name, avoid piling up tags. Prefer unboxe
 read naturally despite changes in light. Choose paper if any detail
 loses contrast on an uneven background and the tag fixes this without making the type hard to read.
 Return JSON {"pick":"unboxed or paper","reason":"specific evidence in Korean"}."""
+phone_prompt = """You see only the small phone preview of an ad. Locate the product name and price.
+Judge whether an ordinary viewer can take in the full name and price at a glance in this image.
+Describe both and the local background. Is either reduced to fine print, hard to distinguish, or
+lost in a corner? Being able to infer or decipher the words with effort is insufficient. Allow a
+subordinate name if still clear. Ignore the main headline and all style preferences.
+Choose ready if both details read comfortably, product or price for the specific affected detail,
+support for both. Suggest how to move or enlarge only the offending text using available space,
+keeping the product, headline and other information fixed.
+"""
 poster_review_prompt = """Image 1 is the original product, image 2 the finished Korean ad, image 3 its phone preview.
 Judge if this specific ad is publishable. Describe what draws the eye first and the visible evidence.
 Check product fidelity, whether the image supports the copy, hierarchy, typography and fit to the product.
@@ -424,7 +438,7 @@ product and offer together. When a vertical stack crowds a tip, rim or edge, mak
 beside it. Give a tag a deliberate relationship to the subject, with room to breathe or an intentional
 overlap. Avoid an accidental tangent. If only one or two details need repair, leave all other text fixed.
 2. COMMANDING POSTER HEADLINE SCALE (NEVER TINY OR CRAMPED):
-   - Give the headline genuine magazine/billboard presence! For a 2-line headline, allocate a GENEROUS combined vertical height of **0.24..0.34** of the canvas (e.g. `y1=0.06..y2=0.32`, NOT a shallow `0.14` strip that crushes glyph height!) and wide horizontal span (**0.70..0.90** for top/bottom centered mastheads, or **0.46..0.58** for side split columns). For a 1-line headline, allocate **0.13..0.20** vertical height and **0.72..0.90** width.
+   - Let the headline lead with scale, weight and rhythm. Reserve enough space for the complete product name and price to read comfortably at phone size. Keep them out of cramped corners.
    - Keep every box over calm high-contrast pixels and NEVER overlap two text boxes. (If the concept specifically uses `magazine_cover_depth`, the headline may span wide across the upper canvas slightly behind the topmost tip of the hero product while keeping all characters clearly visible.)
 3. SPLIT MULTI-LINE HEADLINES: Always put each line of a multi-line headline in its own separate JSON entry (NEVER put `\n` inside a `text` value). Split longer headlines naturally across 2 balanced lines whenever a single line would force cramped small glyphs. Align multi-line headlines consistently (`align: "center"`, `"left"`, or `"right"`).
 4. CONTEXT-AWARE TEXT COLOUR & PURPOSEFUL 2D GRAPHIC STYLING:
@@ -440,7 +454,7 @@ quiet coloured ground. Check the ACTUAL photo pixels behind each box: pick hex c
      * Bold display / pop / impact / brush-restyle base: `"gasoek_one"`, `"do_hyeon"`, `"black_han_sans"`
      * Editorial / refined / literary serif: `"gowun_batang"`, `"nanum_myeongjo"`, `"noto_serif_kr"`
      * Modern clean grotesk / tags / price numerals: `"pretendard_bold"`, `"pretendard_light"`, `"noto_sans_kr"`
-5. LEGIBLE COMMERCIAL PRICE: Ensure the price box is wide enough (at least 0.28 of canvas width, or a bold compact square/circle ~0.22x0.22 when `badge: "circle"`) and sits in an uncluttered open area with strong contrast so all digits + 원 read effortlessly on one line. Stay within 0.04..0.96.
+5. LEGIBLE COMMERCIAL PRICE: Give all digits and the smaller 원 enough height and width to read in one glance on a phone. Place the price on one line with clear contrast and a deliberate margin.
 
 Return JSON {{"items": [...]}} with one entry per line (NEVER use `\n` in `text`):
 - role: "headline" | "product" | "price"

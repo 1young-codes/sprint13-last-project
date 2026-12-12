@@ -432,7 +432,7 @@ def _verify_typeset_glyph(ai, alpha, lines, seen, rule, entry, shifts):
         return False
     if not isinstance(result, dict):
         return False
-    entry["isolated_reading"] = {"position": differences[0], "glyph": result.get("glyph")}
+    entry["rereads"][-1]["isolated"] = {"position": differences[0], "glyph": result.get("glyph")}
     return result.get("glyph") == shuffled[index]
 
 
@@ -1989,6 +1989,23 @@ def _outline_headline(headline, color):
     return Image.alpha_composite(edge, headline)
 
 
+def _review_phone(ai, poster, rule):
+    """확대 이미지와 정답 문구 없이 판매 정보가 실제 화면에서 읽히는지 확인합니다."""
+    from ..photo_retouch.interpret import parse_json
+    from .studio import phone_preview
+
+    try:
+        result = parse_json(ai.ask("poster_phone", [to_float(phone_preview([poster]))],
+                                   rule["phone_prompt"] + rule["review_output"], model=rule["check_model"]))
+        if isinstance(result, dict) and result.get("finding") in ("ready", *SUPPORT_REPAIRS):
+            required = ("observation", "keep") if result["finding"] == "ready" else ("observation", "keep", "fix")
+            if all(isinstance(result.get(k), str) and result[k].strip() for k in required):
+                return result
+    except ValueError:
+        pass
+    return {"finding": "error", "observation": "축소본 검수 응답을 확인하지 못했습니다"}
+
+
 def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=None, issue=None, proof=None, detail=None, closeup=None):
     """사진과 완성본의 검수 기준을 분리하고, 근거가 없는 응답은 보류합니다."""
     from ..photo_retouch.interpret import parse_json
@@ -2081,7 +2098,19 @@ def _misread_support(seen, texts):
     return "price" if price not in reading else None
 
 
-def _verify_title_reading(ai, final, layer, texts, seen, rule, entry):
+def _placed_shifts(layer, placement, shifts):
+    """실제 조판 크기에 맞춰 원본 제목의 기준선 이동량을 변환합니다."""
+    if not shifts:
+        return []
+    left, top, right, bottom = placement["placed_xyxy"]
+    x1, y1, x2, y2 = placement["source_crop_xyxy"]
+    source = np.linspace(x1, x2 - 1, right - left)
+    result = np.zeros(layer.width)
+    result[left:right] = np.interp(source, np.arange(len(shifts[-1])), shifts[-1]) * (bottom - top) / (y2 - y1)
+    return [result]
+
+
+def _verify_title_reading(ai, final, layer, texts, seen, rule, entry, *, lines=None, shifts=None):
     """상품명과 가격이 정확하고 제목 한 글자만 다를 때 최종 합성 영역만 독립 판독합니다."""
     reading = squeeze("".join(seen))
     headline, product, price = map(squeeze, texts)
@@ -2099,6 +2128,12 @@ def _verify_title_reading(ai, final, layer, texts, seen, rule, entry):
         verified = _reread_typeset(ai, final, layer, [texts[0]], rule, seen, entry, "placed_headline")
         if verified:
             return [reading[:start], *verified, reading[end:]]
+        if (lines and squeeze("".join(lines)) == headline and entry.get("rereads")
+                and entry["rereads"][-1]["stage"] == "placed_headline"):
+            # 합성 뒤의 실제 제목 획도 판독해야 합니다. 원본 판독 결과를 재사용하지 않습니다.
+            offsets = _placed_shifts(layer, entry["placement_1to1"], shifts)
+            if _verify_typeset_glyph(ai, layer, lines, [reading[start:end]], rule, entry, offsets):
+                return [reading[:start], *lines, reading[end:]]
         break
     return None
 
@@ -2863,7 +2898,9 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                     wrong, ocr_seen = None, verified
             elif wrong and repair_font and ocr_seen and not _misread_support(ocr_seen, texts):
                 if palette:
-                    verified = _verify_title_reading(ai, final, placed_headline, texts, ocr_seen, final_rule, entry)
+                    verified = _verify_title_reading(
+                        ai, final, placed_headline, texts, ocr_seen, final_rule, entry,
+                        lines=[b["text"] for b in headline_boxes], shifts=title_shifts)
                 else:
                     verified = _reread_typeset(ai, final, text_layer, texts, final_rule, ocr_seen, entry, "poster")
                 if verified:
@@ -2896,6 +2933,11 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                         review = review_visual(ai, photo, final, concept, texts, rule, stage="poster",
                                                previous=previous, issue=issue, proof=proof, closeup=closeup,
                                                detail=detail["detail"])
+            if palette and review["finding"] == "ready":
+                phone = _review_phone(ai, final, rule)
+                entry.setdefault("phone_reviews", []).append({"file": cand_name, **phone})
+                if phone["finding"] != "ready":
+                    review = phone
             entry["review"] = review
             if review["finding"] == "ready":
                 entry["status"] = "ok"
