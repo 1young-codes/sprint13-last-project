@@ -1898,3 +1898,51 @@ def test_mixed_lettering_is_only_retained_after_visible_comparison(tmp_path, cho
     assert result["verified_line"] == 2 and result["pick"] == expected
     assert len(ai.calls[0][1]) == 5
     assert all((tmp_path / name).exists() for name in result["files"].values())
+
+
+@pytest.mark.parametrize("finding", ["ready", "ground", "headline", "support", "product", "price", "hold", "other"])
+def test_independent_art_review_sees_only_the_real_source_and_final_preview(finding):
+    result = {"finding": finding, "observation": "기존 바닥의 일부가 새 바탕에 남는다."}
+    if finding != "ready":
+        result["fix"] = "Replace all fragments of the old setting."
+    ai = FakeAI(result)
+    original = Image.new("RGB", (600, 720), "red")
+    final = Image.new("RGB", (800, 800), "blue")
+    review = poster_ad._review_art(ai, original, final, load_settings()["poster"])
+    assert review["finding"] == ("error" if finding == "other" else finding)
+    step, (source, poster) = ai.calls[0]
+    assert step == "poster_art" and poster.shape[:2] == (360, 360)
+    assert source[:, :, 0].mean() > source[:, :, 2].mean()
+    assert poster[:, :, 0].mean() < poster[:, :, 2].mean()
+    assert all(part not in ai.requests[0] for part in TEXTS)
+    if finding != "other":
+        assert review["keep"]
+
+
+@pytest.mark.parametrize("result", [{}, {"finding": "ready"}, {"finding": "price", "observation": "좁음"}])
+def test_unconfirmed_art_direction_cannot_approve_a_poster(result):
+    photo = Image.new("RGB", (50, 50))
+    review = poster_ad._review_art(FakeAI(result), photo, photo, load_settings()["poster"])
+    assert review["finding"] == "error"
+
+
+def test_cover_tuck_finds_a_gap_before_covering_a_syllable():
+    from models.generative_ai.ad_layers.poster_depth import cover_options
+
+    frame = (240, 240)
+    title = Image.new("RGBA", frame)
+    drawing = ImageDraw.Draw(title)
+    drawing.rectangle([50, 24, 102, 65], fill="navy")
+    drawing.rectangle([125, 24, 176, 65], fill="navy")
+    subject = np.zeros(frame, dtype=bool)
+    subject[127:204, 70:165] = True
+    subject[92:140, 91:101] = True
+    opts = {key: (layer, rect, contact) for key, layer, rect, contact in
+            cover_options(title, subject, {"placed_xyxy": [50, 24, 177, 66]})}
+    assert {"touch", "wrap", "tuck"} <= opts.keys()
+    layer, box, contact = opts["tuck"]
+    assert box[3] > opts["touch"][1][3]
+    assert box[0] + 52 < 91 and box[0] + 75 >= 101
+    assert layer.getpixel((95, 112))[3] == 0
+    assert contact[3] >= 127
+    assert layer.getpixel((95, 137))[3] == 0

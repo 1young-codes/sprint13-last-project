@@ -28,6 +28,45 @@ def _contact_offset(ink, surface, left):
     return int((top - bottom).min())
 
 
+def _fit_gap(ink, surface, x, y, radius):
+    """가까운 글자 사이의 빈 곳을 찾아 사진의 돌출부가 자연스럽게 드나들 여지를 줍니다."""
+    width = surface.shape[1]
+    top = surface.argmax(axis=0)
+    actual = surface.any(axis=0)
+    bottom = ink.shape[0] - 1 - ink[::-1].argmax(axis=0)
+    strokes = ink.any(axis=0)
+    # 높이가 모두 같은 막대나 평면은 끼워 볼 틈이 없습니다.
+    if not strokes.any() or not actual.any() or np.ptp(top[actual]) == 0:
+        return None
+    spans = np.flatnonzero(strokes)
+    candidates = []
+    margin = max(0, min(x, width - x - len(bottom), radius))
+    for left in range(margin, width - len(bottom) - margin + 1):
+        shared = actual[left + spans]
+        if not shared.any():
+            continue
+        used = spans[shared]
+        edge = top[left + used]
+        anchor = int((edge - bottom[used]).min())
+        target = anchor + max(1, radius // 2)
+        if target < 0 or target + ink.shape[0] > surface.shape[0]:
+            continue
+        # 글자 양옆의 획을 보존하면서 윤곽이 가장 깊이 들어갈 곳을 후보로 냅니다.
+        start, end = left + spans[0], left + spans[-1] + 1
+        cap = top[start:end][actual[start:end]].min()
+        nesting = target + bottom.max() - cap
+        crest = np.flatnonzero(actual[start:end] & (top[start:end] == cap))
+        inset = min(crest[0], end - start - 1 - crest[-1])
+        if inset <= 0:
+            continue
+        fit = min(nesting, inset) - abs(left - x) * radius / ink.shape[0]
+        candidates.append((fit, -abs(target - y), left, target))
+    if not candidates:
+        return None
+    _, _, left, target = max(candidates)
+    return left, target
+
+
 def cover_options(title, subject, placement):
     """원래 비례를 유지하고, 실제 상품의 가장자리가 제목 앞에 오는 배치를 제안합니다."""
     if subject is None or not placement.get("placed_xyxy"):
@@ -58,12 +97,16 @@ def cover_options(title, subject, placement):
         left = max(radius, min(width - target_width - radius, (x1 + x2 - target_width) // 2))
     foreground = mask.convert("L").filter(ImageFilter.GaussianBlur(0.6))
     produced = set()
-    for label, form, x, steps in (("touch", crop, x1, 1), ("wrap", resized, left, 2)):
+    alternatives = [("touch", crop, x1, 1), ("wrap", resized, left, 2)]
+    gap = _fit_gap(original, surface, x1, y1, radius)
+    if gap:
+        alternatives.append(("tuck", crop, gap[0], None))
+    for label, form, x, steps in alternatives:
         ink = np.asarray(form.getchannel("A")) > 127
         base = _contact_offset(ink, surface, x)
         if base is None:
             continue
-        y = base + steps * _stroke_radius(ink)
+        y = gap[1] if label == "tuck" else base + steps * _stroke_radius(ink)
         rect = (x, y, x + form.width, y + form.height)
         if y < 0 or rect[3] > height or rect in produced:
             continue

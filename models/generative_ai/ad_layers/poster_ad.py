@@ -2085,6 +2085,28 @@ def _outline_headline(headline, color):
     return Image.alpha_composite(edge, headline)
 
 
+def _review_art(ai, photo, poster, rule):
+    """기획 의도나 확대본을 주지 않고 원본과 실제 게시 크기에서 연출의 설득력을 검수합니다."""
+    from ..photo_retouch.interpret import parse_json
+    from .studio import phone_preview
+
+    previews = [to_float(phone_preview([im])) for im in (photo, poster)]
+    try:
+        data = parse_json(ai.ask("poster_art", previews, rule["art_review_prompt"], model=rule["check_model"]))
+    except ValueError:
+        data = {}
+    if (isinstance(data, dict) and data.get("finding") in ("ready", "ground", "headline", "hold", *SUPPORT_REPAIRS)
+            and isinstance(data.get("observation"), str) and data["observation"].strip()):
+        issue = data["finding"] != "ready"
+        if not issue or (isinstance(data.get("fix"), str) and data["fix"].strip()):
+            keep = data.get("keep")
+            return {"finding": data["finding"], "observation": data["observation"].strip(),
+                    "keep": keep.strip() if isinstance(keep, str) and keep.strip() else
+                    "Preserve the product, exact copy and unaffected design elements.",
+                    "fix": data["fix"].strip() if issue else ""}
+    return {"finding": "error", "observation": "원본과 게시용 축소본의 독립 검수 응답을 확인하지 못했습니다"}
+
+
 def _review_phone(ai, poster, rule):
     """확대 이미지와 정답 문구 없이 판매 정보가 실제 화면에서 읽히는지 확인합니다."""
     from ..photo_retouch.interpret import parse_json
@@ -3228,6 +3250,11 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                               "fix": review["fix"] + " Also resolve: " + surface_record["reason"]}
             if revision == 0 and review["finding"] == "ready":
                 review = entry.get("layout_comparison", {}).get("issue", review)
+            if palette and review["finding"] == "ready":
+                art = _review_art(ai, photo, final, rule)
+                entry.setdefault("art_reviews", []).append({"file": cand_name, **art})
+                if art["finding"] != "ready":
+                    review = art
             entry["review"] = review
             if review["finding"] == "ready":
                 entry["status"] = "ok"
