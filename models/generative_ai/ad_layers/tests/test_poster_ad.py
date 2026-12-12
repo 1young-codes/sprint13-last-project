@@ -1382,7 +1382,9 @@ def test_price_colour_compares_real_crops_without_overwriting_label():
     palette = {"ink": "#512714", "paper": "#F5EADD"}
     for choice in ("unboxed", "paper"):
         ai = FakeAI({"pick": choice, "reason": "원 글자의 배경 확인"})
-        out = poster_ad._choose_price(ai, plate, [price], palette, load_settings()["poster"])[0]
+        label = dict(price, role="product", text="상품", box=[0.1, 0.7, 0.9, 0.9])
+        name, out = poster_ad._choose_price(ai, plate, [label, price], palette, load_settings()["poster"])
+        assert name is label
         assert len(ai.calls[0][1]) == 2 and out["text"] == price["text"]
         assert (out.get("badge") == "pill") == (choice == "paper")
         assert "badge" not in price
@@ -1393,11 +1395,12 @@ def test_ground_plans_from_swatches_and_replaces_conflicting_scene():
     palette = {"accent": "#405788", "paper": "#F0F1FF"}
     plan = {"scene_layout": "product at right", "inks": ["accent"], "backdrop": "new surface", "art_direction": "folded fan",
             "open_field": "pale blue at left", "accents": "light from above"}
-    concept = {**CONCEPT, "product_palette": palette}
+    concept = {**CONCEPT, "product_palette": palette, "creative_axes": {"backdrop_world": "moody_chiaroscuro"}}
     rule = load_settings()["poster"]
     ai = FakeAI({**plan, "inks": ["unknown"]}, plan)
     assert poster_ad._plan_ground(ai, photo, concept, palette, rule) is concept
     new = poster_ad._plan_ground(ai, photo, concept, palette, rule)
+    assert dict(poster_ad.BACKDROP_WORLDS)["moody_chiaroscuro"] in ai.requests[0]
     assert new["planned_inks"] == [palette["accent"]]
     assert palette["accent"] in ai.requests[0] and palette["accent"] in poster_ad._typography_summary(new)
     request = poster_ad.plate_request(new, rule)
@@ -1441,3 +1444,29 @@ def test_ground_failure_keeps_design_and_supplies_previous_for_comparison(tmp_pa
     revised, kwargs = calls[1]
     assert revised["creative_axes"] == concept["creative_axes"]
     assert kwargs["issue"] == review and kwargs["previous"].tobytes() == photo.tobytes()
+
+
+def test_only_untried_title_repair_gets_an_extra_comparison():
+    typo = {"lettering_mismatch": True}
+    request = {"review": {"finding": "headline", "typeface": "do_hyeon"}}
+    assert poster_ad._pending_title_repair([typo, request])
+    assert not poster_ad._pending_title_repair([typo])
+    assert not poster_ad._pending_title_repair([request, request])
+    assert not poster_ad._pending_title_repair([dict(typo, repair_font="do_hyeon"), request])
+    assert not poster_ad._pending_title_repair([{"review": {"finding": "hold"}}])
+
+
+def test_copy_review_precedes_layout_and_respects_owner_copy(monkeypatch):
+    from models.generative_ai.ad_layers import creative_brief
+
+    draft = {"headline": "향긋한  향기"}
+    monkeypatch.setattr(creative_brief, "plan_copy", lambda *args: dict(draft))
+    ai = FakeAI({"headline": "향긋한 향기", "reason": "띄어쓰기"})
+    args = ("", load_settings()["poster"])
+    photo = Image.new("RGB", (8, 8))
+    brief = poster_ad.plan_poster_copy(ai, photo, FIELDS, *args)
+    assert brief["headline"] == "향긋한 향기" and brief["copy_revision"]["original"] == draft["headline"]
+    assert poster_ad.plan_poster_copy(ai, photo, FIELDS | draft, *args) == draft
+    assert len(ai.calls) == 1 and len(ai.calls[0][1]) == 1
+    with pytest.raises(ValueError):
+        poster_ad.plan_poster_copy(FakeAI({"headline": "글" * 30}), photo, FIELDS, *args)

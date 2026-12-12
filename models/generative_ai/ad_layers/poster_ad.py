@@ -175,6 +175,26 @@ def _format_direction_briefs(directions: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def plan_poster_copy(ai, photo, fields, idea, rule):
+    """자동 작성한 문구만 독립적으로 교정합니다. 원고 오류는 그림의 문자 대조로 잡을 수 없습니다."""
+    from .creative_brief import MAX_HEADLINE_LENGTH, plan_copy, required_text
+    from ..photo_retouch.interpret import parse_json
+
+    brief = plan_copy(ai, photo, fields, idea)
+    if "headline" in fields:
+        return brief
+    data = {"product": fields["product_name"], "owner_idea": idea, "headline": brief["headline"]}
+    prompt = rule["copy_review_prompt"] + json.dumps(data, ensure_ascii=False)
+    answer = parse_json(ai.ask("poster_copy_review", [to_float(photo)], prompt, model=rule["check_model"]))
+    headline = " ".join(required_text(answer, "headline", "문구 교정").split())
+    if len(headline) > MAX_HEADLINE_LENGTH:
+        raise ValueError("교정한 문구의 길이가 제한을 넘었습니다")
+    if headline != brief["headline"]:
+        brief["copy_revision"] = {"original": brief["headline"], "reason": required_text(answer, "reason", "문구 교정")}
+        brief["headline"] = headline
+    return brief
+
+
 def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict, *,
                   diversity_seed: int = 0, avoid_layout: str | None = None) -> list[dict]:
     from ..photo_retouch.interpret import parse_json
@@ -221,6 +241,8 @@ def _plan_ground(ai, photo, concept, palette, rule, *, previous=None, feedback=N
     images = [photo]
     brief = {key: concept.get(key) for key in ("scene_layout", "art_direction", "backdrop", "accents",
                                                "headline_lines", "type_layout", "headline_style", "creative_axes")}
+    world = (concept.get("creative_axes") or {}).get("backdrop_world")
+    brief["set_direction"] = dict(BACKDROP_WORLDS).get(world, concept.get("backdrop"))
     brief["swatches"] = palette
     if previous is not None:
         images.append(previous)
@@ -1181,7 +1203,7 @@ def _choose_price(ai, plate, boxes, palette, rule):
     alternate.pop("accent_color", None)
     previews = []
     for proposal in (price, alternate):
-        label, _ = render_guide_layer(plate, [proposal])
+        label, _ = render_guide_layer(plate, [proposal if b is price else b for b in boxes])
         bounds = label.getbbox()
         if not bounds:
             return boxes
@@ -1990,6 +2012,16 @@ def _confirm_stroke_issue(ai, review, proof, rule):
     return {"initial": review, "detail": result["evidence"]}
 
 
+def _pending_title_repair(attempts):
+    """마지막에 처음 받은 글꼴 수정 요청을 오자 재시도와 구분합니다."""
+    if not attempts:
+        return False
+    review = attempts[-1].get("review", {})
+    return (review.get("finding") == "headline" and review.get("typeface") in DISPLAY_FONTS.values()
+            and all(a.get("repair_font") != review["typeface"] for a in attempts)
+            and not any(a.get("review", {}).get("finding") == "headline" for a in attempts[:-1]))
+
+
 def _repair_request(review):
     return f"\nCorrect the previous result: {review['fix']}\nPreserve: {review['keep']}"
 
@@ -2550,10 +2582,10 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
         if palette:
             price = next((b for b in items if b["role"] == "price"), None)
             if price:
-                key = json.dumps(price, sort_keys=True)
+                key = json.dumps(items, sort_keys=True)
                 if key not in price_options:
-                    price_options[key] = _choose_price(ai, plate, [price], palette, rule)[0]
-                items = [price_options[key] if b is price else b for b in items]
+                    price_options[key] = _choose_price(ai, plate, items, palette, rule)
+                items = price_options[key]
         layer, masks = render_guide_layer(plate, items)
         return items, layer, masks
 
@@ -2581,7 +2613,10 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
             return _shape_wordmark(title, concept.get("baseline", "straight")) if palette else title
         return model.edit(guide, prompt + headline_feedback, used_seed, steps, size=size).resize(size)
 
-    for attempt in range(rule["tries"]):
+    for attempt in range(rule["tries"] + 1):
+        # 오자를 모두 고친 뒤에야 자형 검수를 받은 경우 기존 배경 위에서 제안된 글꼴을 한 번 비교합니다.
+        if attempt == rule["tries"] and not (palette and _pending_title_repair(attempts)):
+            break
         if attempts and attempts[-1].get("lettering_mismatch"):
             repair_font = (DISPLAY_FONTS.get(axes.get("type_voice"), "pretendard_bold")
                            if not repair_font else "noto_sans_kr")
@@ -2880,7 +2915,6 @@ def main() -> None:
     from ..fast_image_generation.qwen_image_model import QwenImageModel
     from ..photo_retouch.interpret import Interpreter
     from ..photo_retouch.product_mask import load_mask_model
-    from .creative_brief import plan_copy
     from .scene_ad import TracedAI
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -2902,7 +2936,7 @@ def main() -> None:
             photo = ImageOps.exif_transpose(source).convert("RGB")
         if not (folder / "plan.json").is_file():
             try:
-                brief = plan_copy(ai, photo, item["fields"], item.get("idea", ""))
+                brief = plan_poster_copy(ai, photo, item["fields"], item.get("idea", ""), settings["poster"])
                 plan = {"brief": brief, "concepts": plan_concepts(
                     ai, photo, item["fields"], brief, settings["poster"], diversity_seed=args.diversity_seed,
                 )}
