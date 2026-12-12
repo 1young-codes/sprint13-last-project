@@ -247,8 +247,11 @@ changes in tone, texture or strong edges crossing it disrupt grouping or make re
 Allow expressive lettering, asymmetry, negative space and intentional overlap when effortless to read.
 Never reject merely for position, size, overlap, or personal taste.
 Choose ready if publishable, price if only the price needs repair, product if only the product name
-needs repair, support if both need repair,
-headline if only the lettering style needs repair, or hold for other issues or insufficient evidence.
+needs repair, support if both need repair. When headline strokes disappear on a mixed or similarly
+coloured background, choose light_edge for dark letters or dark_edge for light letters to separate them
+from the photograph without moving them. Choose headline only for an actual lettering defect.
+A difference from a proposed type style alone is acceptable if the result suits the message.
+Choose hold for other issues or insufficient evidence.
 Only when previous_issue is supplied, image 4 is the previous version. Choose ready only if the identified
 problem is visibly fixed without sacrificing the strengths of the previous version.
 When headline_proof_pairs is supplied, the remaining images are pairs of reference lettering then rendered

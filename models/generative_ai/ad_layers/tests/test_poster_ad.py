@@ -262,7 +262,7 @@ def test_unverified_product_never_reaches_lettering(tmp_path, review):
     assert len(model.seeds) == count and not (tmp_path / "ad.png").exists()
 
 
-@pytest.mark.parametrize("finding", ["ready", "price", "support", "headline", "hold", "error", "strokes", "price_ocr"])
+@pytest.mark.parametrize("finding", ["ready", "price", "support", "headline", "hold", "error", "strokes", "price_ocr", "dark_edge"])
 def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, finding):
     plate = Image.new("RGB", (400, 400), "#222222")
     styled = Image.new("RGB", plate.size, "black")
@@ -289,6 +289,8 @@ def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, fin
     answers = [{"lettering": []}, READY, boxes, {"lettering": TEXTS[:1]}, {"lettering": TEXTS}, review]
     if finding == "price_ocr":
         answers[-2:] = [{"lettering": [*TEXTS[:2], "6,800원"]}]
+    if finding == "dark_edge":
+        answers.extend([{"lettering": TEXTS}, READY])
     if finding in ("price", "support", "price_ocr"):
         moved = {**boxes["items"][-1], "box": [0.5, 0.8, 0.9, 0.9]}
         other = {**boxes["items"][1], "box": [0.3, 0.5, 0.7, 0.6]}
@@ -318,6 +320,9 @@ def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, fin
         assert meta["attempts"][0]["lettering_mismatch"] and meta["attempts"][0]["ocr_ok"]
         assert meta["headline_render_mode"] == "typeset_repair"
         assert [len(images) for step, images in ai.calls if step == "poster_review"] == [5, 4]
+    if finding == "dark_edge":
+        assert meta["attempts"][0]["before_edge"]["review"]["finding"] == finding
+        assert (tmp_path / "candidate_s0_edge.png").read_bytes() != (tmp_path / "candidate_s0.png").read_bytes()
     if finding == "price_ocr":
         before = meta["attempts"][0]["before_support"]
         assert not before["ocr_ok"] and before["review"]["finding"] == "price"

@@ -1595,6 +1595,15 @@ def _silhouette_iou(guide: Image.Image, raw_alpha: Image.Image, bg_is_black: boo
 
 
 SUPPORT_REPAIRS = {"price": ("price",), "product": ("product",), "support": ("price", "product")}
+HEADLINE_EDGES = {"light_edge": "#FFF8EB", "dark_edge": "#211A16"}
+
+
+def _outline_headline(headline, color):
+    """이미 검증한 제목의 획과 위치를 유지한 채 배경과 분리합니다."""
+    edge = Image.new("RGBA", headline.size, color)
+    radius = max(1, round(headline.height / 320))
+    edge.putalpha(headline.getchannel("A").filter(ImageFilter.MaxFilter(2 * radius + 1)))
+    return Image.alpha_composite(edge, headline)
 
 
 def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=None, issue=None, proof=None):
@@ -1607,7 +1616,7 @@ def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=Non
     if stage == "poster":
         from .studio import phone_preview
 
-        choices = ("ready", "hold", "headline", "strokes", *SUPPORT_REPAIRS)
+        choices = ("ready", "hold", "headline", "strokes", *HEADLINE_EDGES, *SUPPORT_REPAIRS)
         facts.update(price=texts[2], intent=concept.get("big_idea"))
         images.append(phone_preview([image]))
         if previous is not None:
@@ -2215,9 +2224,9 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             misreads.append(wrong)
             attempts.append(entry)
             continue
-        # 제목과 사진은 고정하고, 보조 문구에만 문제가 있을 때 한 번 다시 배치합니다.
+        # 판독을 통과한 제목은 다시 생성하지 않고 필요한 층만 한 번 고칩니다.
         for revision in range(2):
-            suffix = "_support" if revision else ""
+            suffix = ("_edge" if issue["finding"] in HEADLINE_EDGES else "_support") if revision else ""
             cand_name = f"candidate_s{used_seed}{suffix}.png"
             final.save(folder / cand_name)
             final_rule = rule
@@ -2258,18 +2267,25 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
                 repair_font = None
                 headline_feedback = _repair_request(review)
                 break
-            if review["finding"] not in SUPPORT_REPAIRS or revision:
+            if revision:
                 break
-            revised = _revise_support(ai, plate, placed_headline, adj_support_boxes, concept, texts, rule, review)
-            if revised == adj_support_boxes:
+            if review["finding"] in HEADLINE_EDGES:
+                placed_headline = _outline_headline(placed_headline, HEADLINE_EDGES[review["finding"]])
+                before = "before_edge"
+            elif review["finding"] in SUPPORT_REPAIRS:
+                revised = _revise_support(ai, plate, placed_headline, adj_support_boxes, concept, texts, rule, review)
+                if revised == adj_support_boxes:
+                    break
+                adj_support_boxes = revised
+                last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)
+                last_subject_nudge = []
+                support_layer, _ = render_guide_layer(plate, adj_support_boxes)
+                before = "before_support"
+            else:
                 break
-            entry["before_support"] = {k: entry.pop(k) for k in ("candidate_file", "review", "support_boxes",
-                                                                 "ocr_ok", "ocr_lettering", "support_overlap_unresolved")}
+            entry[before] = {k: entry.pop(k) for k in ("candidate_file", "review", "support_boxes",
+                                                        "ocr_ok", "ocr_lettering", "support_overlap_unresolved")}
             entry["reason"] = None
-            adj_support_boxes = revised
-            last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)
-            last_subject_nudge = []
-            support_layer, _ = render_guide_layer(plate, adj_support_boxes)
             text_layer = Image.alpha_composite(placed_headline, support_layer)
             final = Image.alpha_composite(plate.convert("RGBA"), text_layer).convert("RGB")
         attempts.append(entry)
