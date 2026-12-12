@@ -195,6 +195,42 @@ def plan_poster_copy(ai, photo, fields, idea, rule):
     return brief
 
 
+def _source_conflict(ai, photo, product_name, rule):
+    """기획자가 제기한 원본-상품명 모순을 원본 하나만 보고 독립 확인합니다."""
+    from ..photo_retouch.interpret import parse_json
+
+    prompt = rule["source_prompt"] + json.dumps({"product_name": product_name}, ensure_ascii=False)
+    try:
+        answer = parse_json(ai.ask("poster_source", [to_float(photo)], prompt, model=rule["check_model"]))
+    except ValueError:
+        return None
+    if answer.get("finding") not in ("conflict", "clarify"):
+        return None
+    if answer["finding"] == "clarify" and answer.get("observed_difference") is not True:
+        return None
+    if not all(isinstance(answer.get(k), str) and answer[k].strip() for k in ("evidence", "action")):
+        return None
+    return {"finding": answer["finding"], "evidence": answer["evidence"].strip(),
+            "action": answer["action"].strip(),
+            "product_name": product_name, "photo": _photo_digest(photo)}
+
+
+def _photo_digest(photo):
+    return hashlib.sha256(photo.convert("RGB").tobytes()).hexdigest()
+
+
+def _record_input_conflict(folder, photo, texts, concept, conflict):
+    """확인 요청은 생성 실패와 구별합니다. 판매자가 입력한 수량·상품명은 고치지 않습니다."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "ad.png").unlink(missing_ok=True)
+    photo.save(folder / "failed_ad.png")
+    data = {"texts": texts, "concept": concept, "input_photo_rgb_sha256": _photo_digest(photo),
+            "status": "needs_input", "input_conflict": conflict, "failed_stage": "source",
+            "ok": False, "plate_tries": 0, "plate_attempts": [], "attempts": [], "misreads": [],
+            "product_verified": False, "text_ok": False, "style_verified": False}
+    (folder / "poster.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict, *,
                   diversity_seed: int = 0, avoid_layout: str | None = None) -> list[dict]:
     from ..photo_retouch.interpret import parse_json
@@ -213,10 +249,21 @@ def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict,
         texts=", ".join(f'"{text}"' for text in texts),
         direction_briefs=_format_direction_briefs(directions),
     )
-    concepts = parse_json(ai.ask("poster_concepts", [to_float(photo)], request, model=MODEL)).get("concepts") or []
+    response = parse_json(ai.ask("poster_concepts", [to_float(photo)], request, model=MODEL))
+    concepts = response.get("concepts")
+    if not isinstance(concepts, list) or not concepts or not all(isinstance(c, dict) for c in concepts):
+        raise ValueError("디자인 콘셉트를 받지 못했습니다")
+    conflict = None
+    if response.get("source_conflict") is True:
+        conflict = _source_conflict(ai, photo, fields["product_name"], rule)
     available = {d["slot"]: d for d in directions}
     for idx, concept in enumerate(concepts[:rule["concepts"]]):
-        if squeeze("".join(concept.get("headline_lines") or [])) != squeeze(brief["headline"]):
+        concept.pop("input_conflict", None)
+        if conflict:
+            concept["input_conflict"] = conflict
+        lines = concept.get("headline_lines")
+        if (not isinstance(lines, list) or not all(isinstance(s, str) for s in lines)
+                or squeeze("".join(lines)) != squeeze(brief["headline"])):
             concept["headline_lines"] = [brief["headline"]]
         # 구도는 순환하되 서체와 색, 보조 문구는 상품에 어울리는 조합을 고릅니다.
         layout = directions[idx]
@@ -229,8 +276,6 @@ def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict,
             **{key: layout[key] for key in ("backdrop_world", "macro_layout", "depth_behind_subject")},
             **{key: style[key] for key in ("type_voice", "color_strategy", "support_treatment", "outlined_pop")},
         }
-    if not concepts:
-        raise ValueError("디자인 콘셉트를 받지 못했습니다")
     return concepts[:rule["concepts"]]
 
 
@@ -2567,6 +2612,11 @@ def _position_headline_with_subject(placed_headline: Image.Image, placement_info
 def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], size: tuple[int, int], settings: dict,
                 folder: Path, *, mask_model=None) -> bool:
     """한 구도에서 부분 수정이 실패하면 원본과 판매 정보를 고정하고 다른 구도를 한 번 검수합니다."""
+    # 자동 진단은 이 사진과 상품명에서만 유효합니다. 저장한 다른 기획의 보류를 이어받지 않습니다.
+    conflict = concept.get("input_conflict")
+    if (conflict and conflict.get("product_name") == texts[1] and conflict.get("photo") == _photo_digest(photo)):
+        _record_input_conflict(folder, photo, texts, concept, conflict)
+        return False
     if _render_concept(model, ai, photo, concept, texts, size, settings, folder, mask_model=mask_model):
         return True
     axes = concept.get("creative_axes") or {}
@@ -2631,6 +2681,9 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             path.replace(archive / name)
     alternative["previous_layout"] = layout
     alternative["revision_reason"] = reason
+    if alternative.get("input_conflict"):
+        _record_input_conflict(folder, photo, texts, alternative, alternative["input_conflict"])
+        return False
     return _render_concept(model, ai, photo, alternative, texts, size, {**settings, "generation": generation},
                            folder, mask_model=mask_model, previous=previous, issue=review if previous else None)
 
@@ -2651,9 +2704,14 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
     concept = dict(concept)
     plate, plate_attempts = make_plate(model, ai, photo, concept, size, settings, texts)
     last_plate = plate_attempts[-1]
+    if last_plate.get("review", {}).get("finding") == "hold" and palette:
+        conflict = _source_conflict(ai, photo, texts[1], rule)
+        if conflict:
+            _record_input_conflict(folder, photo, texts, concept, conflict)
+            return False
     plate_meta = {
         "concept": concept, "texts": texts,
-        "input_photo_rgb_sha256": hashlib.sha256(photo.convert("RGB").tobytes()).hexdigest(),
+        "input_photo_rgb_sha256": _photo_digest(photo),
         "plate_attempts": plate_attempts, "plate_tries": len(plate_attempts),
         "plate_prompt": last_plate["prompt"], "plate_lettering": last_plate["lettering"],
         "plate_clean": last_plate["lettering"] == [],
@@ -3211,6 +3269,12 @@ def main() -> None:
                     continue
             ok = make_poster(model, ai, photo, concept, poster_texts(fields, plan["brief"]["headline"]),
                              size, settings, cdir, mask_model=mask_model)
+            if not ok:
+                data = json.loads((cdir / "poster.json").read_text(encoding="utf-8"))
+                if data.get("status") == "needs_input":
+                    info = data["input_conflict"]
+                    print(f"{cdir} 입력 확인 필요. {info['evidence']} {info['action']}", flush=True)
+                    break
             print(cdir / ("ad.png" if ok else "failed_ad.png"), "" if ok else "(실패)", flush=True)
 
 

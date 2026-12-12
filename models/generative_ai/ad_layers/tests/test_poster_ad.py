@@ -1670,3 +1670,35 @@ def test_colour_comparison_keeps_alpha_photo_and_original_product_pixels(tmp_pat
     scene, text, comparison = poster_tones.choose_tones(
         ai, plate, title, support, mask, palette, load_settings()["poster"], tmp_path, 1)
     assert scene is plate and text is title and comparison["pick"] == "base"
+
+
+@pytest.mark.parametrize("verdict,blocked", [
+    ({"finding": "conflict", "evidence": "단일 묶음 개수 불일치", "action": "구성 확인"}, True),
+    ({"finding": "conflict", "evidence": "충돌"}, False),
+    ({"finding": "uncertain", "evidence": "일부만 보임", "action": "확인"}, False),
+    ({"finding": "clarify", "evidence": "판매 수량과 다름", "action": "구성 확인",
+      "observed_difference": True}, True),
+    ({"finding": "clarify", "evidence": "실제 차이가 불명확함", "action": "구성 확인"}, False),
+    ({}, False),
+])
+def test_source_conflict_requires_an_independent_check_and_binds_to_input(tmp_path, monkeypatch, verdict, blocked):
+    photo = Image.new("RGB", (60, 42), "#E292BB")
+    settings = load_settings()
+    ai = FakeAI({"source_conflict": True, "concepts": [{"input_conflict": {"action": "가짜"}}]}, verdict)
+    concept, = poster_ad.plan_concepts(ai, photo, FIELDS, BRIEF, settings["poster"])
+    assert "가짜" not in ai.requests[-1] and ai.calls[-1][0] == "poster_source"
+    assert ("input_conflict" in concept) == blocked
+    if not blocked:
+        return
+    called = []
+    monkeypatch.setattr(poster_ad, "_render_concept", lambda *a, **kw: called.append(a) or True)
+    assert not poster_ad.make_poster(None, ai, photo, concept, TEXTS, photo.size, settings, tmp_path)
+    meta = json.loads((tmp_path / "poster.json").read_text(encoding="utf8"))
+    assert meta["status"] == "needs_input" and meta["texts"] == TEXTS and not called
+    assert meta["input_conflict"]["action"] == verdict["action"]
+    assert not poster_ad.is_poster_completed(tmp_path) and not (tmp_path / "ad.png").exists()
+    assert poster_ad.make_poster(None, ai, photo, concept, [TEXTS[0], "새 이름", TEXTS[2]], photo.size,
+                                 settings, tmp_path)
+    assert poster_ad.make_poster(None, ai, Image.new("RGB", photo.size), concept, TEXTS, photo.size,
+                                 settings, tmp_path)
+    assert len(called) == 2
