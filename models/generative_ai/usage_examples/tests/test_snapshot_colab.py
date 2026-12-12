@@ -81,3 +81,49 @@ def test_snapshot_run(cells, tmp_path, monkeypatch):
     env["DATASET_DIGEST"] = "other"
     generate_config()
     assert env["RUN_NAME"] != run_dir.name
+
+
+def test_colab_install_recovers_and_checks_gpu_before_marking_ready(cells, tmp_path):
+    import os
+    import subprocess
+
+    toolkit = tmp_path / "ai-toolkit"
+    toolkit.mkdir()
+    old_env = tmp_path / "venv" / "bin"
+    old_env.mkdir(parents=True)
+    (old_env / "python").touch()
+    (tmp_path / "deps-test").touch()
+    calls = []
+    gpu_ready = False
+
+    def execute(cmd, **kwargs):
+        if cmd[0] == "git":
+            return subprocess.CompletedProcess(cmd, 0, stdout="test\n")
+        calls.append(cmd)
+        if cmd[1] == "-c" and "import pip" in cmd[2] and not Path(cmd[0]).is_file():
+            raise FileNotFoundError(cmd[0])
+        if cmd[1:3] == ["-m", "virtualenv"]:
+            assert cmd[cmd.index("--python") + 1] == sys.executable
+            assert "--system-site-packages" in cmd
+            binary = Path(cmd[-1]) / "bin" / "python"
+            binary.parent.mkdir(parents=True)
+            binary.touch()
+        if cmd[1] == "-c" and "import sys, torch" in cmd[2] and not gpu_ready:
+            return subprocess.CompletedProcess(cmd, 1, stdout="GPU check failed")
+        return subprocess.CompletedProcess(cmd, 0, stdout="OK")
+
+    env = dict(WORK=tmp_path, TOOLKIT=toolkit, TOOLKIT_REVISION="test", sys=sys,
+               os=os, torch=SimpleNamespace(__version__="test"),
+               subprocess=SimpleNamespace(run=execute, PIPE=subprocess.PIPE, STDOUT=subprocess.STDOUT))
+    with pytest.raises(RuntimeError, match="GPU check failed"):
+        exec(cells["snap-06"], env)
+    assert env["env_python"].is_relative_to(tmp_path / f"aitk-{sys.implementation.cache_tag}")
+    assert not env["deps_marker"].exists()
+    gpu_ready = True
+    exec(cells["snap-06"], env)
+    assert env["deps_marker"].exists()
+    assert any("requirements_base.txt" in cmd for cmd in calls)
+    calls.clear()
+    exec(cells["snap-06"], env)
+    assert all("-m" not in cmd for cmd in calls)
+    assert (old_env / "python").exists()
