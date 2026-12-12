@@ -1,0 +1,107 @@
+"""두 주제씩 순환하며 자동 판정을 보기 전에 남긴 포스터 검수 기록을 대조합니다.
+
+각 상품 폴더의 blind.png는 검수할 한 장입니다. record_review에는 그림을 본 사람의 판단과
+관찰 근거를 넘깁니다. compare_review는 그 뒤에만 자동 판정과 배포 파일을 열어 대조합니다.
+"""
+
+from collections import Counter
+from hashlib import sha256
+from itertools import combinations
+import json
+from pathlib import Path
+import random
+
+from PIL import Image, ImageChops
+
+
+def shuffled_pairs(themes: dict[str, str], seed=None, *, previous=()):
+    """사진별 주제에서 한 바퀴의 순서를 정합니다. 마지막 쌍까지 서로 다른 주제를 남깁니다."""
+    if not themes or len(themes) % 2:
+        raise ValueError("한 회차에 두 장씩, 짝수 장의 서로 다른 사진이 필요합니다")
+    rng = random.Random(seed)
+    pending = sorted(themes)
+    pairs = []
+    while pending:
+        counts = Counter(themes[key] for key in pending)
+        if max(counts.values()) > len(pending) // 2:
+            raise ValueError("다른 주제와 짝지을 사진이 부족합니다")
+        # 남은 사진의 절반을 차지하는 주제는 이번 쌍에서 반드시 한 장 써야 합니다.
+        required = {theme for theme in counts if counts[theme] == len(pending) // 2}
+        choices = [(a, b) for a, b in combinations(pending, 2)
+                   if themes[a] != themes[b] and required <= {themes[a], themes[b]}]
+        if not pairs and previous:
+            choices = [pair for pair in choices if set(previous).isdisjoint(pair)] or choices
+        pair = list(rng.choice(choices))
+        rng.shuffle(pair)
+        for key in pair:
+            pending.remove(key)
+        pairs.append(tuple(pair))
+    return pairs
+
+
+def _json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _blind_files(folder):
+    return {p.parent.name: p for p in folder.glob("*/blind.png")}
+
+
+def record_review(folder: Path, decisions: dict[str, str], observation: str):
+    """결과를 바꾸거나 이미 작성한 판정을 실수로 덮어쓰지 않도록 검수 이미지와 연결합니다."""
+    files = _blind_files(folder)
+    if len(files) != 2 or files.keys() != decisions.keys():
+        raise ValueError("서로 다른 두 상품의 사진과 직접 판정이 모두 필요합니다")
+    if not observation.strip() or not all(d in ("publish", "revise", "needs_input") for d in decisions.values()):
+        raise ValueError("사진에서 확인한 근거와 게시, 수정, 입력 확인 중 한 판정이 필요합니다")
+    receipt = {"decisions": decisions, "observation": observation,
+               "image_sha256": {k: sha256(p.read_bytes()).hexdigest() for k, p in files.items()}}
+    with (folder / "human_review.json").open("x", encoding="utf-8") as handle:
+        json.dump(receipt, handle, ensure_ascii=False, indent=2)
+
+
+def _publication_errors(path, approval):
+    # 파일 일관성만 확인합니다. 조형이나 가독성은 검수한 사람이 판단합니다.
+    errors = []
+    if not all(approval.get(k) is True for k in ("product_verified", "text_ok", "style_verified")):
+        errors.append("승인 근거 누락")
+    try:
+        if path.read_bytes() != (path.parent / "ad.png").read_bytes():
+            errors.append("게시 파일과 검수본 불일치")
+        with Image.open(path) as final, Image.open(path.parent / "plate.png") as scene, \
+                Image.open(path.parent / "text_layer.png") as layer:
+            merged = Image.alpha_composite(scene.convert("RGBA"), layer.convert("RGBA")).convert("RGB")
+            if merged.size != final.size or ImageChops.difference(merged, final.convert("RGB")).getbbox():
+                errors.append("저장한 레이어로 검수본 재현 불가")
+    except (OSError, ValueError):
+        errors.append("게시 파일이나 레이어 손상")
+    return errors
+
+
+def compare_review(folder: Path):
+    receipt = _json(folder / "human_review.json")
+    files = _blind_files(folder)
+    if len(files) != 2 or files.keys() != receipt["decisions"].keys():
+        raise ValueError("검수한 두 상품이 아닙니다")
+    comparisons = {}
+    for key, path in files.items():
+        if sha256(path.read_bytes()).hexdigest() != receipt["image_sha256"][key]:
+            raise ValueError(f"{key} 검수 뒤 이미지가 바뀌었습니다")
+        result = _json(path.parent / "poster.json")
+        errors = []
+        if result.get("ok") is True:
+            automatic = "publish"
+            errors = _publication_errors(path, result)
+        else:
+            automatic = "needs_input" if result.get("status") == "needs_input" else "revise"
+            if (path.parent / "ad.png").exists():
+                errors.append("보류한 시안의 게시 파일이 남음")
+            if automatic == "needs_input":
+                info = result.get("input_conflict") or {}
+                if not info.get("action") or not info.get("evidence"):
+                    errors.append("확인 요청의 이유나 조치 누락")
+        direct = receipt["decisions"][key]
+        comparisons[key] = {"direct": direct, "automatic": automatic, "agree": direct == automatic,
+                            "publishable": direct == automatic == "publish" and not errors,
+                            "source": result.get("input_photo_rgb_sha256"), "errors": errors}
+    return comparisons
