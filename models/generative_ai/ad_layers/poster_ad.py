@@ -80,7 +80,7 @@ TYPE_VOICES: tuple[tuple[str, str], ...] = (
     ("expressive_korean_brush", "Expressive controlled flat 2D Korean calligraphy brush lettering with dynamic thick-to-thin brush pressure, lively organic curves, and crisp feathered tapered ink tails"),
     ("crisp_architectural_geometric", "Tall condensed (1.15x vertical) architectural flat 2D Korean geometric display with sharp 45-degree diagonal angled stroke cuts, clean open counters, and distinct vertical-vs-horizontal weight contrast"),
     ("playful_hand_lettered", "Lively asymmetric flat 2D Korean brush-marker hand-lettering with expressive organic bounce, gentle handmade rhythm, and warm blunt rounded marker tips (clearly handmade, NOT mechanical sans, while keeping every jamo cleanly readable)"),
-    ("outlined_2d_pop_sticker", "Chunky bouncy bold flat 2D Korean pop sticker display lettering with friendly rounded curves filled with vivid flat ink and framed by a crisp uniform flat dark 2D contour outline (strictly flat 2D graphic, ZERO 3D/shadow)"),
+    ("cut_paper_display", "Hand-cut solid Korean letterforms with angled terminals, asymmetric counter spaces and rhythmic folded shapes echoing the product, no outlines"),
     ("refined_literary_myeongjo", "Gracefully elongated (1.15x vertical) poetic Korean literary Myeongjo with prominent triangular beak terminals, delicate fine crossbars, and refined traditional ink-trap joints"),
 )
 
@@ -88,7 +88,7 @@ COLOR_STRATEGIES: tuple[tuple[str, str], ...] = (
     ("monochrome_restrained", "Restrained luxury/minimal monochrome: ONE timeless unified high-contrast flat ink colour across headline, product, and price"),
     ("two_tone_editorial", "Refined two-tone editorial overlay: Headline Line 1 and Line 2 use two harmonious contrasting high-visibility flat colours of the same luminance polarity"),
     ("vibrant_multicolor_casual", "Lively casual multi-colour overlay: distinct vibrant contrasting flat colours across Headline Line 1 vs Line 2 paired with a bold contrasting flat 2D badge colour on product or price"),
-    ("outlined_pop_contrast", "High-impact casual outlined pop: bright vivid headline fill colour framed by a crisp uniform flat dark 2D contour outline + contrasting vibrant support badge"),
+    ("tonal_ink", "Pair a deep ink and a distinct highlight pigment from the same product hue family. Keep each fill clear on the local field without outlining"),
     ("accent_callout_contrast", "Crisp unified high-contrast headline ink paired with a bold contrasting-colour flat 2D graphic callout badge on product or price"),
 )
 
@@ -124,18 +124,6 @@ def sample_creative_directions(count: int, seed_key: str) -> list[dict]:
     colors = pick_unique(COLOR_STRATEGIES, count)
     voices = pick_unique(TYPE_VOICES, count)
 
-    voice_map = dict(TYPE_VOICES)
-    color_map = dict(COLOR_STRATEGIES)
-    # outlined_pop_contrast와 outlined_2d_pop_sticker가 서로 다른 슬롯에 따로 배정되어 중복되지 않게 정합 유지
-    c_out_idx = next((i for i, (k, _) in enumerate(colors) if k == "outlined_pop_contrast"), None)
-    v_out_idx = next((i for i, (k, _) in enumerate(voices) if k == "outlined_2d_pop_sticker"), None)
-    if c_out_idx is not None and v_out_idx is not None and c_out_idx != v_out_idx:
-        voices[c_out_idx], voices[v_out_idx] = voices[v_out_idx], voices[c_out_idx]
-    elif c_out_idx is not None and v_out_idx is None:
-        voices[c_out_idx] = ("outlined_2d_pop_sticker", voice_map["outlined_2d_pop_sticker"])
-    elif v_out_idx is not None and c_out_idx is None:
-        colors[v_out_idx] = ("outlined_pop_contrast", color_map["outlined_pop_contrast"])
-
     directions: list[dict] = []
     for idx in range(count):
         b_key, b_desc = backdrops[idx]
@@ -156,7 +144,7 @@ def sample_creative_directions(count: int, seed_key: str) -> list[dict]:
             "support_treatment": s_key,
             "support_desc": s_desc,
             "depth_behind_subject": l_key == "magazine_cover_depth",
-            "outlined_pop": v_key == "outlined_2d_pop_sticker" or c_key == "outlined_pop_contrast",
+            "outlined_pop": False,  # 이전 기획 파일과의 호환용
         })
     return directions
 
@@ -172,7 +160,32 @@ def _format_direction_briefs(directions: list[dict]) -> str:
             f"  - Text Colour Strategy ({d['color_strategy']}): {d['color_desc']}\n"
             f"  - Support Graphic ({d['support_treatment']}): {d['support_desc']}"
         )
+    lines.append("Other independent choices available to every concept:")
+    for axis, options in STYLE_OPTIONS.items():
+        offered = {d[axis] for d in directions}
+        lines.append(axis + ": " + " | ".join(f"{k} ({desc})" for k, desc in options if k not in offered))
     return "\n".join(lines)
+
+
+STYLE_OPTIONS = {"type_voice": TYPE_VOICES, "color_strategy": COLOR_STRATEGIES,
+                 "support_treatment": SUPPORT_TREATMENTS}
+
+
+def _select_style(concept, suggested, used):
+    """서체 하나 때문에 다른 축까지 강제하지 않고, 중복이면 그 축만 다시 배정합니다."""
+    choices = concept.pop("style", None)
+    result = {}
+    for axis, pool in STYLE_OPTIONS.items():
+        available = [key for key, _ in pool if key not in used[axis]]
+        if not available:
+            used[axis].clear()
+            available = [key for key, _ in pool]
+        selection = choices.get(axis) if isinstance(choices, dict) else None
+        if selection not in available:
+            selection = suggested[axis] if suggested[axis] in available else available[0]
+        used[axis].add(selection)
+        result[axis] = selection
+    return result
 
 
 def plan_poster_copy(ai, photo, fields, idea, rule):
@@ -183,7 +196,9 @@ def plan_poster_copy(ai, photo, fields, idea, rule):
     brief = plan_copy(ai, photo, fields, idea)
     if "headline" in fields:
         return brief
-    data = {"product": fields["product_name"], "owner_idea": idea, "headline": brief["headline"]}
+    data = {"product": fields["product_name"], "owner_idea": idea, "headline": brief["headline"],
+            "facts": {k: fields[k] for k in ("usage_example", "unit", "notes") if k in fields},
+            "draft_message": brief.get("message"), "draft_evidence": brief.get("evidence")}
     prompt = rule["copy_review_prompt"] + json.dumps(data, ensure_ascii=False)
     answer = parse_json(ai.ask("poster_copy_review", [to_float(photo)], prompt, model=rule["check_model"]))
     headline = " ".join(required_text(answer, "headline", "문구 교정").split())
@@ -192,6 +207,8 @@ def plan_poster_copy(ai, photo, fields, idea, rule):
     if headline != brief["headline"]:
         brief["copy_revision"] = {"original": brief["headline"], "reason": required_text(answer, "reason", "문구 교정")}
         brief["headline"] = headline
+    if isinstance(answer.get("message"), str) and answer["message"].strip():
+        brief["message"] = answer["message"].strip()
     return brief
 
 
@@ -257,6 +274,7 @@ def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict,
     if response.get("source_conflict") is True:
         conflict = _source_conflict(ai, photo, fields["product_name"], rule)
     available = {d["slot"]: d for d in directions}
+    used = {axis: set() for axis in STYLE_OPTIONS}
     for idx, concept in enumerate(concepts[:rule["concepts"]]):
         concept.pop("input_conflict", None)
         if conflict:
@@ -274,7 +292,7 @@ def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict,
         concept["style_slot"] = slot
         concept["creative_axes"] = {
             **{key: layout[key] for key in ("backdrop_world", "macro_layout", "depth_behind_subject")},
-            **{key: style[key] for key in ("type_voice", "color_strategy", "support_treatment", "outlined_pop")},
+            **_select_style(concept, style, used), "outlined_pop": False,
         }
     return concepts[:rule["concepts"]]
 
@@ -1459,6 +1477,7 @@ DISPLAY_FONTS = {
     "expressive_korean_brush": "nanum_brush",
     "crisp_architectural_geometric": "pretendard_bold",
     "playful_hand_lettered": "do_hyeon",
+    "cut_paper_display": "black_han_sans",
     "outlined_2d_pop_sticker": "black_han_sans",
     "refined_literary_myeongjo": "noto_serif_kr",
 }
@@ -2671,6 +2690,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         artifacts.extend(attempt.get("raw_files", []))
         artifacts.extend(attempt.get("cover", {}).get("files", {}).values())
         artifacts.extend(attempt.get("tones", {}).get("files", {}).values())
+        artifacts.extend(attempt.get("layout_comparison", {}).get("files", {}).values())
         for options in attempt.get("sales_surfaces", []):
             artifacts.extend(options["files"].values())
         for step in (attempt, attempt.get("before_edge", {}), attempt.get("before_support", {}),
@@ -3034,6 +3054,20 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)
                 text_layer = Image.alpha_composite(placed_headline, support_layer)
                 final = Image.alpha_composite(plate.convert("RGBA"), text_layer).convert("RGB")
+        if palette and plate_subject_mask is not None:
+            from .poster_layout import choose_layout
+
+            initial = (adj_support_boxes, support_layer, support_masks)
+            selected, comparison = choose_layout(
+                ai, plate, placed_headline, initial, support_boxes, concept, texts, rule, folder, used_seed,
+                plan=plan_guide_boxes, draw=draw_support)
+            entry["layout_comparison"] = comparison
+            if comparison["pick"] != "base":
+                adj_support_boxes, support_layer, support_masks = selected
+                last_overlap_unresolved = _has_support_overlap(adj_support_boxes, placement_info.get("placed_xyxy"), size)
+                last_subject_nudge = []
+                text_layer = Image.alpha_composite(placed_headline, support_layer)
+                final = Image.alpha_composite(plate.convert("RGBA"), text_layer).convert("RGB")
         # 실제 배치된 제목 픽셀과 바로 뒤 plate 픽셀 간의 실측 밝기 대비 기록
         if not placement_info.get("empty"):
             hl_a = np.asarray(placed_headline.getchannel("A"), dtype=np.uint8) > 128
@@ -3124,6 +3158,8 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                     review = {**review, "finding": "support" if len(roles) > 1 else surface_role,
                               "observation": review["observation"] + " " + surface_record["reason"],
                               "fix": review["fix"] + " Also resolve: " + surface_record["reason"]}
+            if revision == 0 and review["finding"] == "ready":
+                review = entry.get("layout_comparison", {}).get("issue", review)
             entry["review"] = review
             if review["finding"] == "ready":
                 entry["status"] = "ok"

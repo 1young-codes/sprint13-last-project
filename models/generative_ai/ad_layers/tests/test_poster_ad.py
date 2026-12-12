@@ -733,9 +733,10 @@ def test_combinatorial_directions_non_repeating_and_balanced():
         dirs = poster_ad.sample_creative_directions(3, f"샘플 상품|메시지|{seed_i}")
         assert len(dirs) == 3
         for axis in ("backdrop_world", "macro_layout", "type_voice", "color_strategy", "support_treatment"):
-            assert len({d[axis] for d in dirs}) == 3  # outlined 정합 이후에도 모든 5개 축이 시안 간 완전 비중복
+            assert len({d[axis] for d in dirs}) == 3
         for d in dirs:
-            assert (d["type_voice"] == "outlined_2d_pop_sticker") == (d["color_strategy"] == "outlined_pop_contrast")
+            assert not d["outlined_pop"] and d["type_voice"] != "outlined_2d_pop_sticker"
+            assert d["color_strategy"] != "outlined_pop_contrast"
 
     # 서로 다른 diversity_seed는 다른 조합 탐색
     dirs_s1 = poster_ad.sample_creative_directions(3, "딸기 케이크|달콤한 휴식|1")
@@ -1729,3 +1730,86 @@ def test_sales_surface_keeps_subject_and_flags_persisting_interference(tmp_path,
     assert (tmp_path / evidence["files"]["lit"]).is_file()
     boxes[0]["badge"] = "ribbon"
     assert poster_tones.sales_lighting(plate, support, masks, boxes, mask, palette) is plate
+
+
+def test_all_visual_axes_can_be_chosen_independently_without_consuming_other_slots():
+    requested = {"type_voice": "cut_paper_display", "color_strategy": "monochrome_restrained",
+                 "support_treatment": "editorial_unboxed"}
+    ai = FakeAI({"concepts": [
+        {"style_slot": 1, "style": requested},
+        {"style_slot": 2, "style": {**requested, "color_strategy": "tonal_ink",
+                                    "support_treatment": "hairline_rule_accent"}},
+        {"style_slot": 1, "style": {"type_voice": [], "color_strategy": "not-a-strategy"}},
+    ]})
+    concepts = poster_ad.plan_concepts(ai, Image.new("RGB", (8, 8)), FIELDS, BRIEF, load_settings()["poster"])
+    axes = [concept["creative_axes"] for concept in concepts]
+    assert all(axes[0][k] == v for k, v in requested.items())
+    assert axes[1]["color_strategy"] == "tonal_ink" and axes[1]["support_treatment"] == "hairline_rule_accent"
+    for axis, pool in poster_ad.STYLE_OPTIONS.items():
+        selected = {item[axis] for item in axes}
+        assert selected <= dict(pool).keys() and len(selected) == 3
+        assert all(key in ai.requests[0] for key, _ in pool)
+    assert "outlined_pop_contrast" not in ai.requests[0]
+
+
+def test_poster_copy_revision_propagates_the_new_message_but_keeps_original_evidence(monkeypatch):
+    from models.generative_ai.ad_layers import creative_brief
+
+    draft = {"headline": "곁에 놓인 포크", "message": "포크를 보여줍니다.", "evidence": "딸기 단면과 크림"}
+    monkeypatch.setattr(creative_brief, "plan_copy", lambda *args: dict(draft))
+    revised = {"headline": "한 층씩, 빨갛게", "message": "흰 크림 사이 딸기의 색을 강조합니다.",
+               "reason": "소품보다 주인공의 단면을 강조합니다."}
+    ai = FakeAI(revised)
+    brief = poster_ad.plan_poster_copy(ai, Image.new("RGB", (8, 8)), FIELDS | {"notes": "생딸기"},
+                                      "층을 강조", load_settings()["poster"])
+    assert brief["headline"] == revised["headline"] and brief["message"] == revised["message"]
+    assert brief["evidence"] == draft["evidence"]
+    assert "생딸기" in ai.requests[0] and draft["evidence"] in ai.requests[0]
+
+
+@pytest.mark.parametrize("pick", [1, 2, 3, 0, 4, False, "2", None])
+def test_layout_compares_planned_and_repositioned_support_without_assuming_a_winner(tmp_path, pick):
+    from models.generative_ai.ad_layers.poster_layout import choose_layout
+
+    plate = Image.new("RGB", (320, 320), "#F5DED0")
+    title = Image.new("RGBA", plate.size)
+    ImageDraw.Draw(title).ellipse((50, 40, 150, 145), fill="#562001")
+    original = [{"text": TEXTS[1], "role": "product", "box": [0.1, 0.5, 0.9, 0.6], "badge": "none"},
+                {"text": TEXTS[2], "role": "price", "box": [0.6, 0.7, 0.92, 0.8], "badge": "pill"}]
+    shifted = [original[0], {**original[1], "box": [0.5, 0.8, 0.82, 0.9]}]
+    alternate = [original[0], {**original[1], "badge": "none", "box": [0.1, 0.7, 0.6, 0.8]}]
+
+    def plan(ai, fixed, context, texts, rule, previous):
+        assert fixed.getpixel((110, 110)) == (86, 32, 1)
+        assert "price_style" not in context and texts == TEXTS
+        return list(reversed(alternate))
+
+    def draw(boxes):
+        return (boxes, *poster_ad.render_guide_layer(plate, boxes))
+
+    ai = FakeAI({"pick": pick, "reason": "상품명과 가격의 중심축을 비교했다.",
+                 "finding": "price", "fix": "adjust spacing", "keep": "headline"})
+    result, record = choose_layout(ai, plate, title, draw(shifted), original, CONCEPT, TEXTS,
+                                   load_settings()["poster"], tmp_path, 1, plan=plan, draw=draw)
+    assert set(record["order"]) == {"base", "planned", "alternative"}
+    assert all((tmp_path / path).is_file() for path in record["files"].values())
+    assert len(ai.calls) == 1 and len(ai.calls[0][1]) == 3
+    if type(pick) is int and 1 <= pick <= 3:
+        assert record["pick"] == record["order"][pick - 1] and record["issue"]["finding"] == "price"
+    else:
+        assert record["pick"] == "base" and "issue" not in record
+    assert result[0] == record["boxes"][record["pick"]]
+    assert [item["text"] for item in result[0]] == TEXTS[1:]
+
+
+def test_layout_does_not_compare_or_replace_incomplete_composition(tmp_path):
+    from models.generative_ai.ad_layers.poster_layout import choose_layout
+
+    boxes = [{"role": "product", "box": [0.1, 0.5, 0.9, 0.6]},
+             {"role": "price", "box": [0.4, 0.7, 0.9, 0.9]}]
+    layer = Image.new("RGBA", (32, 32))
+    initial = (boxes, layer, [])
+    result, record = choose_layout(FakeAI(), layer.convert("RGB"), layer, initial, boxes, CONCEPT, TEXTS,
+                                   load_settings()["poster"], tmp_path, 1,
+                                   plan=lambda *args, **kw: [boxes[0], dict(boxes[1], fallback=True)], draw=None)
+    assert result is initial and record["files"] == {}

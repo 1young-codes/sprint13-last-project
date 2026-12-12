@@ -1,0 +1,85 @@
+"""판매 정보의 조판을 완성한 포스터 위에서 비교합니다."""
+
+import hashlib
+import json
+import random
+
+from PIL import Image
+
+from ..photo_retouch.interpret import parse_json
+from .layers import to_float
+from .studio import phone_preview
+
+
+def _alternative(ai, fixed, current, boxes, concept, texts, rule, plan):
+    """이전 기획이 가격표 모양까지 고정하지 않도록 실제로 보이는 제목과 사진에서 다시 출발합니다."""
+    context = {k: concept[k] for k in ("product_palette", "planned_inks", "open_field") if k in concept}
+    context["type_layout"] = rule["alternative_layout_prompt"] + json.dumps(boxes, ensure_ascii=False)
+    items = plan(ai, fixed, context, texts, rule, previous=current)
+    by_role = {item["role"]: item for item in items if not item.get("fallback")}
+    if not all(item["role"] in by_role for item in boxes):
+        return None
+    return [by_role[item["role"]] for item in boxes]
+
+
+def _read_choice(ai, previews, rule):
+    try:
+        response = parse_json(ai.ask("poster_lockup", [to_float(im) for im in previews],
+                                     rule["layout_comparison_prompt"], model=rule["check_model"]))
+    except ValueError:
+        return None
+    if not isinstance(response, dict) or type(response.get("pick")) is not int:
+        return None
+    if not 1 <= response["pick"] <= len(previews):
+        return None
+    if not isinstance(response.get("reason"), str) or not response["reason"].strip():
+        return None
+    return response
+
+
+def choose_layout(ai, plate, title, initial, planned, concept, texts, rule, folder, seed, *, plan, draw):
+    """원래 조판, 충돌을 조정한 안, 다른 조판을 실제 화면 크기로 비교합니다."""
+    fixed = Image.alpha_composite(plate.convert("RGBA"), title)
+    current = Image.alpha_composite(fixed, initial[1]).convert("RGB")
+    candidates = {"base": initial}
+
+    def add(key, entries):
+        if not entries:
+            return
+        drawn = draw(entries)
+        if not any(drawn[1].tobytes() == x[1].tobytes() for x in candidates.values()):
+            candidates[key] = drawn
+
+    # 상자나 마스크의 겹침은 구도를 더 만들어 볼 이유입니다. 원안도 동등하게 비교합니다.
+    if any(a["box"] != b["box"] for a, b in zip(planned, initial[0])):
+        add("planned", planned)
+    other = _alternative(ai, fixed.convert("RGB"), current, initial[0], concept, texts, rule, plan)
+    add("alternative", other)
+    record = {"pick": "base", "files": {}, "boxes": {}}
+    if len(candidates) == 1:
+        record["reason"] = "추가 조판이 원안과 같거나 판매 정보가 누락되어 원안 검수"
+        return initial, record
+
+    order = list(candidates)
+    random.Random(hashlib.sha256(current.tobytes()).digest()).shuffle(order)
+    previews = []
+    record["order"] = order
+    for key in order:
+        boxes, layer, _ = candidates[key]
+        preview = phone_preview([Image.alpha_composite(fixed, layer).convert("RGB")])
+        path = folder / f"layout_s{seed}_{key}.png"
+        preview.save(path)
+        previews.append(preview)
+        record["files"][key] = path.name
+        record["boxes"][key] = boxes
+    result = _read_choice(ai, previews, rule)
+    if not result:
+        record["reason"] = "조판 비교 응답이 불명확해 원안 검수"
+        return initial, record
+    record.update(pick=order[result["pick"] - 1], reason=result["reason"].strip())
+    finding = result.get("finding")
+    if (finding in ("price", "product", "support", "headline", "ground", "hold")
+            and all(isinstance(result.get(k), str) and result[k].strip() for k in ("fix", "keep"))):
+        record["issue"] = {"finding": finding, "observation": record["reason"],
+                           "fix": result["fix"].strip(), "keep": result["keep"].strip()}
+    return candidates[record["pick"]], record
