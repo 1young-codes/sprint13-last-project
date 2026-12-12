@@ -140,10 +140,9 @@ def keep_product(new: Image.Image, old: Image.Image, subject: np.ndarray, feathe
     return to_image(blend(to_float(old), to_float(new), weight))
 
 
-def align(new: Image.Image, old: Image.Image, subject: np.ndarray) -> Image.Image:
+def align(new: Image.Image, old: Image.Image, tools: Tools) -> Image.Image:
     """Qwen은 소품을 넣거나 배경을 바꾸며 장면 전체를 조금 줄이거나 옮깁니다(12/6 6회차: 그릇과 젓가락이 함께 왼쪽으로).
-    윤곽이 가장 잘 겹치는 배율과 이동을 찾아 새 사진을 원본 자리에 맞춥니다. 못 찾으면 그대로 둡니다.
-    subject는 받지만 쓰지 않습니다: 배경을 통째로 바꾼 경우에도 남는 윤곽은 제품뿐이라 저절로 제품에 맞춰집니다."""
+    윤곽이 가장 잘 겹치는 배율과 이동을 찾아 새 사진을 원본 자리에 맞춥니다. 못 찾으면 그대로 둡니다."""
     from scipy.signal import fftconvolve
 
     k = 256 / max(old.size)
@@ -181,7 +180,18 @@ def align(new: Image.Image, old: Image.Image, subject: np.ndarray) -> Image.Imag
     matrix = (1 / scale, 0, shift_x, 0, 1 / scale, shift_y)
     moved = new.convert("RGB").transform(old.size, Image.Transform.AFFINE, matrix, Image.Resampling.BICUBIC)
     inside = Image.new("L", new.size, 255).transform(old.size, Image.Transform.AFFINE, matrix, Image.Resampling.NEAREST)
-    return Image.composite(moved, new.convert("RGB"), inside)  # 밀려 비는 가장자리는 맞추기 전 사진으로
+    hole = np.asarray(inside) == 0
+    if not hole.any():
+        return moved
+
+    from ...photo_retouch.cleanup import inpaint
+
+    # 정렬 전 사진을 덧대면 상품이 두 번 보입니다. LaMa가 모서리에 남기는 얼룩은 여백과 함께 잘라냅니다.
+    margin = 32
+    padded = np.pad(to_float(moved), ((margin, margin), (margin, margin), (0, 0)), mode="reflect")
+    mask = np.pad(hole, margin, mode="reflect")
+    filled = inpaint(tools.model("lama"), padded, mask, max(mask.shape))
+    return to_image(filled[margin:-margin, margin:-margin])
 
 
 def qwen_edit(tools, scene: Image.Image, prompt: str, retry: int = 0) -> Image.Image:
@@ -211,7 +221,7 @@ def background(stage, layout, arguments, tools):
               "exactly as it is, at the same position, size and angle, with a natural contact shadow on the new "
               f"surface. Light the new setting consistently with the product. {NO_TEXT}")
     subject = read_subject(stage, scene.size)
-    aligned = align(qwen_edit(tools, scene, prompt), scene, subject)
+    aligned = align(qwen_edit(tools, scene, prompt), scene, tools)
     new = without_ghost(tools, aligned, subject)
     # 제품을 다른 자리에 다시 그렸으면 그 밝기 분포는 원래 자리와 맞지 않아 원본 그대로 붙입니다.
     product = scene if new is not aligned else shaded_like(scene, aligned, subject)
@@ -352,7 +362,7 @@ def props(stage, layout, arguments, tools):
         prompt = (f"Remove {arguments['object']}{where} and fill the area with the surrounding background. "
                   f"Keep everything else unchanged. {NO_TEXT}")
     subject = read_subject(stage, scene.size)
-    edited = align(qwen_edit(tools, scene, prompt), scene, subject)
+    edited = align(qwen_edit(tools, scene, prompt), scene, tools)
     notes = []
     if arguments["action"] != "add" and (left := without_erased_pieces(edited, scene, subject)) is not None:
         subject = left
@@ -408,11 +418,11 @@ def shadow(stage, layout, arguments, tools):
     target = f"the main product {side_of(subject)} of the photo"
     prompt = (f"Change the shadow that {target} casts on the surface: {arguments['instruction']}. Make the change "
               f"clearly noticeable. Do not change anything else, including other objects and their shadows. {NO_TEXT}")
-    new = align(qwen_edit(tools, scene, prompt), scene, subject)
+    new = align(qwen_edit(tools, scene, prompt), scene, tools)
     if changed_area(new, scene, subject) < 0.04:  # 바뀐 게 거의 안 보이면(12/6 라테 0.013) 같은 방향으로 더 세게
         stronger = (f"The shadow of {target}: {arguments['instruction']}. Make this change much stronger, obvious at "
                     f"a glance. Do not change anything else. {NO_TEXT}")
-        again = align(qwen_edit(tools, scene, stronger, retry=1), scene, subject)
+        again = align(qwen_edit(tools, scene, stronger, retry=1), scene, tools)
         new = max((new, again), key=lambda image: changed_area(image, scene, subject))
     # 제품 둘레 밖은 원본입니다. 다른 물건의 그림자까지 바뀌지 않게 합니다.
     near = binary_dilation(subject > 0.5, iterations=max(1, round(0.15 * max(scene.size))))
