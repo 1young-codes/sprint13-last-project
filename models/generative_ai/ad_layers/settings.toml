@@ -426,7 +426,7 @@ light or dark value across the open field. Do not cast dark shadows into this fi
 box_prompt = """Look at this commercial photograph (no text yet).
 Compose a high-craft Korean commercial poster layout tailored specifically to THIS photograph's negative space, visual weight, and intended concept direction:
 - Headline (characters unchanged, split across 1 or 2 impactful poster lines): "{headline}"
-- Product name (exact string, once): "{product}"
+- Product name (exact string in one box, optionally wrapped using product_lines): "{product}"
 - Price (exact string, once, MUST sit on ONE clean wide horizontal line): "{price}"
 Intended layout guidance: {layout}
 Typography & colour direction: {style}
@@ -460,6 +460,7 @@ Return JSON {{"items": [...]}} with one entry per line (NEVER use `\n` in `text`
 - role: "headline" | "product" | "price"
 - text: exact single-line Korean string
 - box: [x1, y1, x2, y2] normalised 0..1 bounding box
+- product_lines: for a long product name use two balanced lines instead of tiny lettering. Supply the two strings as an array in the ONE product item. Split at a word space only. Give the box height for both lines and use unboxed type or a single ribbon. Omit for one line. Keep the full name in text.
 - align: "center" | "left" | "right"
 - angle: rotation in degrees (0 for clean editorial/architectural posters; -5 to 5 when the concept is dynamic/playful)
 - color: hex colour like "#FFF9EE", "#FFE055", or "#1D1A18" with STRONG luminance contrast against its background or badge

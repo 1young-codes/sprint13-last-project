@@ -538,7 +538,18 @@ def plan_guide_boxes(ai, plate: Image.Image, concept: dict, texts: list[str], ru
     if not product_items:
         items.append(dict(fb_by_role["product"][0]))
     else:
-        product_items[0]["text"] = texts[1]
+        product = product_items[0]
+        lines = product.pop("product_lines", None)
+        if len(product_items) == 2:
+            lines = [part["text"] for part in product_items]
+        if (isinstance(lines, list) and len(lines) == 2
+                and all(isinstance(line, str) and line.strip() and len(line.splitlines()) == 1 for line in lines)
+                and " ".join(lines) == texts[1]):
+            product["product_lines"] = lines
+            boxes = [part["box"] for part in product_items]
+            product["box"] = [fn(float(box[i]) for box in boxes)
+                              for i, fn in enumerate((min, min, max, max))]
+        product["text"] = texts[1]
         for extra in product_items[1:]:
             items.remove(extra)
 
@@ -582,8 +593,14 @@ def _hex_to_rgba(value: str) -> tuple[int, int, int, int]:
 
 def _measure_styled_text(text: str, font_key: str, size: int, role: str) -> tuple[int, int, dict]:
     """가격은 숫자를 크게, '원'을 작게 맞춰 한국 상업 포스터 비례로 측정합니다."""
-    text = " ".join(text.splitlines()).strip() or " "
     main_font = load_guide_font(font_key, size)
+    if role == "product" and "\n" in text:
+        spacing = round(size * 0.18)
+        measure = ImageDraw.Draw(Image.new("L", (1, 1)))
+        left, top, right, bottom = measure.multiline_textbbox((0, 0), text, font=main_font, spacing=spacing)
+        return right - left, bottom - top, {"split": False, "main_font": main_font, "left": left,
+                                            "top": top, "spacing": spacing}
+    text = " ".join(text.splitlines()).strip() or " "
     if role == "price" and text.endswith("원") and len(text) > 1:
         num, unit = text[:-1], "원"
         unit_font = load_guide_font(font_key, max(12, round(size * 0.62)))
@@ -605,7 +622,10 @@ def _draw_styled_text(draw: ImageDraw.ImageDraw, x: int, y: int, text: str, info
                       stroke_fill: tuple[int, int, int, int] | None = None,
                       unit_fill: tuple[int, int, int, int] | None = None) -> None:
     kwargs = {"stroke_width": stroke_w, "stroke_fill": stroke_fill} if stroke_w else {}
-    if info["split"]:
+    if "spacing" in info:
+        draw.multiline_text((x - info["left"], y - info["top"]), text, font=info["main_font"],
+                            spacing=info["spacing"], align=info["align"], fill=fill, **kwargs)
+    elif info["split"]:
         draw.text((x - info["nl"], y - info["nt"]), info["num"], font=info["main_font"], fill=fill, **kwargs)
         unit_y = y + max(0, info["nh"] - info["uh"] - max(1, round(info["nh"] * 0.04)))
         draw.text((x + info["nw"] + info["gap"] - info["ul"], unit_y - info["ut"]),
@@ -644,6 +664,8 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
     for item in items:
         text = item["text"]
         role = item.get("role", "headline")
+        if role == "product" and item.get("product_lines"):
+            text = "\n".join(item["product_lines"])
         badge = (item.get("badge") or "none").strip().lower()
         x1, y1, x2, y2 = [float(v) for v in item["box"]]
         bw = max(24, int((x2 - x1) * width))
@@ -722,6 +744,7 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
             vis_right = stamp_w - extra
 
         align = (item.get("align") or "center").strip().lower()
+        info["align"] = align if align in ("left", "right", "center") else "center"
         cy = int(((y1 + y2) / 2.0) * height)
         if align == "left":
             est_px = int(round(x1 * width)) - vis_left

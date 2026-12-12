@@ -1555,3 +1555,19 @@ def test_preview_review_uses_only_small_image_without_answers():
     assert len(ai.calls[0][1]) == 1 and ai.calls[0][1][0].shape[:2] == (360, 360)
     assert all(value not in ai.requests[0] for value in TEXTS)
     assert poster_ad._review_phone(ai, final, rule)["finding"] == "error"
+
+
+def test_product_can_wrap_without_losing_copy_or_creating_duplicate_masks():
+    plate = Image.new("RGB", (480, 480), "white")
+    item = {"role": "product", "text": TEXTS[1], "box": [0.1, 0.2, 0.5, 0.7], "color": "#111111"}
+    split = ["딸기 생크림", "케이크"]
+    for lines in (split, ["딸기 생크림", "다른 상품"]):
+        ai = FakeAI({"items": [dict(item, product_lines=lines)]})
+        items = poster_ad.plan_guide_boxes(ai, plate, CONCEPT, TEXTS, load_settings()["poster"])
+        name, = [b for b in items if b["role"] == "product"]
+        assert name["text"] == TEXTS[1]
+        assert ("product_lines" in name) == (lines == split)
+        _, masks = poster_ad.render_guide_layer(plate, [name])
+        assert len(masks) == 1
+        rows = np.flatnonzero(masks[0].any(axis=1))
+        assert bool(np.ptp(rows) > 40) == (lines == split)
