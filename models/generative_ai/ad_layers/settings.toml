@@ -212,6 +212,7 @@ prompt = "Show the same scene from a very low camera angle at table height, look
 # Qwen이 글자 없는 깨끗한 실사 장면(plate)을 먼저 만든 뒤, 바탕 위에 정확한 한글 밑그림을 올려
 # 제목·제품명·가격 전체를 디자인 레터링으로 스타일링하고 투명 글자 층(text_layer)으로 합성합니다.
 [poster]
+replan = true           # 부분 수정 실패 시 상품과 문구는 고정한 채 다른 구도로 한 번 재검수
 concepts = 3            # 상품마다 디자인이 다른 시안 수
 tries = 3               # 밑그림 레터링 재시도 횟수
 max_shift_noise = 110   # (레거시 extract_text_layer용) 글자 밖 배경 차이(p92) 상한
@@ -222,6 +223,11 @@ min_headline_px_ratio = 0.004 # 배치 전 원시 추출 제목 전경 픽셀 �
 check_model = "gpt-6.1-terra"
 syllable_prompt = """Read the isolated Korean syllables individually, left to right then top to bottom.
 They are random. Do not infer words. Return JSON {"lettering":["one character per entry"]}."""
+detail_prompt = """Compare each enlarged guide (first) against the corresponding black lettering (second).
+Independently inspect the negative spaces, short bars and final consonants in every Hangul syllable.
+Name specific letters and describe the actual open or filled areas in Korean. Different stroke weight
+is fine if the same jamo are clearly present. Do not infer from spelling.
+Return JSON {"finding":"same or different or uncertain","evidence":"visible details"}."""
 stroke_prompt = """Identify this isolated Korean syllable without inferring a word. Check each horizontal
 and vertical stroke, including short bars and vowel stems. Count only actual ink.
 Return JSON {"evidence":"visible strokes","glyph":"one exact syllable or ? if unclear"}."""
@@ -229,9 +235,14 @@ plate_review_prompt = """Image 1 is the real product. Image 2 is the proposed ph
 Compare the two images directly. First inventory the actual product and included components in image 1,
 then locate them in image 2. Check identity, count of sale items, construction, material and visible
 components promised by the product name or headline. A planned scene is not evidence that an item is visible.
-Allow new lighting, backgrounds, framing and removal of incidental clutter. Do not require props for metaphors.
+Allow new lighting, backgrounds, framing and removal of incidental clutter. Distinguish the advertised
+item from an incidental table surface or serving vessel. Inspect tails, heads, handles and rims for
+distortions and impossible fused parts. Do not treat a background prop as a missing or extra product
+unless it changes the actual offer or is visually indistinguishable from an included item. Do not require props for metaphors.
 Choose ready if faithful, photo to restore a missing, altered or invented product detail, or hold if uncertain
-or the copy makes a claim unsupported by the source. Never invent an item to satisfy the copy."""
+or a depicted detail contradicts the supplied product facts. Choose photo when the new scene invents
+an object or a motif resembles an extra product, so it can be removed. Do not attempt to verify sourcing,
+brand or production methods from pixels. Never invent an item to satisfy the copy."""
 poster_review_prompt = """Image 1 is the original product, image 2 the finished Korean ad, image 3 its phone preview.
 Judge if this specific ad is publishable. Describe what draws the eye first and the visible evidence.
 Check product fidelity, whether the image supports the copy, hierarchy, typography and fit to the product.
@@ -261,17 +272,25 @@ A difference from a proposed type style alone is acceptable if the result suits 
 Choose hold for other issues or insufficient evidence.
 Only when previous_issue is supplied, image 4 is the previous version. Choose ready only if the identified
 problem is visibly fixed without sacrificing the strengths of the previous version.
-When headline_proof_pairs is supplied, the remaining images are pairs of reference lettering then rendered
+If last_image_is_detail is true, the last image is a crop of the finished poster, not a proof pair.
+Use it to inspect whether any short final consonant or stroke blends into the local background.
+Choose light_edge or dark_edge if a small part of the headline disappears in a shadow or highlight.
+When headline_proof_pairs is supplied, the next images after the phone and any previous version are pairs of reference lettering then rendered
 lettering. Compare the Korean consonants, vowels and final consonants stroke by stroke in each pair.
+At full resolution check for broken ink or unwanted marks inside strokes. If a texture makes the
+letters look cracked, chipped or dirty, choose headline and request clean unbroken solid lettering.
 Do not infer from spelling. Choose strokes for missing or changed jamo, naming the affected syllables.
 Also compare the actual letterforms to the guide. Identify visible changes in stroke construction,
-terminal geometry, proportions or word rhythm. If it still looks typeset in the same font with simple
+terminal geometry, proportions or word rhythm. If the whole title still looks typeset in the same font with simple
 recolouring, outline, thickening or stretching, choose headline and specify a concrete redraw.
 A changed typeface must still read accurately. Prioritize strokes over styling.
 Repair legibility problems before changing type style. If only title design needs repair choose headline,
 and include a typeface field choosing the best alternative for this product from nanum_brush (dry ink),
 nanum_myeongjo (serif), do_hyeon (soft cut), black_han_sans (massive blocks) or noto_serif_kr.
-Consider the full lockup including the lead-in, baseline and emphasized word. Do not demand new props,
+Consider the full lockup including lead-in, baseline, emphasized word and relationship to the scene.
+Distinguish a deliberately angular display face with its own proportions from an unchanged font.
+Describe the actual letters compared, including changes in counters and stroke joints, before deciding.
+A suggestion for one specific terminal shape is not a requirement when the redesigned forms work. Do not demand new props,
 specific arbitrary decorations or physical collisions between the product and the lettering.
 Use hold for a fundamentally broken concept or product. For multiple local issues, identify the most
 urgent repair first. Always check the whole updated design for residual issues before approval."""
@@ -317,7 +336,7 @@ Return JSON {{"concepts": [...]}} where each concept has:
 - name: short English name
 - archetype: concise English label describing the commercial poster genre/format invented for this product
 - big_idea: how the product silhouette, headline shape and sales information form one composition
-- art_direction: one concrete, unmistakable LARGE graphic gesture derived from a visible detail of THIS item. Describe its shape, material, colours, path across the image, where the actual object occludes it and how it frames a quiet colour field. Use decisive art-directed set design, cut paper, a custom screenprinted motif or shaped light. Think of a single strong image readable even without words. Never just empty studio space, a generic circle or a gradient. No references to type, lettering or extra products here.
+- art_direction: one concrete, unmistakable LARGE graphic gesture derived from a visible detail of THIS item. Describe its shape, material, colours, path across the image, where the actual object occludes it and how it frames a quiet colour field. Use decisive art-directed set design, cut paper, a custom screenprinted motif or shaped light. Think of a single strong image readable even without words. Abstract the texture or gesture. Never repeat the silhouette of the product as a motif or add a second product, even in paper. Never just empty studio space, a generic circle or a gradient. No references to type, lettering or extra products here.
 - baseline: choose arch to wrap the top of a round product, bowl to cup a curve, rise or fall for a diagonal silhouette, straight for an architectural axis. Match the actual motif.
 - letterform: short English drawing instructions for a custom Korean wordmark. Translate a specific shape from this product into the structure of the lettering, spacing, stroke endings and expressive rhythm. Describe ONLY solid black letter shapes. Never mention colours, borders, outlines, or background here.
 - emphasis_line: 1-based number of the headline line that carries the emotional hook
@@ -338,7 +357,8 @@ Use this palette sampled from the actual product for the set and graphic, overri
 Composition: {scene_layout}
 Build the set around this defining graphic element, extending behind the real product: {art_direction}
 Lighting and atmosphere: {accents}
-The graphic must be clearly visible at thumbnail size. Keep one calm field within it. No people, hands, faces, characters, writing, letters, numbers or logos anywhere."""
+Keep the gesture clearly visible alongside the actual product. Use even lighting and a consistent
+light or dark value across the open field. Do not cast dark shadows into this field. No people, hands, faces, characters, writing, letters, numbers or logos anywhere."""
 box_prompt = """Look at this commercial photograph (no text yet).
 Compose a high-craft Korean commercial poster layout tailored specifically to THIS photograph's negative space, visual weight, and intended concept direction:
 - Headline (characters unchanged, split across 1 or 2 impactful poster lines): "{headline}"
@@ -384,6 +404,7 @@ headline_block_prompt = """Redraw this Korean text as a custom hand-crafted disp
 Use the input for spelling and line order only. Design a new silhouette with distinctive stroke terminals,
 curves, counters and a strong rhythm between words, NOT defaulting to pointed chisel serifs.
 Keep every syllable and punctuation mark legible, especially short vowel bars and double consonants.
+Use completely solid strokes without any pattern, texture, dots, holes, cracks or distress inside.
 Flat printed inks on pure solid {bg_name}. No decoration outside the lettering, no added text or shadow."""
 restyle_prompt = """Refine and elevate ONLY the Korean lettering (and any 2D graphic badges if present) IN PLACE on this photograph into razor-sharp, publishable Korean commercial 2D poster typography:
 - Headline craft: {headline_style}

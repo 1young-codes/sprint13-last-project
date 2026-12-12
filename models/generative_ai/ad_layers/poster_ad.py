@@ -176,13 +176,16 @@ def _format_direction_briefs(directions: list[dict]) -> str:
 
 
 def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict, *,
-                  diversity_seed: int = 0) -> list[dict]:
+                  diversity_seed: int = 0, avoid_layout: str | None = None) -> list[dict]:
     from ..photo_retouch.interpret import parse_json
     from .creative_brief import MODEL
 
     texts = poster_texts(fields, brief["headline"])
     seed_key = f"{fields['product_name']}|{brief.get('message', '')}|{brief.get('headline', '')}|{diversity_seed}"
     directions = sample_creative_directions(max(3, rule["concepts"]), seed_key)
+    if avoid_layout:
+        directions.sort(key=lambda d: d["macro_layout"] == avoid_layout)
+        directions = [dict(d, slot=i) for i, d in enumerate(directions, 1)]
     request = rule["concept_prompt"].format(
         product=fields["product_name"],
         message=brief["message"],
@@ -326,6 +329,23 @@ def _check_lettering(ai, poster: Image.Image, texts: list[str], rule: dict) -> t
     if lettering_matches(seen, texts):
         return None, seen
     return " / ".join(seen), seen
+
+
+def _reread_typeset(ai, image, alpha, expected, rule, seen, entry, stage):
+    """서체 복구본도 판독을 생략하지 않고, 판독이 다르면 확대해 원문 없이 다시 읽습니다."""
+    bounds = alpha.getchannel("A").getbbox()
+    if not bounds or not seen:
+        return None
+    left, top, right, bottom = bounds
+    crop = image.crop((max(0, left - 8), max(0, top - 8),
+                       min(image.width, right + 8), min(image.height, bottom + 8)))
+    detail = crop.resize((crop.width * 2, crop.height * 2), Image.Resampling.LANCZOS)
+    check = {**rule, "check_prompt": rule["check_prompt"] +
+             " Inspect the zoomed lettering from scratch. Trace every corner, open side and final consonant. "
+             "Distinguish similar shapes such as ㄹ/ㅌ, ㄷ/ㅁ and short vowel bars."}
+    wrong, reread = _check_lettering(ai, detail, expected, check)
+    entry.setdefault("rereads", []).append({"stage": stage, "first": seen, "detail": reread})
+    return reread if wrong is None else None
 
 
 def wrong_lettering(ai, poster: Image.Image, texts: list[str], rule: dict) -> str | None:
@@ -988,15 +1008,34 @@ def _product_palette(photo, subject):
 def _palette_ink(palette, target, background):
     """요청색과 가까우면서 실제 획 밑의 밝기 변화에도 잘 보이는 상품색을 고릅니다."""
     desired = np.array(_hex_to_rgba(target)[:3])
-    low, high = np.percentile(background, [10, 90])
+    low, high = np.percentile(background, [5, 95])
 
     def preference(color):
         luma = _hex_luma(color)
-        gap = max(low - luma, luma - high, 0)
+        gap = max(low - luma, luma - high)
         distance = np.linalg.norm(desired - _hex_to_rgba(color)[:3])
-        return min(gap, 145) - 0.27 * distance
+        return min(gap, 150) - 0.12 * distance
 
     return max(palette.values(), key=preference)
+
+
+def _round_terminals(title):
+    """굵은 각진 글자의 바깥 모서리를 둥글게 다듬되 가는 획과 속공간은 보존합니다."""
+    from scipy.ndimage import distance_transform_edt, gaussian_filter, maximum_filter
+
+    gray = np.asarray(title.convert("L"), dtype=np.float32)
+    distance = distance_transform_edt(gray < 128)
+    if not distance.any():
+        return title
+    sigma = min(5, np.percentile(distance[distance > 0], 90) * 0.42)
+    # 경계만 부드럽게 다듬습니다. 가는 획은 원래 먹의 중심을 유지합니다.
+    smooth = gaussian_filter(gray, sigma)
+    softened = np.clip((smooth - 128) * max(1, sigma * 1.8) + 128, 0, 255)
+    wide = maximum_filter(distance, size=2 * round(sigma * 2.5) + 1) >= sigma
+    keep = gaussian_filter((~wide).astype(np.float32), sigma)
+    result = keep * gray + (1 - keep) * softened
+    # 자모 사이와 속공간으로 먹이 번지지 않도록 원래 획의 안쪽만 다듬습니다.
+    return Image.fromarray(np.maximum(gray, np.rint(result)).astype(np.uint8)).convert("RGB")
 
 
 def _shape_wordmark(image, rhythm):
@@ -1043,6 +1082,56 @@ def _ink_headline(layer, plate, boxes, palette):
         inks.append(color)
     result.putalpha(alpha)
     return result, inks
+
+
+def _balance_ink(plate, layer, info):
+    """배경에 묻히는 획에 맞춰 원래 위치 근처의 배치안을 탐색합니다. 게시 판정은 완성본에서 합니다."""
+    if info.get("depth_behind_applied") or not info.get("placed_xyxy"):
+        return layer, info
+    x1, y1, x2, y2 = info["placed_xyxy"]
+    crop = layer.crop((x1, y1, x2, y2))
+    bg = np.asarray(plate.convert("L"), dtype=np.float32)
+    y, x = np.nonzero(np.asarray(crop.getchannel("A")) > 160)
+    if not y.size:
+        return layer, info
+    x, y = x[::3], y[::3]
+    ink = np.asarray(crop.convert("L"), dtype=np.float32)[y, x]
+    best = None
+    for scale in (1, 0.94, 0.88):
+        w, h = round(crop.width * scale), round(crop.height * scale)
+        left = x1 + round((crop.width - w) / 2)
+        sx, sy = (x * scale).astype(int).clip(0, w-1), (y * scale).astype(int).clip(0, h-1)
+        for step in (0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5):
+            top = y1 + round(plate.height * step / 80)
+            if step and not plate.height * 0.025 <= top <= plate.height * 0.975 - h:
+                continue
+            gap = np.abs(bg[top + sy, left + sx] - ink)
+            # 작은 받침이 사라져도 전체 평균은 높을 수 있습니다.
+            score = np.minimum(np.percentile(gap, [1, 10]), 125).mean() - abs(step)*3 - (1-scale)*105
+            if best is None or score > best[0]:
+                best = score, left, top, w, h, scale, step
+    _, left, top, w, h, scale, step = best
+    if scale == 1 and not step:
+        return layer, info
+    result = Image.new("RGBA", layer.size)
+    result.alpha_composite(crop.resize((w, h), Image.Resampling.LANCZOS), (left, top))
+    return result, {**info, "before_ink_adjustment": [x1, y1, x2, y2],
+                    "placed_xyxy": [left, top, left + w, top + h]}
+
+
+def _reading_detail(plate, final, layer):
+    """전체 검수와 함께 볼 획 주변을 찾습니다. 대비 값은 확대 위치를 고르는 데만 씁니다."""
+    from scipy.ndimage import uniform_filter
+
+    delta = np.abs(np.asarray(final.convert("L"), dtype=np.float32) - np.asarray(plate.convert("L")))
+    weight = np.asarray(layer.getchannel("A")) > 180
+    side = max(1, round(min(plate.size) * 0.08))
+    weak = uniform_filter(np.maximum(100 - delta, 0) * weight, side)
+    y, x = np.unravel_index(weak.argmax(), weak.shape)
+    width, height = min(plate.width, 5 * side), min(plate.height, 3 * side)
+    left = min(plate.width - width, max(0, x - width // 2))
+    top = min(plate.height - height, max(0, y - height // 2))
+    return final.crop((left, top, left + width, top + height)).resize((width*2, height*2), Image.Resampling.LANCZOS)
 
 
 def _ink_support(plate, boxes, palette):
@@ -1731,7 +1820,7 @@ def _outline_headline(headline, color):
     return Image.alpha_composite(edge, headline)
 
 
-def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=None, issue=None, proof=None):
+def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=None, issue=None, proof=None, detail=None, closeup=None):
     """사진과 완성본의 검수 기준을 분리하고, 근거가 없는 응답은 보류합니다."""
     from ..photo_retouch.interpret import parse_json
 
@@ -1743,6 +1832,8 @@ def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=Non
 
         choices = ("ready", "hold", "headline", "strokes", *HEADLINE_EDGES, *SUPPORT_REPAIRS)
         facts.update(price=texts[2], intent=concept.get("big_idea"))
+        if detail:
+            facts["enlarged_lettering_observation"] = detail
         images.append(phone_preview([image]))
         if previous is not None:
             images.append(previous)
@@ -1751,6 +1842,9 @@ def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=Non
             for reference, rendered in proof:
                 images.extend((reference, rendered))
             facts["headline_proof_pairs"] = len(proof)
+        if closeup is not None:
+            images.append(closeup)
+            facts["last_image_is_detail"] = True
     prompt = rule[f"{stage}_review_prompt"] + "\n" + rule["review_output"] + json.dumps(facts, ensure_ascii=False)
     try:
         review = parse_json(ai.ask(f"{stage}_review", [to_float(im) for im in images],
@@ -1765,6 +1859,29 @@ def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=Non
     except ValueError:
         pass
     return {"finding": "error", "observation": "시각 검수 응답을 확인하지 못했습니다"}
+
+
+def _confirm_stroke_issue(ai, review, proof, rule):
+    """서체 복구 후 지적된 획을 확대해 독립적으로 검증합니다. 불확실하면 보류합니다."""
+    from ..photo_retouch.interpret import parse_json
+
+    images = []
+    for reference, rendered in proof:
+        for image in (reference, rendered):
+            # 검정 잉크를 쓰는 상품 배색 경로에서만 사용합니다.
+            mask = image.convert("L").point(lambda value: 255 if value < 128 else 0)
+            box = mask.getbbox()
+            if box is None:
+                return None
+            crop = ImageOps.expand(image.crop(box), border=12, fill="white")
+            images.append(to_float(crop.resize((crop.width * 2, crop.height * 2), Image.Resampling.LANCZOS)))
+    try:
+        result = parse_json(ai.ask("poster_detail", images, rule["detail_prompt"], model=rule["check_model"]))
+    except ValueError:
+        return None
+    if result.get("finding") != "same" or not str(result.get("evidence") or "").strip():
+        return None
+    return {"initial": review, "detail": result["evidence"]}
 
 
 def _repair_request(review):
@@ -1815,7 +1932,15 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
         entry["review"] = review
         if review["finding"] != "photo":
             break
-        prompt = base_prompt + _repair_request(review)
+        # 지적한 소품을 다시 넣으라는 상충 지시가 남지 않도록 연출도 교체합니다.
+        revised = {**concept,
+                   "art_direction": ("A broad abstract paper sweep with a tapered edge following the product. "
+                                     "Keep the open area evenly lit with a single light or dark tone."),
+                   "accents": "Preserve the existing physical arrangement. No new props."}
+        if attempt:
+            revised.update(backdrop="Preserve the original vessels. Use broad consistent studio lighting.",
+                           scene_layout="Keep all original items as one group, framed with space around it.")
+        prompt = plate_request(revised, rule) + _repair_request(review)
     return plate, attempts
 
 
@@ -2107,6 +2232,61 @@ def _position_headline_with_subject(placed_headline: Image.Image, placement_info
 
 def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], size: tuple[int, int], settings: dict,
                 folder: Path, *, mask_model=None) -> bool:
+    """한 구도에서 부분 수정이 실패하면 원본과 판매 정보를 고정하고 다른 구도를 한 번 검수합니다."""
+    if _render_concept(model, ai, photo, concept, texts, size, settings, folder, mask_model=mask_model):
+        return True
+    axes = concept.get("creative_axes") or {}
+    layout = axes.get("macro_layout")
+    rule = settings["poster"]
+    if not layout or not rule.get("replan", False):
+        return False
+    record = json.loads((folder / "poster.json").read_text(encoding="utf-8"))
+    if not record["product_verified"] or not record["attempts"]:
+        return False
+    last = record["attempts"][-1]
+    review = last.get("review", {})
+    if review.get("finding") == "error" or last.get("reason") == "(판독 응답 오류)":
+        return False
+    reason = review.get("fix") or last.get("reason")
+    if not reason:
+        return False
+    brief = {"headline": texts[0], "message": (
+        f"Design for this same offer. The previous {layout} failed. Use a fresh visual idea. "
+        f"Problem to resolve: {reason}. Keep: {review.get('keep', 'the real product')}. "
+        "Give each selling detail its own readable field. Make the framing, graphic and lettering interlock.")}
+    fields = {"product_name": texts[1], "price_krw": int(texts[2].replace(",", "").removesuffix("원"))}
+    generation = {**settings["generation"], "seed": settings["generation"]["seed"] + rule["tries"]}
+    try:
+        alternative = plan_concepts(ai, photo, fields, brief, {**rule, "concepts": 1},
+                                    diversity_seed=generation["seed"], avoid_layout=layout)[0]
+    except ValueError:
+        return False
+    # 이전 검수의 증거는 그대로 보관하고, 통과 판정은 새 시안에서 처음부터 다시 받습니다.
+    archive = folder / "rejected"
+    number = 1
+    while archive.exists():
+        number += 1
+        archive = folder / f"rejected-{number}"
+    archive.mkdir()
+    artifacts = ["plate.png", "subject_mask.png", "failed_ad.png", "text_layer.png", "guide.png", "poster.json"]
+    artifacts.extend(group["guide_file"] for group in record.get("split_polarity_groups", []))
+    for attempt in record["attempts"]:
+        artifacts.extend(attempt.get("raw_files", []))
+        for step in (attempt, attempt.get("before_edge", {}), attempt.get("before_support", {})):
+            if step.get("candidate_file"):
+                artifacts.append(step["candidate_file"])
+    for name in artifacts:
+        path = folder / name
+        if path.is_file():
+            path.replace(archive / name)
+    alternative["previous_layout"] = layout
+    alternative["revision_reason"] = reason
+    return _render_concept(model, ai, photo, alternative, texts, size, {**settings, "generation": generation},
+                           folder, mask_model=mask_model)
+
+
+def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[str], size: tuple[int, int], settings: dict,
+                folder: Path, *, mask_model=None) -> bool:
     rule, generation = settings["poster"], settings["generation"]
     base_seed, steps = generation["seed"], generation["steps"]
     misreads: list[str] = []
@@ -2232,7 +2412,23 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
                     lead["_line_scale"] = 0.72
             title = render_headline_blueprint(lines, size, black, target_aspect=_aspect_for(lines),
                                               blueprint_font=repair_font)[0]
-            return _shape_wordmark(title, concept.get("baseline", "arch")) if palette else title
+            if palette and repair_font in ("black_han_sans", "do_hyeon"):
+                title = _round_terminals(title)
+                if repair_font == "black_han_sans":
+                    # 매우 굵은 서체는 가는 도입부를 제외하고 외곽을 한 단계 덜어 냅니다.
+                    gray = title.convert("L")
+                    rows = np.flatnonzero((np.asarray(gray) < 128).any(axis=1))
+                    if rows.size:
+                        top, end = int(rows[0]), int(rows[-1]) + 1
+                        if len(lines) == 2 and focus in (1, 2):
+                            mid = (top + end) // 2
+                            if focus == 1:
+                                end = mid
+                            else:
+                                top = mid
+                        area = (0, top, title.width, end)
+                        title.paste(title.crop(area).filter(ImageFilter.MaxFilter(3)), area)
+            return _shape_wordmark(title, concept.get("baseline", "straight")) if palette else title
         return model.edit(guide, prompt + headline_feedback, used_seed, steps, size=size).resize(size)
 
     for attempt in range(rule["tries"]):
@@ -2289,6 +2485,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         if palette:
             placed_headline, inks = _ink_headline(placed_headline, plate, headline_boxes, palette)
             placement_info["inks"] = inks
+            placed_headline, placement_info = _balance_ink(plate, placed_headline, placement_info)
         # 실제 배치된 제목 픽셀과 바로 뒤 plate 픽셀 간의 실측 밝기 대비 기록
         if not placement_info.get("empty"):
             hl_a = np.asarray(placed_headline.getchannel("A"), dtype=np.uint8) > 128
@@ -2365,6 +2562,10 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         raw_ocr_seen_all: list[str] = []
         for spec, (expected_texts, ocr_img, alpha) in zip(group_specs, raw_for_ocr):
             gw, gseen = _check_lettering(ai, ocr_img, expected_texts, rule)
+            if gw and repair_font:
+                verified = _reread_typeset(ai, ocr_img, alpha, expected_texts, rule, gseen, entry, "headline")
+                if verified:
+                    gw, gseen = None, verified
             if gw is None and not repair_font:
                 gw = _check_strokes(ai, alpha, [line["text"] for line in spec[1]], rule)
             if gseen:
@@ -2391,6 +2592,10 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
                 final_rule = {**rule, "check_prompt": rule["check_prompt"] +
                               " Ignore the decorative graphic divider rule/accent bar beside or under the product name."}
             wrong, ocr_seen = _check_lettering(ai, final, texts, final_rule)
+            if wrong and repair_font and ocr_seen and not _misread_support(ocr_seen, texts):
+                verified = _reread_typeset(ai, final, text_layer, texts, final_rule, ocr_seen, entry, "poster")
+                if verified:
+                    wrong, ocr_seen = None, verified
             entry.update(candidate_file=cand_name, ocr_checked=True, ocr_lettering=ocr_seen,
                          ocr_ok=wrong is None, support_boxes=adj_support_boxes,
                          support_overlap_unresolved=last_overlap_unresolved)
@@ -2408,8 +2613,17 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
                 proof = [
                     (spec[2], rendered) for spec, (_, rendered, _) in zip(group_specs, raw_for_ocr)
                 ]
+                closeup = _reading_detail(plate, final, placed_headline) if palette else None
                 review = review_visual(ai, photo, final, concept, texts, rule, stage="poster",
-                                       previous=previous, issue=issue, proof=proof)
+                                       previous=previous, issue=issue, proof=proof, closeup=closeup)
+                if review["finding"] == "strokes" and palette and repair_font:
+                    detail = _confirm_stroke_issue(ai, review, proof, rule)
+                    if detail:
+                        entry["stroke_dispute"] = detail
+                        # 확대 대조가 일치하더라도 완성본의 가독성·연출은 다시 검수합니다.
+                        review = review_visual(ai, photo, final, concept, texts, rule, stage="poster",
+                                               previous=previous, issue=issue, proof=proof, closeup=closeup,
+                                               detail=detail["detail"])
             entry["review"] = review
             if review["finding"] == "ready":
                 entry["status"] = "ok"

@@ -1270,3 +1270,74 @@ def test_wordmark_follows_arch_without_clipping_or_thinning_stems():
     bent = np.asarray(poster_ad._shape_wordmark(src, "arch").convert("L")) < 128
     assert np.flatnonzero(bent[:, 80])[0] < np.flatnonzero(bent[:, 20])[0]
     assert np.all(bent[:, 20:141].sum(axis=0) == 41)
+
+
+def test_display_rounding_preserves_independent_thin_strokes():
+    image = Image.new("RGB", (100, 100), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((20, 20, 80, 40), fill="black")
+    draw.rectangle((20, 60, 80, 61), fill="black")
+    result = np.asarray(poster_ad._round_terminals(image).convert("L"))
+    assert (result >= np.asarray(image.convert("L"))).all()
+    assert result[20, 20] > 128 and result[20, 50] < 128
+    assert (result[60:62, 20:81] < 128).all()
+    assert (result[41:60] > 128).all()
+
+
+def test_blind_reread_needs_an_exact_independent_transcription():
+    image = Image.new("RGBA", (120, 48), "white")
+    entry = {}
+    rule = load_settings()["poster"]
+    for response, result in [(["결들인"], None), (["곁들인"], ["곁들인"])]:
+        ai = FakeAI({"lettering": response})
+        assert poster_ad._reread_typeset(ai, image, image, ["곁들인"], rule, ["결들인"],
+                                         entry, "headline") == result
+        assert "곁들인" not in ai.requests[-1]
+        assert ai.calls[-1][1][0].shape[:2] == (96, 240)
+    assert len(entry["rereads"]) == 2
+
+
+def test_stroke_dispute_does_not_accept_uncertainty_or_expose_prior_finding():
+    raw = Image.new("RGB", (60, 60), "white")
+    ImageDraw.Draw(raw).rectangle((5, 5, 55, 55), outline="black", width=5)
+    finding = {"finding": "strokes", "observation": "받침이 막힘"}
+    for value in ("same", "different", "uncertain"):
+        ai = FakeAI({"finding": value, "evidence": "가운데가 열림"})
+        result = poster_ad._confirm_stroke_issue(ai, finding, [(raw, raw)], load_settings()["poster"])
+        assert bool(result) == (value == "same")
+        assert finding["observation"] not in ai.requests[0]
+        assert len(ai.calls[0][1]) == 2
+
+
+def test_ink_adjustment_protects_a_small_dark_final_consonant():
+    plate = Image.new("RGB", (400, 400), "white")
+    plate.paste("black", (180, 105, 220, 400))
+    layer = Image.new("RGBA", plate.size)
+    layer.paste("black", (60, 50, 340, 97))
+    layer.paste("black", (180, 102, 220, 110))
+    adjusted, info = poster_ad._balance_ink(plate, layer, {"placed_xyxy": [60, 50, 340, 110]})
+    assert adjusted.getbbox()[3] <= 105
+    assert info["before_ink_adjustment"] == [60, 50, 340, 110]
+    original, _ = poster_ad._balance_ink(Image.new("RGB", plate.size, "white"), layer, info)
+    assert original is layer
+
+
+def test_replan_changes_layout_once_preserving_copy_and_failed_evidence(tmp_path, monkeypatch):
+    old = "minimal_gallery_card"
+    concept = {**CONCEPT, "creative_axes": {"macro_layout": old}}
+    calls = []
+    def render(model, ai, photo, direction, texts, size, settings, folder, **kwargs):
+        calls.append((direction["creative_axes"]["macro_layout"], texts))
+        data = {"product_verified": True, "attempts": [{"review": {"finding": "product", "fix": "move label"}}]}
+        (folder / "poster.json").write_text(json.dumps(data), encoding="utf8")
+        (folder / "failed_ad.png").write_bytes(str(len(calls)).encode())
+        return False
+
+    ai = FakeAI({"concepts": [CONCEPT]})
+    monkeypatch.setattr(poster_ad, "_render_concept", render)
+    assert not poster_ad.make_poster(None, ai, Image.new("RGB", (64, 64)), concept, TEXTS,
+                                     (64, 64), load_settings(), tmp_path)
+    assert calls[0] == (old, TEXTS) and calls[1][0] != old and calls[1][1] == TEXTS
+    assert len(calls) == 2 and "move label" in ai.requests[0]
+    assert (tmp_path / "rejected" / "failed_ad.png").read_bytes() == b"1"
+    assert (tmp_path / "failed_ad.png").read_bytes() == b"2"
