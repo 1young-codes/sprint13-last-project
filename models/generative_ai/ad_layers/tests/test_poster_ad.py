@@ -1470,3 +1470,60 @@ def test_copy_review_precedes_layout_and_respects_owner_copy(monkeypatch):
     assert len(ai.calls) == 1 and len(ai.calls[0][1]) == 1
     with pytest.raises(ValueError):
         poster_ad.plan_poster_copy(FakeAI({"headline": "글" * 30}), photo, FIELDS, *args)
+
+
+@pytest.mark.parametrize("finding, count", [("photo", 2), ("ground", 2), ("hold", 1), ("error", 1)])
+def test_plate_replan_requires_actionable_feedback_and_checks_original_again(tmp_path, monkeypatch, finding, count):
+    original = Image.new("RGB", (12, 12))
+    old = "asymmetric_split_editorial"
+    concept = {**CONCEPT, "creative_axes": {"macro_layout": old}}
+    layouts = []
+
+    def render(model, ai, photo, planned, texts, size, settings, folder, **kwargs):
+        assert photo is original and texts == TEXTS
+        layouts.append(planned["creative_axes"]["macro_layout"])
+        review = {"finding": finding, "fix": "retain edges"}
+        data = {"product_verified": False, "plate_attempts": [{"review": review}], "attempts": []}
+        (folder / "poster.json").write_text(json.dumps(data), encoding="utf8")
+        return False
+
+    monkeypatch.setattr(poster_ad, "_render_concept", render)
+    ai = FakeAI({"concepts": [CONCEPT]})
+    assert not poster_ad.make_poster(None, ai, original, concept, TEXTS, original.size, load_settings(), tmp_path)
+    assert len(set(layouts)) == len(layouts) == count
+    assert (tmp_path / "rejected" / "poster.json").is_file() == (count == 2)
+
+
+def test_single_typeset_dispute_needs_blind_proof_of_actual_strokes():
+    title = Image.new("RGB", (240, 110), "white")
+    draw = ImageDraw.Draw(title)
+    for x in (40, 100, 160):
+        draw.rectangle((x, 20, x + 44, 84), fill="black")
+    shifts = []
+    raw = poster_ad._shape_wordmark(title, "rise", shifts=shifts)
+    alpha, _ = poster_ad.extract_headline_bw(raw, False)
+    rule = load_settings()["poster"]
+    for seen, glyph, accept in [("다라다", "나", True), ("다라다", "라", False), ("가라다", "나", False)]:
+        ai = FakeAI({"glyph": glyph})
+        entry = {"rereads": [{"detail": [seen]}]}
+        assert poster_ad._verify_typeset_glyph(ai, alpha, ["다나다"], [seen], rule, entry, shifts) == accept
+        if ai.calls:
+            assert "다나다" not in ai.requests[-1] and "다라다" not in ai.requests[-1]
+            assert ai.calls[0][1][0].shape[:2] == (176, 176)
+
+
+def test_final_title_closeup_preserves_other_readings():
+    final = Image.new("RGB", (320, 320))
+    layer = Image.new("RGBA", final.size)
+    ImageDraw.Draw(layer).rectangle((20, 90, 240, 130), fill="black")
+    texts = ["오늘 한 잔", "신메뉴", "4,000원"]
+    rule = load_settings()["poster"]
+    for seen, expected in [(["4,000원", "오들", "한 잔", "신메뉴"], True),
+                           (["4,100원", "오들 한 잔", "신메뉴"], False),
+                           (["오들 한 잔", "신메뉴", "4,000원", "X"], False)]:
+        ai = FakeAI({"lettering": ["오늘 한 잔"]})
+        out = poster_ad._verify_title_reading(ai, final, layer, texts, seen, rule, {})
+        assert bool(out) == expected
+        if out:
+            assert poster_ad.lettering_matches(out, texts)
+            assert "오늘" not in ai.requests[0] and ai.calls[0][1][0].shape[0] < final.height

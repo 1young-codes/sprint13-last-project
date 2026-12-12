@@ -294,6 +294,12 @@ by the design and the way the type sits in the image? Describe this visible rela
 a gradient, a price sticker or empty space alone do not establish it. If the result reads as a stock photo
 with independent text strips that could be pasted onto an unrelated photo, choose hold. A quiet design
 can excel through a precise contour, alignment, scale contrast or light/shadow relationship.
+At phone size, examine where each text group ends relative to the product. Check the negative space
+as a whole. Does the eye move from the message into the object, or do multiple stacked labels crowd
+a small object while usable space sits idle? Distinguish confident overlap from an accidental tangent
+that makes a badge appear attached to the merchandise. For a cramped group, name the two touching
+elements and choose product, price or support to rebalance it. In these three cases only the requested
+text or tag can move. Keep all physical objects, the title and all other lettering fixed in the correction.
 Do not infer that a neutral photograph requires a restrained tone. A direct menu or price promotion
 is valid when consistent with the copy. If only a badge or price distracts, request a local repair.
 Judge colour harmony as a system. Identify the product pigment echoed in the typography. Check
@@ -413,6 +419,10 @@ Typography & colour direction: {style}
 
 GENERAL COMMERCIAL LAYOUT PRINCIPLES:
 1. Trace the actual graphic gesture, shadow or silhouette visible in this image. Align the title to that shape, so removing the product would leave an incomplete composition. Let the price and product name share a visual axis with the hero or title. Avoid isolated badges stuck in empty corners. FOLLOW THE CONCEPT & PHOTOGRAPH ORGANICALLY: Do NOT force one fixed template! Use centered full-width masthead, flush-left or flush-right 50/50 split editorial, dynamic tilted pop, or split top/bottom balance according to where this photograph naturally breathes and what the concept specifies.
+Look at the available space around the actual product. Balance the visual weight of headline,
+product and offer together. When a vertical stack crowds a tip, rim or edge, make use of the space
+beside it. Give a tag a deliberate relationship to the subject, with room to breathe or an intentional
+overlap. Avoid an accidental tangent. If only one or two details need repair, leave all other text fixed.
 2. COMMANDING POSTER HEADLINE SCALE (NEVER TINY OR CRAMPED):
    - Give the headline genuine magazine/billboard presence! For a 2-line headline, allocate a GENEROUS combined vertical height of **0.24..0.34** of the canvas (e.g. `y1=0.06..y2=0.32`, NOT a shallow `0.14` strip that crushes glyph height!) and wide horizontal span (**0.70..0.90** for top/bottom centered mastheads, or **0.46..0.58** for side split columns). For a 1-line headline, allocate **0.13..0.20** vertical height and **0.72..0.90** width.
    - Keep every box over calm high-contrast pixels and NEVER overlap two text boxes. (If the concept specifically uses `magazine_cover_depth`, the headline may span wide across the upper canvas slightly behind the topmost tip of the hero product while keeping all characters clearly visible.)

@@ -295,6 +295,15 @@ def lettering_matches(seen: list[str], texts: list[str]) -> bool:
     return any(joined == "".join(order) for order in permutations(targets))
 
 
+def _shuffle_glyphs(items):
+    return items[1::2][::-1] + items[::2]
+
+
+def _grid_glyph(grid, index):
+    x, y = (index % 5) * 176, (index // 5) * 176
+    return grid.crop((x, y, x + 176, y + 176))
+
+
 def _isolated_letters(alpha, lines):
     """한글만 있는 행에서 획 사이를 자르지 않고 음절 순서를 섞어 문맥을 숨깁니다."""
     ink = np.asarray(alpha.getchannel("A")) > 127
@@ -333,7 +342,7 @@ def _isolated_letters(alpha, lines):
                 glyphs.append((char, alpha.crop((left, top, right, bottom))))
     if len(glyphs) < 2:
         return None
-    glyphs = glyphs[1::2][::-1] + glyphs[::2]
+    glyphs = _shuffle_glyphs(glyphs)
     cols = min(len(glyphs), 5)
     grid = Image.new("RGB", (cols * 176, ((len(glyphs) + cols - 1) // cols) * 176), "white")
     for i, (_, glyph) in enumerate(glyphs):
@@ -361,8 +370,7 @@ def _check_strokes(ai, alpha, lines, rule):
     for i, (target, actual) in enumerate(zip(expected, reading)):
         if actual == target:
             continue
-        x, y = (i % 5) * 176, (i // 5) * 176
-        crop = grid.crop((x, y, x + 176, y + 176))
+        crop = _grid_glyph(grid, i)
         result = parse_json(ai.ask("poster_glyph", [to_float(crop)], rule["stroke_prompt"], model=rule["check_model"]))
         if result.get("glyph") != target:
             return f"음절 대조: {target} → {actual}"
@@ -393,6 +401,39 @@ def _reread_typeset(ai, image, alpha, expected, rule, seen, entry, stage):
     wrong, reread = _check_lettering(ai, detail, expected, check)
     entry.setdefault("rereads", []).append({"stage": stage, "first": seen, "detail": reread})
     return reread if wrong is None else None
+
+
+def _verify_typeset_glyph(ai, alpha, lines, seen, rule, entry, shifts):
+    """서체 조판본에서 한 음절만 다르게 읽힌 경우 문맥을 가리고 그 획을 독립 판독합니다."""
+    from ..photo_retouch.interpret import parse_json
+
+    expected = squeeze("".join(lines))
+    reading = squeeze("".join(seen or []))
+    enlarged = squeeze("".join(entry["rereads"][-1]["detail"] or []))
+    if len(reading) != len(expected) or enlarged != reading or not re.fullmatch("[가-힣]+", expected):
+        return False
+    differences = [i for i, (a, b) in enumerate(zip(reading, expected)) if a != b]
+    if len(differences) != 1:
+        return False
+    if shifts:
+        # 획을 새로 그리지 않고 조판 때 기록한 열별 이동만 되돌립니다.
+        rows = np.arange(alpha.height)[:, None] + np.rint(shifts[-1]).astype(int)
+        alpha = Image.fromarray(np.asarray(alpha)[rows.clip(0, alpha.height - 1), np.arange(alpha.width)])
+    proof = _isolated_letters(alpha, lines)
+    if proof is None or len(proof[1]) != len(expected):
+        return False
+    grid, shuffled = proof
+    order = list(range(len(expected)))
+    index = _shuffle_glyphs(order).index(differences[0])
+    crop = _grid_glyph(grid, index)
+    try:
+        result = parse_json(ai.ask("poster_glyph", [to_float(crop)], rule["stroke_prompt"], model=rule["check_model"]))
+    except ValueError:
+        return False
+    if not isinstance(result, dict):
+        return False
+    entry["isolated_reading"] = {"position": differences[0], "glyph": result.get("glyph")}
+    return result.get("glyph") == shuffled[index]
 
 
 def wrong_lettering(ai, poster: Image.Image, texts: list[str], rule: dict) -> str | None:
@@ -1099,7 +1140,7 @@ def _round_terminals(title):
     return Image.fromarray(np.maximum(gray, np.rint(result)).astype(np.uint8)).convert("RGB")
 
 
-def _shape_wordmark(image, rhythm):
+def _shape_wordmark(image, rhythm, *, shifts=None):
     """한글의 획 두께를 유지하면서 상품을 따라 제목의 기준선을 휩니다."""
     if rhythm not in ("arch", "bowl", "rise", "fall"):
         return image
@@ -1113,6 +1154,8 @@ def _shape_wordmark(image, rhythm):
     bend = 4 * (x - 0.5) ** 2 - 0.5 if rhythm in ("arch", "bowl") else x - 0.5
     height = min(np.ptp(xs) * 0.09, np.ptp(ys) * 0.24, ys.min(), image.height - 1 - ys.max())
     offset = bend * height * (1 if rhythm in ("arch", "fall") else -1)
+    if shifts is not None:
+        shifts.append(offset)
     yy, xx = np.indices(ink.shape, dtype=np.float32)
     yy -= offset
     warped = map_coordinates(ink, [yy, xx], order=1, cval=255)
@@ -2038,6 +2081,28 @@ def _misread_support(seen, texts):
     return "price" if price not in reading else None
 
 
+def _verify_title_reading(ai, final, layer, texts, seen, rule, entry):
+    """상품명과 가격이 정확하고 제목 한 글자만 다를 때 최종 합성 영역만 독립 판독합니다."""
+    reading = squeeze("".join(seen))
+    headline, product, price = map(squeeze, texts)
+    for order in permutations(range(3)):
+        parts = [headline, product, price]
+        target = "".join(parts[i] for i in order)
+        if len(target) != len(reading):
+            continue
+        start = sum(len(parts[i]) for i in order[:order.index(0)])
+        end = start + len(headline)
+        if reading[:start] != target[:start] or reading[end:] != target[end:]:
+            continue
+        if sum(a != b for a, b in zip(target, reading)) != 1:
+            continue
+        verified = _reread_typeset(ai, final, layer, [texts[0]], rule, seen, entry, "placed_headline")
+        if verified:
+            return [reading[:start], *verified, reading[end:]]
+        break
+    return None
+
+
 def _verify_support_reading(ai, final, texts, seen, rule, entry, boxes, masks):
     """제목과 다른 항목이 정확하면 오독된 보조 문구의 실제 출력 영역만 다시 읽습니다."""
     role = _misread_support(seen, texts)
@@ -2104,7 +2169,8 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
         if attempt:
             revised.update(backdrop="Preserve the original vessels. Use broad consistent studio lighting.",
                            scene_layout="Keep all original items as one group, framed with space around it.")
-        prompt = plate_request(revised, rule) + _repair_request(review)
+        concept.update(revised)
+        prompt = plate_request(concept, rule) + _repair_request(review)
     return plate, attempts
 
 
@@ -2405,9 +2471,15 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     if not layout or not rule.get("replan", False):
         return False
     record = json.loads((folder / "poster.json").read_text(encoding="utf-8"))
-    if not record["product_verified"] or not record["attempts"]:
+    if record["product_verified"] and record["attempts"]:
+        last = record["attempts"][-1]
+    elif record.get("plate_attempts"):
+        # 촬영 구도와 상품 보존이 충돌하면 원본에서 다른 구도를 새로 검증합니다.
+        last = record["plate_attempts"][-1]
+        if last.get("review", {}).get("finding") not in ("photo", "ground"):
+            return False
+    else:
         return False
-    last = record["attempts"][-1]
     review = last.get("review", {})
     if review.get("finding") == "error" or last.get("reason") == "(판독 응답 오류)":
         return False
@@ -2421,7 +2493,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     fields = {"product_name": texts[1], "price_krw": int(texts[2].replace(",", "").removesuffix("원"))}
     generation = {**settings["generation"], "seed": settings["generation"]["seed"] + rule["tries"]}
     previous = None
-    if review.get("finding") == "ground" and record.get("concept", {}).get("product_palette"):
+    if record["product_verified"] and review.get("finding") == "ground" and record.get("concept", {}).get("product_palette"):
         # 배경 문제만 지적되면 구도와 서체를 다시 추첨하지 않습니다.
         alternative = record["concept"]
         with Image.open(folder / "failed_ad.png") as rejected:
@@ -2469,6 +2541,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
     if palette:
         concept = _plan_ground(ai, photo, {**concept, "product_palette": palette}, palette, rule,
                                previous=previous, feedback=issue)
+    concept = dict(concept)
     plate, plate_attempts = make_plate(model, ai, photo, concept, size, settings, texts)
     last_plate = plate_attempts[-1]
     plate_meta = {
@@ -2589,6 +2662,8 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
         layer, masks = render_guide_layer(plate, items)
         return items, layer, masks
 
+    title_shifts = []
+
     def draw_title(guide, prompt, lines, black):
         if repair_font:
             if palette:
@@ -2610,7 +2685,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                         top, end = bounds[focus - 1]
                     area = (0, top, title.width, end)
                     title.paste(title.crop(area).filter(ImageFilter.MaxFilter(3)), area)
-            return _shape_wordmark(title, concept.get("baseline", "straight")) if palette else title
+            return _shape_wordmark(title, concept.get("baseline", "straight"), shifts=title_shifts) if palette else title
         return model.edit(guide, prompt + headline_feedback, used_seed, steps, size=size).resize(size)
 
     for attempt in range(rule["tries"] + 1):
@@ -2621,6 +2696,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
             repair_font = (DISPLAY_FONTS.get(axes.get("type_voice"), "pretendard_bold")
                            if not repair_font else "noto_sans_kr")
         used_seed = base_seed + attempt
+        title_shifts.clear()
         raw_name = f"raw_s{used_seed}.png"
         if not split_polarity:
             attempt_raw_files = [raw_name]
@@ -2751,6 +2827,9 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 verified = _reread_typeset(ai, ocr_img, alpha, expected_texts, rule, gseen, entry, "headline")
                 if verified:
                     gw, gseen = None, verified
+                elif palette and gseen and entry.get("rereads") and _verify_typeset_glyph(
+                        ai, alpha, [line["text"] for line in spec[1]], gseen, rule, entry, title_shifts):
+                    gw = None
             if gw is None and not repair_font:
                 gw = _check_strokes(ai, alpha, [line["text"] for line in spec[1]], rule)
             if gseen:
@@ -2783,7 +2862,10 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 if verified:
                     wrong, ocr_seen = None, verified
             elif wrong and repair_font and ocr_seen and not _misread_support(ocr_seen, texts):
-                verified = _reread_typeset(ai, final, text_layer, texts, final_rule, ocr_seen, entry, "poster")
+                if palette:
+                    verified = _verify_title_reading(ai, final, placed_headline, texts, ocr_seen, final_rule, entry)
+                else:
+                    verified = _reread_typeset(ai, final, text_layer, texts, final_rule, ocr_seen, entry, "poster")
                 if verified:
                     wrong, ocr_seen = None, verified
             entry.update(candidate_file=cand_name, ocr_checked=True, ocr_lettering=ocr_seen,
