@@ -496,7 +496,8 @@ def _split_multiline_items(items: list[dict]) -> list[dict]:
     return expanded
 
 
-def plan_guide_boxes(ai, plate: Image.Image, concept: dict, texts: list[str], rule: dict) -> list[dict]:
+def plan_guide_boxes(ai, plate: Image.Image, concept: dict, texts: list[str], rule: dict,
+                     *, previous=None) -> list[dict]:
     """글자 없는 깨끗한 실사 사진(plate)을 보고, 맞는 한글 밑그림을 올릴 자리·크기·색을 정합니다."""
     from ..photo_retouch.interpret import parse_json
 
@@ -506,7 +507,10 @@ def plan_guide_boxes(ai, plate: Image.Image, concept: dict, texts: list[str], ru
         for role in ("headline", "product", "price")
     }
     try:
-        parsed = parse_json(ai.ask("poster_guide_boxes", [to_float(plate)], rule["box_prompt"].format(
+        images = [to_float(plate)]
+        if previous is not None:
+            images.append(to_float(previous))
+        parsed = parse_json(ai.ask("poster_guide_boxes", images, rule["box_prompt"].format(
             headline=texts[0], product=texts[1], price=texts[2],
             layout=concept.get("type_layout") or concept.get("layout", ""), style=_typography_summary(concept),
         ), model=rule["check_model"]))
@@ -563,7 +567,7 @@ def plan_guide_boxes(ai, plate: Image.Image, concept: dict, texts: list[str], ru
             items.remove(extra)
         x1, y1, x2, y2 = [float(v) for v in price_item["box"]]
         min_price_w = 0.20 if (price_item.get("badge") or "").strip().lower() == "circle" else 0.26
-        if (x2 - x1) < min_price_w:  # 가격 숫자가 좁아 0이 빠지거나 두 줄로 쪼개지지 않게 최소 너비 보장
+        if (x2 - x1) < min_price_w and not (previous is not None and price_item.get("move_only") is True):  # 가격 숫자가 좁아 0이 빠지거나 두 줄로 쪼개지지 않게 최소 너비 보장
             half = min_price_w / 2.0
             cx = min(max((x1 + x2) / 2.0, half + 0.04), 0.96 - half)
             price_item["box"] = [round(cx - half, 3), y1, round(cx + half, 3), y2]
@@ -2179,18 +2183,37 @@ def _verify_support_reading(ai, final, texts, seen, rule, entry, boxes, masks):
     return None
 
 
-def _revise_support(ai, plate, headline, boxes, concept, texts, rule, review):
+def _revise_support(ai, plate, headline, boxes, concept, texts, rule, review, previous):
     roles = SUPPORT_REPAIRS[review["finding"]]
     fixed = Image.alpha_composite(plate.convert("RGBA"), headline)
     unchanged = [item for item in boxes if item["role"] not in roles]
     if unchanged:
         layer, _ = render_guide_layer(plate, unchanged)
         fixed = Image.alpha_composite(fixed, layer)
-    layout = (f"All visible lettering is fixed. Plan only {', '.join(roles)}. "
-              "Keep it readable without obscuring essential details." + _repair_request(review))
-    proposed = plan_guide_boxes(ai, fixed.convert("RGB"), {**concept, "type_layout": layout}, texts, rule)
+    layout = (f"Repair only {', '.join(roles)}. Image 1 has the fixed layers. Image 2 shows the actual "
+              "poster under review. Compare both. Apply the requested change relative to the previous "
+              "boxes, preserving what already works. For a move alone set move_only=true on the item "
+              "and give its new box. Keep legible at phone size. Previous labels: "
+              + json.dumps(boxes, ensure_ascii=False) + _repair_request(review))
+    proposed = plan_guide_boxes(ai, fixed.convert("RGB"), {**concept, "type_layout": layout}, texts, rule,
+                                previous=previous)
     replacements = {item["role"]: item for item in proposed if not item.get("fallback")}
-    return [replacements.get(item["role"], item) if item["role"] in roles else item for item in boxes]
+    result, preserve = [], set()
+    for item in boxes:
+        change = replacements.get(item["role"]) if item["role"] in roles else None
+        if change and change.pop("move_only", False) is True:
+            # 평행 이동에서는 이미 읽히는 크기, 줄바꿈과 색을 보존합니다.
+            left, top, right, bottom = map(float, item["box"])
+            w, h = right - left, bottom - top
+            x, y = map(float, change["box"][:2])
+            x, y = max(0, min(1 - w, x)), max(0, min(1 - h, y))
+            change = {**item, "box": [x, y, x + w, y + h]}
+            preserve.add(item["role"])
+        if not change:
+            preserve.add(item["role"])
+        result.append(change or item)
+    return result, preserve
+
 
 
 def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, int],
@@ -2573,7 +2596,8 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     artifacts.extend(group["guide_file"] for group in record.get("split_polarity_groups", []))
     for attempt in record["attempts"]:
         artifacts.extend(attempt.get("raw_files", []))
-        for step in (attempt, attempt.get("before_edge", {}), attempt.get("before_support", {})):
+        for step in (attempt, attempt.get("before_edge", {}), attempt.get("before_support", {}),
+                     attempt.get("before_refinement", {})):
             if step.get("candidate_file"):
                 artifacts.append(step["candidate_file"])
     for name in artifacts:
@@ -2708,9 +2732,10 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
 
     price_options = {}
 
-    def draw_support(items):
-        items = _ink_support(plate, items, palette)
-        if palette:
+    def draw_support(items, *, preserve=()):
+        updated = _ink_support(plate, items, palette)
+        items = [old if old["role"] in preserve else new for old, new in zip(items, updated)]
+        if palette and "price" not in preserve:
             price = next((b for b in items if b["role"] == "price"), None)
             if price:
                 key = json.dumps(items, sort_keys=True)
@@ -2904,9 +2929,9 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
             misreads.append(wrong)
             attempts.append(entry)
             continue
-        # 판독을 통과한 제목은 다시 생성하지 않고 필요한 층만 한 번 고칩니다.
+        # 국소 수정 후 새로 확인된 보조 문구 문제까지 한 번 더 조정합니다.
         suffix = ""
-        for revision in range(2):
+        for revision in range(3):
             cand_name = f"candidate_s{used_seed}{suffix}.png"
             final.save(folder / cand_name)
             final_rule = rule
@@ -2983,7 +3008,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                     repair_font = None
                 headline_feedback = _repair_request(review)
                 break
-            if revision:
+            if revision == 2 or (revision and review["finding"] not in SUPPORT_REPAIRS):
                 break
             if review["finding"] in HEADLINE_EDGES:
                 tone = "paper" if review["finding"] == "light_edge" else "ink"
@@ -2991,14 +3016,16 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 placed_headline = _outline_headline(placed_headline, edge)
                 before, suffix = "before_edge", "_edge"
             elif review["finding"] in SUPPORT_REPAIRS:
-                revised = _revise_support(ai, plate, placed_headline, adj_support_boxes, concept, texts, rule, review)
-                if revised == adj_support_boxes:
+                revised, preserve = _revise_support(
+                    ai, plate, placed_headline, adj_support_boxes, concept, texts, rule, review, final)
+                updated, layer, masks = draw_support(revised, preserve=preserve)
+                if layer.tobytes() == support_layer.tobytes():
                     break
-                adj_support_boxes, support_layer, support_masks = draw_support(revised)
+                adj_support_boxes, support_layer, support_masks = updated, layer, masks
                 support_boxes = adj_support_boxes
                 last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)
                 last_subject_nudge = []
-                before, suffix = "before_support", "_support"
+                before, suffix = ("before_refinement", suffix + "_refined") if revision else ("before_support", "_support")
             else:
                 break
             entry[before] = {k: entry.pop(k) for k in ("candidate_file", "review", "support_boxes",

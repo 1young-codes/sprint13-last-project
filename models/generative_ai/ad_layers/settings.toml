@@ -423,7 +423,7 @@ Lighting and atmosphere: {accents}
 Highest priority for the open surface: {open_field}
 Keep the gesture clearly visible alongside the actual product. Use even lighting and a consistent
 light or dark value across the open field. Do not cast dark shadows into this field. No people, hands, faces, characters, writing, letters, numbers or logos anywhere."""
-box_prompt = """Look at this commercial photograph (no text yet).
+box_prompt = """Examine the commercial photograph in image 1. Any lettering already visible there is fixed.
 Compose a high-craft Korean commercial poster layout tailored specifically to THIS photograph's negative space, visual weight, and intended concept direction:
 - Headline (characters unchanged, split across 1 or 2 impactful poster lines): "{headline}"
 - Product name (exact string in one box, optionally wrapped using product_lines): "{product}"

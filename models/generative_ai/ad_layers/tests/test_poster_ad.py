@@ -262,7 +262,7 @@ def test_unverified_product_never_reaches_lettering(tmp_path, review):
     assert len(model.seeds) == count and not (tmp_path / "ad.png").exists()
 
 
-@pytest.mark.parametrize("finding", ["ready", "price", "support", "headline", "hold", "error", "strokes", "price_ocr", "dark_edge"])
+@pytest.mark.parametrize("finding", ["ready", "price", "support", "headline", "hold", "error", "strokes", "price_ocr", "dark_edge", "refine", "unresolved"])
 def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, finding):
     plate = Image.new("RGB", (400, 400), "#222222")
     styled = Image.new("RGB", plate.size, "black")
@@ -287,6 +287,13 @@ def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, fin
     monkeypatch.setattr(poster_ad, "render_guide_layer", render)
     review = {**READY, "finding": finding, "fix": "increase contrast"} if finding != "error" else {}
     answers = [{"lettering": []}, READY, boxes, {"lettering": TEXTS[:1]}, {"lettering": TEXTS}, review]
+    if finding in ("refine", "unresolved"):
+        answers[-1] = {**review, "finding": "price"}
+        moved = {**boxes["items"][-1], "box": [0.4, 0.8, 0.9, 0.9], "color": "#440022"}
+        refine = {**review, "finding": "price", "fix": "move it left"}
+        shift = {**moved, "move_only": True, "box": [0.2, 0.8, 0.3, 0.9], "color": "#FFFFFF"}
+        answers.extend([{"items": [moved]}, {"lettering": TEXTS}, refine,
+                        {"items": [shift]}, {"lettering": TEXTS}, READY if finding == "refine" else refine])
     if finding == "price_ocr":
         answers[-2:] = [{"lettering": [*TEXTS[:2], "6,800원"]}]
     if finding == "dark_edge":
@@ -301,11 +308,20 @@ def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, fin
     model = FakeModel([plate, styled, styled])
     ok = poster_ad.make_poster(model, ai, plate, CONCEPT, TEXTS, plate.size, load_settings(), tmp_path)
     meta = json.loads((tmp_path / "poster.json").read_text(encoding="utf-8"))
-    assert ok == (finding not in ("hold", "error")) == meta["style_verified"]
+    assert ok == (finding not in ("hold", "error", "unresolved")) == meta["style_verified"]
     assert meta["text_ok"] and meta["support_overlap_unresolved"]
     assert (tmp_path / "ad.png").exists() == ok
     assert len(model.seeds) == (3 if finding == "headline" else 2)
     assert not ai.answers and ai.calls[-1][1][2].shape[:2] == (360, 360)
+    if finding in ("refine", "unresolved"):
+        attempt = meta["attempts"][0]
+        assert attempt["before_support"]["candidate_file"] == "candidate_s0.png"
+        assert attempt["before_refinement"]["candidate_file"] == "candidate_s0_support.png"
+        assert attempt["candidate_file"] == "candidate_s0_support_refined.png"
+        assert attempt["support_boxes"][-1]["box"] == pytest.approx([0.2, 0.8, 0.7, 0.9])
+        assert attempt["support_boxes"][-1]["color"] == "#440022"
+        assert [len(ims) for step, ims in ai.calls if step == "poster_guide_boxes"] == [1, 2, 2]
+        assert "move it left" in ai.requests[-3]
     if finding in ("price", "support", "headline"):
         assert len(ai.calls[-1][1]) == 6 and review["fix"] in ai.requests[-1]
         assert review["fix"] in (model.prompts[-1] if finding == "headline" else ai.requests[-3])
