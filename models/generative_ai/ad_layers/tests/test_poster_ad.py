@@ -1851,3 +1851,50 @@ def test_actionable_defect_without_keep_still_requests_repair(tmp_path):
         ai, plate, layer, (boxes, layer, []), boxes, CONCEPT, TEXTS, load_settings()["poster"], tmp_path, 1,
         plan=lambda *a, **kw: boxes, draw=lambda items: (items, *poster_ad.render_guide_layer(plate, items)))
     assert report["issue"]["finding"] == "price" and report["issue"]["keep"]
+
+
+@pytest.mark.parametrize("match,stroke_error", [(True, None), (True, "오자"), (False, None)])
+def test_only_independently_confirmed_generated_line_survives(match, stroke_error):
+    from models.generative_ai.ad_layers.poster_lettering import read_intact_line, replace_line
+
+    spec = [{"text": "동그랗게", "color": "#000000"}, {"text": "만나요", "color": "#000000"}]
+    size = (512, 512)
+    fresh, _ = poster_ad.render_headline_blueprint(spec, size, False, blueprint_font="nanum_myeongjo")
+    alpha, _ = poster_ad.extract_headline_bw(fresh, False)
+    ai = FakeAI({"lettering": ["만나요" if match else "만나오"]})
+    keep = read_intact_line(ai, alpha, ["동그랗게", "만나요"], ["동글랗게", "만나요"], load_settings()["poster"],
+                            read=poster_ad._check_lettering, strokes=lambda *args: stroke_error,
+                            normalize=poster_ad.squeeze)
+    assert (keep is not None) == (match and not stroke_error)
+    assert "만나요" not in ai.requests[0]
+    if keep:
+        typed, geo = poster_ad.render_headline_blueprint(spec, size, False, blueprint_font="black_han_sans")
+        mixed = replace_line(typed, geo, *keep)
+        assert mixed.tobytes() != typed.tobytes()
+        assert keep[0] == 1
+        assert np.array_equal(np.asarray(mixed)[:geo["line_bounds"][1][0]],
+                              np.asarray(typed)[:geo["line_bounds"][1][0]])
+
+
+def test_no_line_reuse_for_merged_strokes_or_unreliable_recognition():
+    from models.generative_ai.ad_layers.poster_lettering import read_intact_line
+
+    for seen in ([], ["다다"], ["가", "나"], ["다", "다"], ["가", "다"]):
+        block = Image.new("RGBA", (32, 32), "black")
+        assert read_intact_line(FakeAI(), block, ["가", "나"], seen, {},
+                                read=None, strokes=None, normalize=poster_ad.squeeze) is None
+
+
+@pytest.mark.parametrize("choice,expected", [("mixed", "mixed"), ("typeset", "typeset"), ("?", "typeset")])
+def test_mixed_lettering_is_only_retained_after_visible_comparison(tmp_path, choice, expected):
+    from models.generative_ai.ad_layers.poster_lettering import compare_lettering
+
+    guide = Image.new("RGB", (320, 320), "white")
+    typed = Image.new("RGB", (320, 320), "red")
+    mixed = Image.new("RGB", (320, 320), "blue")
+    ai = FakeAI({"pick": choice, "reason": "받침과 획의 끝을 비교했다."})
+    result = compare_lettering(ai, guide, typed, mixed, lambda raw: raw, load_settings()["poster"],
+                               tmp_path, 5, 1)
+    assert result["verified_line"] == 2 and result["pick"] == expected
+    assert len(ai.calls[0][1]) == 5
+    assert all((tmp_path / name).exists() for name in result["files"].values())

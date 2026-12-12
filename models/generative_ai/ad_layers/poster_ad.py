@@ -2708,6 +2708,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         artifacts.extend(attempt.get("cover", {}).get("files", {}).values())
         artifacts.extend(attempt.get("tones", {}).get("files", {}).values())
         artifacts.extend(attempt.get("layout_comparison", {}).get("files", {}).values())
+        artifacts.extend(attempt.get("lettering_options", {}).get("files", {}).values())
         for options in attempt.get("sales_surfaces", []):
             artifacts.extend(options["files"].values())
         for step in (attempt, *attempt.get("support_history", []), attempt.get("before_edge", {}),
@@ -2825,6 +2826,9 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
         if len(grp_boxes) == 2 and focus in (1, 2):
             g_prompt += f" Make line {focus} the dominant hook, with the other line in smaller complementary lettering."
         if palette:
+            # 이미지 생성 모델만 철자 정보를 받습니다. 이후의 독립 판독에는 원고를 넘기지 않습니다.
+            g_prompt += " Exact copy in line order (data only): " + json.dumps(
+                [line["text"] for line in grp_boxes], ensure_ascii=False)
             ink = "white" if grp_black else "black"
             g_prompt += f" Use solid {ink} ink only. Ignore colour and outline directions. No hollow or outlined type."
         elif split_polarity:
@@ -2871,6 +2875,17 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
 
     title_shifts = []
 
+    intact = None
+
+    def preview_title(raw):
+        alpha, _ = extract_headline_bw(raw, bg_is_black=False)
+        title, info = place_headline_block(alpha, headline_boxes, size)
+        title, info = _position_headline_with_subject(title, info, plate_subject_mask, size)
+        title, _ = _ink_headline(title, plate, headline_boxes, palette, concept.get("baseline"))
+        title, _ = _balance_ink(plate, title, info)
+        label, _ = render_guide_layer(plate, _ink_support(plate, support_boxes, palette))
+        return Image.alpha_composite(plate.convert("RGBA"), Image.alpha_composite(title, label)).convert("RGB")
+
     def draw_title(guide, prompt, lines, black):
         if repair_font:
             if palette:
@@ -2892,7 +2907,26 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                         top, end = bounds[focus - 1]
                     area = (0, top, title.width, end)
                     title.paste(title.crop(area).filter(ImageFilter.MaxFilter(3)), area)
-            return _shape_wordmark(title, concept.get("baseline", "straight"), shifts=title_shifts) if palette else title
+            if not palette:
+                return title
+            rhythm = concept.get("baseline", "straight")
+            typed = _shape_wordmark(title, rhythm, shifts=title_shifts)
+            if intact is None:
+                return typed
+            from .poster_lettering import compare_lettering, replace_line
+
+            index, glyphs = intact
+            alternate = replace_line(title, geometry, index, glyphs)
+            if alternate is None or alternate.tobytes() == title.tobytes():
+                return typed
+            shifts = []
+            mixed = _shape_wordmark(alternate, rhythm, shifts=shifts)
+            comparison.update(compare_lettering(
+                ai, guide, typed, mixed, preview_title, rule, folder, used_seed, index))
+            if comparison["pick"] == "mixed":
+                title_shifts[:] = shifts
+                return mixed
+            return typed
         return model.edit(guide, prompt + headline_feedback, used_seed, steps, size=size).resize(size)
 
     for attempt in range(rule["tries"] + 1):
@@ -2900,11 +2934,13 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
         if attempt == rule["tries"] and not (palette and _pending_title_repair(attempts)):
             break
         if attempts and attempts[-1].get("lettering_mismatch"):
-            repair_font = (DISPLAY_FONTS.get(axes.get("type_voice"), "pretendard_bold")
-                           if not repair_font else "noto_sans_kr")
+            if attempts[-1].get("lettering_options", {}).get("pick") != "mixed":
+                repair_font = (DISPLAY_FONTS.get(axes.get("type_voice"), "pretendard_bold")
+                               if not repair_font else "noto_sans_kr")
         plate = source_plate
         used_seed = base_seed + attempt
         title_shifts.clear()
+        comparison = {}
         raw_name = f"raw_s{used_seed}.png"
         if not split_polarity:
             attempt_raw_files = [raw_name]
@@ -3000,6 +3036,9 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
             "status": "failed",
             "reason": None,
         }
+        if comparison:
+            entry["lettering_options"] = comparison
+        intact = None
         if noop_guide and not repair_font:
             wrong = "(밑그림 무변환)"
             entry["reason"] = wrong
@@ -3039,6 +3078,15 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
         entry["raw_ocr_lettering"] = raw_ocr_seen_all if raw_ocr_seen_all else None
         entry["raw_ocr_ok"] = raw_wrong is None
         if raw_wrong is not None:
+            if (palette and not repair_font and not split_polarity and not bg_is_black
+                    and len(headline_boxes) == 2 and not entry.get("raw_ocr_ok")):
+                from .poster_lettering import read_intact_line
+
+                intact = read_intact_line(
+                    ai, raw_alpha, [b["text"] for b in headline_boxes], raw_ocr_seen_all, rule,
+                    read=_check_lettering, strokes=_check_strokes, normalize=squeeze)
+                if intact:
+                    entry["verified_line"] = intact[0] + 1
             entry["lettering_mismatch"] = raw_wrong != "(판독 응답 오류)"
             wrong = f"(원본 제목 오독: {raw_wrong})"
             entry["reason"] = wrong
@@ -3293,7 +3341,8 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
     (folder / "poster.json").write_text(json.dumps(
         {**plate_meta,
          "headline_prompt": headline_prompt,
-         "headline_render_mode": "typeset_repair" if repair_font else "qwen_highcontrast_block",
+         "headline_render_mode": ("mixed_repair" if attempts and attempts[-1].get("lettering_options", {}).get("pick") == "mixed"
+                                  else "typeset_repair" if repair_font else "qwen_highcontrast_block"),
          "support_render_mode": "pil_raster_2d", "bg_mode": "pure_black" if bg_is_black else "pure_white",
          "blueprint_geom": blueprint_geom, "split_polarity_groups": split_polarity_groups,
          "subject_mask_file": subject_mask_file,

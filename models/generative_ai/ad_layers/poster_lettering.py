@@ -1,0 +1,80 @@
+"""맞게 생성된 줄을 살린 레터링과 전체 재조판을 실제 합성 크기로 비교합니다."""
+
+import numpy as np
+from PIL import Image, ImageOps
+
+from ..photo_retouch.interpret import parse_json
+from .layers import to_float
+from .studio import phone_preview
+
+
+def read_intact_line(ai, alpha, lines, seen, rule, *, read, strokes, normalize):
+    """두 행 사이에 절단해도 되는 여백이 있고 한 줄만 맞을 때 그 줄을 별도로 검증합니다."""
+    if len(lines) != 2 or not seen or len(seen) != 2:
+        return None
+    matches = [i for i, (text, actual) in enumerate(zip(lines, seen)) if normalize(actual) == normalize(text)]
+    if len(matches) != 1:
+        return None
+    mask = alpha.getchannel("A")
+    rows = np.flatnonzero(np.any(np.asarray(mask), axis=1))
+    gaps = np.flatnonzero(np.diff(rows) > 1)
+    if not gaps.size:
+        return None
+    # 글줄과 분리된 받침을 구분하는 최종 판단은 잘라낸 이미지의 독립 판독에 맡깁니다.
+    split = min(((int(rows[i]) + int(rows[i+1])) // 2 for i in gaps),
+                key=lambda n: abs(2*n - int(rows[0]) - int(rows[-1])))
+    index = matches[0]
+    top, end = (0, split) if index == 0 else (split, mask.height)
+    row = alpha.crop((0, top, mask.width, end))
+    bounds = row.getbbox()
+    if not bounds:
+        return None
+    crop = row.crop(bounds)
+    proof = ImageOps.expand(ImageOps.invert(crop.getchannel("A")), border=16, fill=255).convert("RGB")
+    expected = [lines[index]]
+    wrong, _ = read(ai, proof, expected, rule)
+    if wrong is not None or strokes(ai, crop, expected, rule) is not None:
+        return None
+    return index, crop.getchannel("A")
+
+
+def replace_line(typeset, geometry, index, glyphs):
+    """교체하는 행의 자리와 정렬을 지키고 원래 획의 가로세로 비를 보존합니다."""
+    top, bottom = geometry["line_bounds"][index]
+    area = (0, top, typeset.width, bottom)
+    region = ImageOps.invert(typeset.crop(area).convert("L")).getbbox()
+    if not region or not glyphs.getbbox():
+        return None
+    left, y1, right, y2 = region
+    form = ImageOps.contain(glyphs, (right - left, y2 - y1), Image.Resampling.LANCZOS)
+    align = geometry["aligns"][index]
+    x = {"left": left, "right": right - form.width}.get(align, (left + right - form.width) // 2)
+    y = top + (y1 + y2 - form.height) // 2
+    result = typeset.copy()
+    result.paste("white", area)
+    result.paste("black", (x, y, x + form.width, y + form.height), form)
+    return result
+
+
+def compare_lettering(ai, guide, typed, mixed, preview, rule, folder, seed, line):
+    """판독 정답이나 서체 설명 없이 실제 원고와 두 가지 조판을 대조합니다."""
+    record = {"pick": "typeset", "verified_line": line + 1, "files": {}}
+    images = [guide]
+    for name, raw in (("typeset", typed), ("mixed", mixed)):
+        sample = phone_preview([preview(raw)])
+        for k, im in ((name, raw), (name + "_preview", sample)):
+            path = folder / f"lettering_s{seed}_{k}.png"
+            im.save(path)
+            record["files"][k] = path.name
+        images.extend([raw, sample])
+    try:
+        answer = parse_json(ai.ask("poster_lettering_options", [to_float(im) for im in images],
+                                   rule["lettering_options_prompt"], model=rule["check_model"]))
+    except ValueError:
+        answer = None
+    if (isinstance(answer, dict) and answer.get("pick") in ("typeset", "mixed")
+            and isinstance(answer.get("reason"), str) and answer["reason"].strip()):
+        record.update(pick=answer["pick"], reason=answer["reason"].strip())
+    else:
+        record["reason"] = "비교 응답이 불명확해 검증된 폰트의 복구안부터 다시 검수"
+    return record

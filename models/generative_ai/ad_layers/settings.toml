@@ -580,6 +580,16 @@ Return JSON {{"items": [...]}} with one entry per line (NEVER use `\n` in `text`
 - accent_color: optional harmonious hex colour for product divider or price 원 unit (only when fitting the concept)
 - font: one of "gasoek_one", "do_hyeon", "black_han_sans", "gowun_batang", "nanum_myeongjo", "noto_serif_kr", "noto_sans_kr", "pretendard_bold", "pretendard_light"
 """
+lettering_options_prompt = """Compare Korean display lettering. Image 1 is the neutral spelling guide.
+Images 2 and 3 are the first proposal (typeset) and its actual poster at phone size. Images 4 and
+5 are the second proposal (mixed) and its poster. Compare final consonants, open counters and short
+vowel bars to the guide. Prefer the proposal with a clear hierarchy, distinctive terminal shapes
+and rhythm that carry a visible feature of this particular merchandise. Generic changes in stroke
+width, outlines, plain shearing and colour alone do not create custom lettering. Look for deliberate
+contrast between lead and hook, rather than two competing styles. Prefer the intact expressive row
+in mixed if it elevates the design without sacrificing clarity or syllable structure. If unsure
+about any character in mixed, choose typeset. A separate spelling and full composition review follow.
+Return JSON {"pick":"typeset or mixed", "reason":"compare specific visible characters and mood in Korean"}."""
 headline_block_prompt = """Redraw this Korean text as a custom hand-crafted display logotype. Replace the source font.
 {headline_style}
 Use the input for spelling and line order only. Design a new silhouette with distinctive stroke terminals,
