@@ -1497,19 +1497,76 @@ def _silhouette_iou(guide: Image.Image, raw_alpha: Image.Image, bg_is_black: boo
     return round(float((ga & ra).sum()) / union, 4)
 
 
+SUPPORT_REPAIRS = {"price": ("price",), "product": ("product",), "support": ("price", "product")}
+
+
+def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=None, issue=None):
+    """사진과 완성본의 검수 기준을 분리하고, 근거가 없는 응답은 보류합니다."""
+    from ..photo_retouch.interpret import parse_json
+
+    images = [photo, image]
+    facts = {"headline": texts[0], "product": texts[1], "scene": concept.get("scene_layout")}
+    choices = ("ready", "hold", "photo")
+    if stage == "poster":
+        from .studio import phone_preview
+
+        choices = ("ready", "hold", "headline", *SUPPORT_REPAIRS)
+        facts.update(price=texts[2], intent=concept.get("big_idea"))
+        images.append(phone_preview([image]))
+        if previous is not None:
+            images.append(previous)
+            facts["previous_issue"] = issue
+    prompt = rule[f"{stage}_review_prompt"] + "\n" + rule["review_output"] + json.dumps(facts, ensure_ascii=False)
+    try:
+        review = parse_json(ai.ask(f"{stage}_review", [to_float(im) for im in images],
+                                   prompt, model=rule["check_model"]))
+        finding = review.get("finding")
+        required = ("observation", "keep") if finding == "ready" else ("observation", "keep", "fix")
+        if finding in choices and all(isinstance(review.get(k), str) and review[k].strip() for k in required):
+            return {k: review[k].strip() for k in ("finding", *required)}
+    except ValueError:
+        pass
+    return {"finding": "error", "observation": "시각 검수 응답을 확인하지 못했습니다"}
+
+
+def _repair_request(review):
+    return f"\nCorrect the previous result: {review['fix']}\nPreserve: {review['keep']}"
+
+
+def _revise_support(ai, plate, headline, boxes, concept, texts, rule, review):
+    roles = SUPPORT_REPAIRS[review["finding"]]
+    fixed = Image.alpha_composite(plate.convert("RGBA"), headline)
+    unchanged = [item for item in boxes if item["role"] not in roles]
+    if unchanged:
+        layer, _ = render_guide_layer(plate, unchanged)
+        fixed = Image.alpha_composite(fixed, layer)
+    layout = (f"All visible lettering is fixed. Plan only {', '.join(roles)}. "
+              "Keep it readable without obscuring essential details." + _repair_request(review))
+    proposed = plan_guide_boxes(ai, fixed.convert("RGB"), {**concept, "type_layout": layout}, texts, rule)
+    replacements = {item["role"]: item for item in proposed if not item.get("fallback")}
+    return [replacements.get(item["role"], item) if item["role"] in roles else item for item in boxes]
+
+
 def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, int],
-               settings: dict) -> tuple[Image.Image, bool, list[str] | None, int]:
-    """글자 없는 깨끗한 실사 상업 사진(plate)을 생성합니다. 마지막 회차까지 매번 판독해 깨끗함을 확인합니다."""
+               settings: dict, texts: list[str]) -> tuple[Image.Image, list[dict]]:
+    """글자와 상품 구성을 모두 확인한 사진만 다음 단계로 넘깁니다."""
     rule, generation = settings["poster"], settings["generation"]
-    prompt = plate_request(concept, rule)
+    base_prompt = prompt = plate_request(concept, rule)
     base_seed, steps = generation["seed"], generation["steps"]
-    plate, seen = photo.resize(size), None
+    attempts = []
     for attempt in range(3):
         plate = model.edit(photo, prompt, base_seed + attempt, steps, size=size).resize(size)
         seen = read_lettering(ai, plate, rule)
-        if seen == []:
-            return plate, True, seen, attempt + 1
-    return plate, False, seen, 3
+        entry = {"seed": base_seed + attempt, "prompt": prompt, "lettering": seen}
+        attempts.append(entry)
+        if seen != []:
+            continue
+        review = review_visual(ai, photo, plate, concept, texts, rule, stage="plate")
+        entry["review"] = review
+        if review["finding"] != "photo":
+            break
+        prompt = base_prompt + _repair_request(review)
+    return plate, attempts
 
 
 def is_poster_completed(folder: Path) -> bool:
@@ -1523,9 +1580,7 @@ def is_poster_completed(folder: Path) -> bool:
         return False
     if not isinstance(record, dict):
         return False
-    if "ok" in record:
-        return record["ok"] is True
-    return record.get("text_ok") is True
+    return all(record.get(key) is True for key in ("ok", "product_verified", "text_ok", "style_verified"))
 
 
 def _compute_subject_mask(mask_model, plate: Image.Image) -> np.ndarray | None:
@@ -1807,7 +1862,26 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     misreads: list[str] = []
     attempts: list[dict] = []
 
-    plate, plate_clean, plate_lettering, plate_tries = make_plate(model, ai, photo, concept, size, settings)
+    folder.mkdir(parents=True, exist_ok=True)
+    ad_path, failed_path = folder / "ad.png", folder / "failed_ad.png"
+    plate, plate_attempts = make_plate(model, ai, photo, concept, size, settings, texts)
+    last_plate = plate_attempts[-1]
+    plate_meta = {
+        "concept": concept, "texts": texts,
+        "input_photo_rgb_sha256": hashlib.sha256(photo.convert("RGB").tobytes()).hexdigest(),
+        "plate_attempts": plate_attempts, "plate_tries": len(plate_attempts),
+        "plate_prompt": last_plate["prompt"], "plate_lettering": last_plate["lettering"],
+        "plate_clean": last_plate["lettering"] == [],
+        "product_verified": last_plate.get("review", {}).get("finding") == "ready",
+    }
+    plate.save(folder / "plate.png")
+    if not plate_meta["product_verified"]:
+        plate.save(failed_path)
+        ad_path.unlink(missing_ok=True)
+        failure = {**plate_meta, "ok": False, "status": "failed", "failed_stage": "plate",
+                   "text_ok": False, "style_verified": False, "attempts": [], "misreads": []}
+        (folder / "poster.json").write_text(json.dumps(failure, ensure_ascii=False, indent=2), encoding="utf-8")
+        return False
     plate_subject_mask = _compute_subject_mask(mask_model, plate)
     boxes = plan_guide_boxes(ai, plate, concept, texts, rule)
     fallback_roles = sorted({item["role"] for item in boxes if item.get("fallback")})
@@ -1870,10 +1944,9 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     blueprint, blueprint_geom, headline_prompt = group_specs[0][2], group_specs[0][3], group_specs[0][4]
     depth_behind_subject = bool(axes.get("depth_behind_subject"))
 
-    folder.mkdir(parents=True, exist_ok=True)
-    input_photo_sha256 = hashlib.sha256(photo.convert("RGB").tobytes()).hexdigest()
-    support_layer_base, _ = render_guide_layer(plate, support_boxes)
-    final, text_layer, used_seed, wrong = plate.copy(), support_layer_base, base_seed, "미실행"
+    final, text_layer, used_seed, wrong = plate.copy(), Image.new("RGBA", size), base_seed, "미실행"
+    previous = issue = None
+    headline_feedback = ""
     last_placement: dict = {"empty": True}
     last_overlap_unresolved = False
     last_subject_nudge: list[dict] = []
@@ -1885,7 +1958,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         raw_name = f"raw_s{used_seed}.png"
         if not split_polarity:
             attempt_raw_files = [raw_name]
-            raw = model.edit(blueprint, headline_prompt, used_seed, steps, size=size).resize(size)
+            raw = model.edit(blueprint, headline_prompt + headline_feedback, used_seed, steps, size=size).resize(size)
             raw.save(folder / raw_name)
             noop_guide, guide_diff_max = is_exact_noop(blueprint, raw)
             raw_alpha, ext_meta = extract_headline_bw(raw, bg_is_black=bg_is_black)
@@ -1901,7 +1974,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             for gi, (grp_black, grp_boxes, gbp, _, g_prompt) in enumerate(group_specs):
                 g_raw_name = raw_name if gi == 0 else f"raw_s{used_seed}_p{gi}.png"
                 attempt_raw_files.append(g_raw_name)
-                g_raw = model.edit(gbp, g_prompt, used_seed, steps, size=size).resize(size)
+                g_raw = model.edit(gbp, g_prompt + headline_feedback, used_seed, steps, size=size).resize(size)
                 g_raw.save(folder / g_raw_name)
                 g_noop, g_diff = is_exact_noop(gbp, g_raw)
                 noop_guide = noop_guide or g_noop
@@ -1998,12 +2071,6 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             misreads.append(wrong)
             attempts.append(entry)
             continue
-        if overlap_unresolved:
-            wrong = "(보조 문구 겹침 미해소)"
-            entry["reason"] = wrong
-            misreads.append(wrong)
-            attempts.append(entry)
-            continue
         raw_wrong = None
         raw_ocr_seen_all: list[str] = []
         for expected_texts, ocr_img in raw_for_ocr:
@@ -2021,35 +2088,59 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             misreads.append(wrong)
             attempts.append(entry)
             continue
-        has_decorative_divider = any(_draws_product_divider(item) for item in adj_support_boxes)
-        final_rule = (
-            {**rule, "check_prompt": rule["check_prompt"] + " Ignore the decorative graphic divider rule/accent bar beside or under the product name."}
-            if has_decorative_divider else rule
-        )
-        cand_name = f"candidate_s{used_seed}.png"
-        final.save(folder / cand_name)
-        entry["candidate_file"] = cand_name
-        wrong, ocr_seen = _check_lettering(ai, final, texts, final_rule)
-        entry["ocr_checked"] = True
-        entry["ocr_lettering"] = ocr_seen
-        entry["ocr_ok"] = wrong is None
-        if wrong is None:
-            entry["status"] = "ok"
-            attempts.append(entry)
-            break
-        entry["reason"] = wrong
-        misreads.append(wrong)
+        # 제목과 사진은 고정하고, 보조 문구에만 문제가 있을 때 한 번 다시 배치합니다.
+        for revision in range(2):
+            suffix = "_support" if revision else ""
+            cand_name = f"candidate_s{used_seed}{suffix}.png"
+            final.save(folder / cand_name)
+            final_rule = rule
+            if any(_draws_product_divider(item) for item in adj_support_boxes):
+                final_rule = {**rule, "check_prompt": rule["check_prompt"] +
+                              " Ignore the decorative graphic divider rule/accent bar beside or under the product name."}
+            wrong, ocr_seen = _check_lettering(ai, final, texts, final_rule)
+            entry.update(candidate_file=cand_name, ocr_checked=True, ocr_lettering=ocr_seen,
+                         ocr_ok=wrong is None, support_boxes=adj_support_boxes,
+                         support_overlap_unresolved=last_overlap_unresolved)
+            if wrong is not None:
+                entry["reason"] = wrong
+                misreads.append(wrong)
+                break
+            review = review_visual(ai, photo, final, concept, texts, rule, stage="poster",
+                                   previous=previous, issue=issue)
+            entry["review"] = review
+            if review["finding"] == "ready":
+                entry["status"] = "ok"
+                break
+            entry["reason"] = review["observation"]
+            previous, issue = final, review
+            if review["finding"] == "headline":
+                headline_feedback = _repair_request(review)
+                break
+            if review["finding"] not in SUPPORT_REPAIRS or revision:
+                break
+            revised = _revise_support(ai, plate, placed_headline, adj_support_boxes, concept, texts, rule, review)
+            if revised == adj_support_boxes:
+                break
+            entry["before_support"] = {k: entry.pop(k) for k in ("candidate_file", "review", "support_boxes",
+                                                                 "ocr_lettering", "support_overlap_unresolved")}
+            entry["reason"] = None
+            adj_support_boxes = revised
+            last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)
+            last_subject_nudge = []
+            support_layer, _ = render_guide_layer(plate, adj_support_boxes)
+            text_layer = Image.alpha_composite(placed_headline, support_layer)
+            final = Image.alpha_composite(plate.convert("RGBA"), text_layer).convert("RGB")
         attempts.append(entry)
+        if revision or ("review" in entry and entry["review"]["finding"] != "headline"):
+            break
 
-    ok = bool(plate_clean and wrong is None and not last_overlap_unresolved)
-    ad_path, failed_path = folder / "ad.png", folder / "failed_ad.png"
+    ok = bool(attempts and attempts[-1]["status"] == "ok")
     if ok:
         final.save(ad_path)
         failed_path.unlink(missing_ok=True)
     else:
         final.save(failed_path)
         ad_path.unlink(missing_ok=True)
-    plate.save(folder / "plate.png")
     text_layer.save(folder / "text_layer.png")
     blueprint.save(folder / "guide.png")
     subject_mask_file: str | None = None
@@ -2074,8 +2165,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
                 "headline_prompt": g_prompt,
             })
     (folder / "poster.json").write_text(json.dumps(
-        {"concept": concept, "texts": texts, "input_photo_rgb_sha256": input_photo_sha256,
-         "plate_prompt": plate_request(concept, rule),
+        {**plate_meta,
          "headline_prompt": headline_prompt, "headline_render_mode": "qwen_highcontrast_block",
          "support_render_mode": "pil_raster_2d", "bg_mode": "pure_black" if bg_is_black else "pure_white",
          "blueprint_geom": blueprint_geom, "split_polarity_groups": split_polarity_groups,
@@ -2084,8 +2174,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
          "support_overlap_unresolved": last_overlap_unresolved,
          "subject_nudge_report": last_subject_nudge,
          "seed": used_seed, "steps": steps, "ok": ok, "status": "ok" if ok else "failed",
-         "plate_clean": plate_clean, "plate_lettering": plate_lettering, "plate_tries": plate_tries,
-         "text_ok": wrong is None, "style_verified": False, "fallback_roles": fallback_roles,
+         "text_ok": wrong is None, "style_verified": ok, "fallback_roles": fallback_roles,
          "misreads": misreads, "attempts": attempts, "boxes": boxes,
          "headline_boxes_effective": headline_boxes},
         ensure_ascii=False, indent=2), encoding="utf-8")
@@ -2137,6 +2226,11 @@ def main() -> None:
             cdir = folder / f"c{number}"
             if is_poster_completed(cdir):
                 continue
+            if (cdir / "ad.png").exists():
+                # 이전 검수 방식으로 만든 원본과 편집 레이어를 덮어쓰지 않습니다.
+                cdir = cdir / "reviewed"
+                if is_poster_completed(cdir):
+                    continue
             ok = make_poster(model, ai, photo, concept, poster_texts(fields, plan["brief"]["headline"]),
                              size, settings, cdir, mask_model=mask_model)
             print(cdir / ("ad.png" if ok else "failed_ad.png"), "" if ok else "(실패)", flush=True)

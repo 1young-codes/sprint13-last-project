@@ -1,6 +1,7 @@
 import json
 
 import numpy as np
+import pytest
 from PIL import Image, ImageDraw
 
 from models.generative_ai.ad_layers import poster_ad
@@ -9,6 +10,7 @@ from models.generative_ai.ad_layers.layers import load_settings
 FIELDS = {"product_name": "딸기 생크림 케이크", "price_krw": 6500}
 BRIEF = {"headline": "커피 곁의 딸기 달콤함", "message": "A slice for the coffee break."}
 TEXTS = poster_ad.poster_texts(FIELDS, BRIEF["headline"])
+READY = {"finding": "ready", "observation": "딸기와 크림 층이 선명하다", "keep": "berry and cream"}
 CONCEPT = {
     "name": "Berry Stack",
     "archetype": "Twosome luxury cafe seasonal poster",
@@ -25,8 +27,10 @@ CONCEPT = {
 class FakeAI:
     def __init__(self, *answers):
         self.answers, self.requests, self.models = list(answers), [], []
+        self.calls = []
 
     def ask(self, step, images, text, *, model=None):
+        self.calls.append((step, images))
         self.requests.append(text)
         self.models.append(model)
         ans = self.answers.pop(0)
@@ -103,15 +107,18 @@ def test_plate_first_pipeline_highcontrast_headline_and_rejects_polluted_or_empt
     ai = FakeAI(
         {"lettering": ["SALE"]},  # 첫 번째 바탕에 엉뚱한 글자 → 바탕 재시도
         {"lettering": []},        # 두 번째 바탕 깨끗함 확인
+        READY,
         boxes,                    # 깨끗한 바탕 위 밑그림 배치 (오타·좁은 가격 상자 자동 보정 확인)
         {"lettering": ["커피 곁의", "딸기 달콤함"]},  # 시드 2 원본 고해상도 제목 OCR 통과
         {"lettering": TEXTS},     # 시드 2 검수 통과 (시드 0 바탕 오염, 시드 1 빈 제목으로 건너뜀)
+        READY,
     )
     model = FakeModel([plate, plate, polluted_bg, empty_black, styled_headline])
 
     assert poster_ad.make_poster(model, ai, Image.new("RGB", (8, 8)), CONCEPT, TEXTS, (64, 64), settings, tmp_path / "c1")
     record = json.loads((tmp_path / "c1" / "poster.json").read_text(encoding="utf-8"))
     assert record["ok"] and record["status"] == "ok" and record["plate_clean"] is True
+    assert record["product_verified"] and record["style_verified"]
     assert record["headline_render_mode"] == "qwen_highcontrast_block"
     assert record["support_render_mode"] == "pil_raster_2d"
     assert record["bg_mode"] == "pure_black"
@@ -165,7 +172,7 @@ def test_noop_guide_return_is_rejected_and_not_marked_completed(tmp_path, monkey
         {"role": "product", "text": FIELDS["product_name"], "box": [0.2, 0.3, 0.8, 0.4], "font": "pretendard_bold"},
         {"role": "price", "text": "6,500원", "box": [0.5, 0.8, 0.9, 0.9], "font": "pretendard_bold"},
     ]}
-    ai = FakeAI({"lettering": []}, boxes)
+    ai = FakeAI({"lettering": []}, READY, boxes)
 
     ok = poster_ad.make_poster(NoOpModel(), ai, plate, CONCEPT, TEXTS, (64, 64), settings, tmp_path / "noop")
     assert ok is False
@@ -203,48 +210,106 @@ def test_plan_guide_boxes_recovers_missing_headline_without_duplicating_product(
     assert all(not it.get("fallback") for it in items if it["role"] in ("product", "price"))
 
 
-def test_make_plate_checks_third_attempt_and_rejects_parse_error(tmp_path, monkeypatch):
+def test_make_plate_checks_third_attempt_and_rejects_parse_error(tmp_path):
     settings = load_settings()
     plate = Image.new("RGB", (64, 64), (160, 20, 20))
     # 3회 모두 판독 호출(마지막 3회차도 미검사하지 않음), 파싱 실패는 깨끗한 배경으로 취급하지 않음
     ai_dirty = FakeAI({"lettering": ["SALE"]}, {"lettering": ["NEW"]}, "broken json")
     model_dirty = FakeModel([plate, plate, plate])
-    _, clean, seen, tries = poster_ad.make_plate(model_dirty, ai_dirty, plate, CONCEPT, (64, 64), settings)
-    assert tries == 3 and len(ai_dirty.requests) == 3 and clean is False and seen is None
-
-    # plate가 깨끗하지 않으면 리스타일 글자가 맞아도 최종 ok=False(실패)로 남아야 함
-    styled_headline = Image.new("RGB", (64, 64), (0, 0, 0))
-    ImageDraw.Draw(styled_headline).rectangle([10, 18, 54, 46], fill=(255, 250, 235))
-
-    def fake_blueprint(hboxes, size, bg_is_black, gap_ratio=0.14, target_aspect=None, blueprint_font="pretendard_medium"):
-        bp = Image.new("RGB", size, (0, 0, 0))
-        ImageDraw.Draw(bp).rectangle([12, 20, 52, 44], fill=(255, 250, 235))
-        return bp, {"blueprint_font": "pretendard_bold"}
-
-    def fake_guide(im, items):
-        layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
-        ImageDraw.Draw(layer).rectangle([8, 50, 56, 58], fill=(255, 250, 235, 255))
-        return layer, [np.asarray(layer.getchannel("A"), dtype=np.uint8) > 20]
-
-    monkeypatch.setattr(poster_ad, "render_headline_blueprint", fake_blueprint)
-    monkeypatch.setattr(poster_ad, "render_guide_layer", fake_guide)
-    boxes = {"items": [
-        {"role": "headline", "text": BRIEF["headline"], "box": [0.1, 0.08, 0.9, 0.25], "font": "do_hyeon"},
-        {"role": "product", "text": FIELDS["product_name"], "box": [0.2, 0.3, 0.8, 0.4], "font": "pretendard_bold"},
-        {"role": "price", "text": "6,500원", "box": [0.5, 0.8, 0.9, 0.9], "font": "pretendard_bold"},
-    ]}
-    ai_full = FakeAI(
-        {"lettering": ["A"]}, {"lettering": ["B"]}, {"lettering": ["C"]}, boxes,
-        {"lettering": [BRIEF["headline"]]}, {"lettering": TEXTS},
-    )
-    model_full = FakeModel([plate, plate, plate, styled_headline])
-    ok = poster_ad.make_poster(model_full, ai_full, plate, CONCEPT, TEXTS, (64, 64), settings, tmp_path / "dirty_plate")
+    ok = poster_ad.make_poster(model_dirty, ai_dirty, plate, CONCEPT, TEXTS, plate.size, settings, tmp_path / "dirty_plate")
     assert ok is False
+    assert len(model_dirty.seeds) == len(ai_dirty.requests) == 3
     rec = json.loads((tmp_path / "dirty_plate" / "poster.json").read_text(encoding="utf-8"))
     assert rec["plate_clean"] is False and rec["plate_tries"] == 3 and rec["ok"] is False
+    assert rec["plate_lettering"] is None and rec["attempts"] == []
     assert not (tmp_path / "dirty_plate" / "ad.png").is_file()
     assert (tmp_path / "dirty_plate" / "failed_ad.png").is_file()
     assert not poster_ad.is_poster_completed(tmp_path / "dirty_plate")
+
+
+def test_missing_component_retries_photo_with_evidence_before_lettering():
+    original = Image.new("RGB", (90, 80), "red")
+    missing = Image.new("RGB", (64, 64), "white")
+    restored = Image.new("RGB", missing.size, "green")
+    problem = {"finding": "photo", "observation": "곁들임이 사라졌다",
+               "keep": "the pan", "fix": "restore both side dishes"}
+    ai = FakeAI({"lettering": []}, problem, {"lettering": []}, READY)
+    model = FakeModel([missing, restored])
+    texts = ["깍두기와 단무지 곁들인 한 상", "로제 떡볶이", "9,500원"]
+    result, checks = poster_ad.make_plate(model, ai, original, {}, missing.size, load_settings(), texts)
+    assert result.getpixel((0, 0)) == restored.getpixel((0, 0))
+    assert [c["review"]["finding"] for c in checks] == ["photo", "ready"]
+    assert texts[0] in ai.requests[1] and texts[1] in ai.requests[1]
+    source, candidate = ai.calls[1][1]
+    assert source.shape[:2] == (80, 90) and candidate.shape[:2] == (64, 64)
+    assert problem["fix"] in model.prompts[1] and problem["keep"] in model.prompts[1]
+
+
+@pytest.mark.parametrize("review", [
+    "broken", {"finding": "ready", "observation": " ", "keep": "cake"},
+    {**READY, "finding": "support", "fix": "change price"},
+    {**READY, "finding": "hold", "fix": "verify claim"},
+    {**READY, "finding": "photo", "fix": "restore the missing berry"},
+])
+def test_unverified_product_never_reaches_lettering(tmp_path, review):
+    plate = Image.new("RGB", (64, 64))
+    count = 3 if isinstance(review, dict) and review.get("finding") == "photo" else 1
+    ai = FakeAI(*([{"lettering": []}, review] * count))
+    model = FakeModel()
+    assert not poster_ad.make_poster(model, ai, plate, CONCEPT, TEXTS, plate.size, load_settings(), tmp_path)
+    meta = json.loads((tmp_path / "poster.json").read_text(encoding="utf-8"))
+    assert meta["plate_clean"] and not meta["product_verified"] and not meta["ok"]
+    assert len(model.seeds) == count and not (tmp_path / "ad.png").exists()
+
+
+@pytest.mark.parametrize("finding", ["ready", "price", "support", "headline", "hold", "error"])
+def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, finding):
+    plate = Image.new("RGB", (400, 400), "#222222")
+    styled = Image.new("RGB", plate.size, "black")
+    ImageDraw.Draw(styled).rectangle([45, 30, 350, 140], fill="white")
+    boxes = {"items": [
+        {"role": "headline", "text": TEXTS[0], "box": [0.1, 0.1, 0.9, 0.35], "color": "#FFFFFF"},
+        {"role": "product", "text": TEXTS[1], "box": [0.1, 0.6, 0.9, 0.7]},
+        {"role": "price", "text": TEXTS[2], "box": [0.1, 0.8, 0.5, 0.9]},
+    ]}
+    monkeypatch.setattr(poster_ad, "render_headline_blueprint",
+                        lambda *a, **kw: (Image.new("RGB", plate.size), {}))
+    monkeypatch.setattr(poster_ad, "_has_support_overlap", lambda *a: True)
+
+    def render(image, items):
+        layer = Image.new("RGBA", image.size)
+        x = int(items[-1]["box"][0] * image.width)
+        ImageDraw.Draw(layer).rectangle([x, 320, x + 40, 350], fill="white")
+        return layer, []
+
+    monkeypatch.setattr(poster_ad, "render_guide_layer", render)
+    review = {**READY, "finding": finding, "fix": "increase contrast"} if finding != "error" else {}
+    answers = [{"lettering": []}, READY, boxes, {"lettering": TEXTS[:1]}, {"lettering": TEXTS}, review]
+    if finding in ("price", "support"):
+        moved = {**boxes["items"][-1], "box": [0.5, 0.8, 0.9, 0.9]}
+        other = {**boxes["items"][1], "box": [0.3, 0.5, 0.7, 0.6]}
+        answers.extend([{"items": [other, moved]}, {"lettering": TEXTS}, READY])
+    if finding == "headline":
+        answers.extend([{"lettering": TEXTS[:1]}, {"lettering": TEXTS}, READY])
+    ai = FakeAI(*answers)
+    model = FakeModel([plate, styled, styled])
+    ok = poster_ad.make_poster(model, ai, plate, CONCEPT, TEXTS, plate.size, load_settings(), tmp_path)
+    meta = json.loads((tmp_path / "poster.json").read_text(encoding="utf-8"))
+    assert ok == (finding not in ("hold", "error")) == meta["style_verified"]
+    assert meta["text_ok"] and meta["support_overlap_unresolved"]
+    assert (tmp_path / "ad.png").exists() == ok
+    assert len(model.seeds) == (3 if finding == "headline" else 2)
+    assert not ai.answers and ai.calls[-1][1][2].shape[:2] == (360, 360)
+    if finding in ("price", "support", "headline"):
+        assert len(ai.calls[-1][1]) == 4 and review["fix"] in ai.requests[-1]
+        assert review["fix"] in (model.prompts[-1] if finding == "headline" else ai.requests[-3])
+    if finding in ("price", "support"):
+        attempt = meta["attempts"][0]
+        before = attempt["before_support"]
+        assert before["review"]["finding"] == finding
+        assert (before["support_boxes"][0] == attempt["support_boxes"][0]) == (finding == "price")
+        assert (tmp_path / "candidate_s0_support.png").exists()
+        assert (tmp_path / "candidate_s0.png").read_bytes() != (tmp_path / "ad.png").read_bytes()
 
 
 def test_is_poster_completed_rejects_stale_ad_with_failed_metadata(tmp_path):
@@ -259,7 +324,7 @@ def test_is_poster_completed_rejects_stale_ad_with_failed_metadata(tmp_path):
     (cdir / "poster.json").write_text(json.dumps({"ok": False, "text_ok": True}), encoding="utf-8")
     assert poster_ad.is_poster_completed(cdir) is False
     (cdir / "poster.json").write_text(json.dumps({"ok": True, "text_ok": True}), encoding="utf-8")
-    assert poster_ad.is_poster_completed(cdir) is True
+    assert poster_ad.is_poster_completed(cdir) is False
 
 
 def test_multiline_box_splits_and_distant_smudge_is_blocked():
@@ -399,10 +464,12 @@ def test_raw_headline_ocr_rejects_typo_before_full_poster_ocr(tmp_path, monkeypa
     ]}
     ai = FakeAI(
         {"lettering": []},                       # plate clean
+        READY,
         boxes,
         {"lettering": ["커피 겹의", "딸기 달콤함"]},  # seed 0: 원본 고해상도 raw OCR에서 오타 적발 → 최종 OCR 생략 후 재시도
         {"lettering": ["커피 곁의", "딸기 달콤함"]},  # seed 1: raw OCR 통과
         {"lettering": TEXTS},                    # seed 1: 최종 포스터 OCR 통과
+        READY,
     )
     model = FakeModel([plate, styled_bad, styled_ok])
     assert poster_ad.make_poster(model, ai, plate, CONCEPT, TEXTS, (64, 64), settings, tmp_path / "raw_ocr")
@@ -971,6 +1038,7 @@ def test_split_polarity_saves_per_group_guides_prompts_and_raw_files(tmp_path, m
 
     ai = FakeAI(
         {"lettering": []},  # plate OCR clean
+        READY,
         {"items": [
             {"role": "headline", "text": "커피 곁의", "box": [0.10, 0.06, 0.90, 0.24], "align": "center", "color": "#FFFDF8"},
             {"role": "headline", "text": "딸기 달콤함", "box": [0.10, 0.52, 0.90, 0.68], "align": "center", "color": "#191412"},
@@ -980,6 +1048,7 @@ def test_split_polarity_saves_per_group_guides_prompts_and_raw_files(tmp_path, m
         {"lettering": ["커피 곁의"]},      # raw group 0 OCR
         {"lettering": ["딸기 달콤함"]},    # raw group 1 OCR
         {"lettering": ["커피 곁의", "딸기 달콤함", "딸기 생크림 케이크", "6,500원"]},  # final poster OCR
+        READY,
     )
     model = FakeModel(outputs=[plate, raw_g0, raw_g1])
     ok = poster_ad.make_poster(model, ai, Image.new("RGB", (256, 256), "blue"), CONCEPT, TEXTS, (256, 256), settings, tmp_path)
@@ -1024,6 +1093,7 @@ def test_final_ocr_attempts_preserve_per_seed_candidate_images(tmp_path, monkeyp
 
     ai = FakeAI(
         {"lettering": []},  # plate clean
+        READY,
         {"items": [
             {"role": "headline", "text": "커피 곁의", "box": [0.10, 0.08, 0.90, 0.24], "align": "center", "color": "#FFF0C8"},
             {"role": "headline", "text": "딸기 달콤함", "box": [0.10, 0.25, 0.90, 0.41], "align": "center", "color": "#FFF0C8"},
@@ -1034,6 +1104,7 @@ def test_final_ocr_attempts_preserve_per_seed_candidate_images(tmp_path, monkeyp
         {"lettering": ["커피 곁의", "딸기 달콤함", "딸기 생크림 케이그", "6,500원"]},  # seed0 final OCR fail
         {"lettering": ["커피 곁의", "딸기 달콤함"]},  # seed1 raw OCR ok
         {"lettering": ["커피 곁의", "딸기 달콤함", "딸기 생크림 케이크", "6,500원"]},  # seed1 final OCR ok
+        READY,
     )
     model = FakeModel(outputs=[plate, raw_s0, raw_s1])
     ok = poster_ad.make_poster(model, ai, Image.new("RGB", (128, 128), "blue"), CONCEPT, TEXTS, (128, 128), settings, tmp_path)
@@ -1070,6 +1141,7 @@ def test_make_poster_saves_subject_mask_when_computed(tmp_path, monkeypatch):
 
     ai = FakeAI(
         {"lettering": []},
+        READY,
         {"items": [
             {"role": "headline", "text": "커피 곁의", "box": [0.10, 0.06, 0.90, 0.20], "align": "center", "color": "#FFF0C8"},
             {"role": "headline", "text": "딸기 달콤함", "box": [0.10, 0.21, 0.90, 0.35], "align": "center", "color": "#FFF0C8"},
@@ -1078,6 +1150,7 @@ def test_make_poster_saves_subject_mask_when_computed(tmp_path, monkeypatch):
         ]},
         {"lettering": ["커피 곁의", "딸기 달콤함"]},
         {"lettering": ["커피 곁의", "딸기 달콤함", "딸기 생크림 케이크", "6,500원"]},
+        READY,
     )
     model = FakeModel(outputs=[plate, raw_s0])
     ok = poster_ad.make_poster(model, ai, Image.new("RGB", (128, 128), "blue"), CONCEPT, TEXTS, (128, 128), settings, tmp_path)
