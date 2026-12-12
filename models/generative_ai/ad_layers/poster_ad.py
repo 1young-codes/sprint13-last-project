@@ -2619,6 +2619,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     artifacts.extend(group["guide_file"] for group in record.get("split_polarity_groups", []))
     for attempt in record["attempts"]:
         artifacts.extend(attempt.get("raw_files", []))
+        artifacts.extend(attempt.get("cover", {}).get("files", {}).values())
         for step in (attempt, attempt.get("before_edge", {}), attempt.get("before_support", {}),
                      attempt.get("before_refinement", {})):
             if step.get("candidate_file"):
@@ -2847,7 +2848,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
 
         placed_headline, placement_info = _position_headline_with_subject(
             placed_headline, placement_info, plate_subject_mask, size,
-            depth_behind_subject=depth_behind_subject,
+            depth_behind_subject=depth_behind_subject and not palette,
         )
         if palette:
             placed_headline, inks = _ink_headline(
@@ -2952,6 +2953,20 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
             misreads.append(wrong)
             attempts.append(entry)
             continue
+        if depth_behind_subject and palette and plate_subject_mask is not None:
+            from .poster_depth import choose_cover
+
+            placed_headline, placement_info, entry["cover"] = choose_cover(
+                ai, plate, placed_headline, support_layer, plate_subject_mask, placement_info,
+                texts[0], rule, folder, used_seed, read_lettering, squeeze)
+            if placement_info.get("depth_behind_applied"):
+                pxy = placement_info["placed_xyxy"]
+                last_placement = entry["placement_1to1"] = placement_info
+                entry["placed_w_ratio"] = round((pxy[2] - pxy[0]) / size[0], 4)
+                entry["placed_h_ratio"] = round((pxy[3] - pxy[1]) / size[1], 4)
+                last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)
+                text_layer = Image.alpha_composite(placed_headline, support_layer)
+                final = Image.alpha_composite(plate.convert("RGBA"), text_layer).convert("RGB")
         # 국소 수정 후 새로 확인된 보조 문구 문제까지 한 번 더 조정합니다.
         suffix = ""
         for revision in range(3):

@@ -1596,3 +1596,46 @@ def test_product_can_wrap_without_losing_copy_or_creating_duplicate_masks():
         assert len(masks) == 1
         rows = np.flatnonzero(masks[0].any(axis=1))
         assert bool(np.ptp(rows) > 40) == (lines == split)
+
+
+@pytest.mark.parametrize("pick,reading,applied", [
+    ("base", None, False), ("touch", ["커피", "곁의"], True), ("wrap", ["커피 결의"], False),
+    ("unlisted", None, False), ("touch", None, False),
+])
+def test_cover_compares_real_contact_and_requires_unprompted_reading(tmp_path, pick, reading, applied):
+    from models.generative_ai.ad_layers import poster_depth
+
+    size = (256, 256)
+    title = Image.new("RGBA", size)
+    ImageDraw.Draw(title).rectangle((65, 20, 185, 39), fill="#AA0000")
+    mask = np.zeros((256, 256), dtype=bool)
+    mask[90:210, 95:161] = True
+    plate = Image.new("RGB", size, "#FFEEDD")
+    plate.paste("#334455", (95, 90, 161, 210))
+    support = Image.new("RGBA", size)
+    info = {"placed_xyxy": [60, 16, 190, 44], "depth_behind_applied": False}
+    ai = FakeAI({"pick": pick, "reason": "끝 획과 상품 가장자리 비교"}, {"lettering": reading})
+    result, placement, record = poster_depth.choose_cover(
+        ai, plate, title, support, mask, info, "커피 곁의", load_settings()["poster"],
+        tmp_path, 1, poster_ad.read_lettering, poster_ad.squeeze)
+    assert record["files"].keys() == {"base", "touch", "wrap"}
+    assert all((tmp_path / name).is_file() for name in record["files"].values())
+    assert ai.calls[0][0] == "poster_cover" and len(ai.calls[0][1]) == 5
+    assert all("커피" not in prompt for prompt in ai.requests)
+    assert placement["depth_behind_applied"] == applied
+    if applied:
+        assert placement["placed_xyxy"] != info["placed_xyxy"]
+        assert result.getpixel((128, 88))[3] > 0 and result.getpixel((128, 92))[3] == 0
+        assert title.getpixel((128, 30))[3] == 255
+    else:
+        assert result is title and record["pick"] == "base"
+
+
+def test_cover_no_shared_silhouette_does_not_invent_depth():
+    from models.generative_ai.ad_layers import poster_depth
+
+    layer = Image.new("RGBA", (160, 256))
+    ImageDraw.Draw(layer).rectangle((10, 20, 55, 50), fill="red")
+    mask = np.zeros((256, 160), dtype=bool)
+    mask[30:200, 90:150] = True
+    assert not list(poster_depth.cover_options(layer, mask, {"placed_xyxy": [10, 20, 56, 51]}))
