@@ -230,6 +230,10 @@ or the copy makes a claim unsupported by the source. Never invent an item to sat
 poster_review_prompt = """Image 1 is the original product, image 2 the finished Korean ad, image 3 its phone preview.
 Judge if this specific ad is publishable. Describe what draws the eye first and the visible evidence.
 Check product fidelity, whether the image supports the copy, hierarchy, typography and fit to the product.
+Name the promise or mood of the Korean headline. Judge the combined effect of lettering, price treatment
+and photography against it. Explain any conflict with concrete visual evidence. A promotion-like treatment
+can be excellent for an energetic campaign but can undermine a promise of refinement. Choose hold if
+the whole direction conflicts with the message, even if every character is legible.
 Inspect headline, product name and price separately at phone size. For each describe the actual
 background behind its strokes in the observation. Even when you can decipher the text, check whether
 changes in tone, texture or strong edges crossing it disrupt grouping or make reading effortful.
@@ -254,6 +258,12 @@ Do NOT collapse into one repeated studio tabletop + serif look. Instead, read TH
 ASSIGNED COMBINATORIAL CREATIVE DIRECTIONS (adapt each one organically to THIS product — NEVER repeat a backdrop world, macro layout, type voice, colour strategy, or support treatment across concepts):
 {direction_briefs}
 
+Generate exactly {count} concepts. For concept N keep the backdrop and macro layout from slot N.
+Independently choose the best matching typography, colour and support treatment together from ANY
+listed slot, even when only one concept is requested. Use each style slot at most once.
+The chosen slot replaces the original style assignment everywhere below. Prioritize the Korean headline's
+promise and the product's character over decorative novelty. Keep bold playful choices when they fit.
+
 UNIVERSAL COMMERCIAL POSTER QUALITY PRINCIPLES (abstract craft standards — adapt freely to ANY product):
 1. PURPOSEFUL BRAND-GRADE PHOTOGRAPHY:
    - Elevate the snapshot into authentic, dimensional commercial studio or editorial photography (Hasselblad/Canon commercial look) with intentional lighting, natural surface depth, and curated atmosphere derived from this product's own character.
@@ -272,6 +282,7 @@ UNIVERSAL COMMERCIAL POSTER QUALITY PRINCIPLES (abstract craft standards — ada
    - The only lettering allowed on the poster is exactly these strings, characters unchanged: {texts}.
 
 Return JSON {{"concepts": [...]}} where each concept has:
+- style_slot: integer identifying the selected style combination (1-based)
 - name: short English name
 - archetype: concise English label describing the commercial poster genre/format invented for this product
 - big_idea: one sentence explaining the visual concept

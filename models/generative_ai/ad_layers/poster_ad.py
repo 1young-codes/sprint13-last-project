@@ -181,7 +181,7 @@ def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict,
 
     texts = poster_texts(fields, brief["headline"])
     seed_key = f"{fields['product_name']}|{brief.get('message', '')}|{brief.get('headline', '')}|{diversity_seed}"
-    directions = sample_creative_directions(rule["concepts"], seed_key)
+    directions = sample_creative_directions(max(3, rule["concepts"]), seed_key)
     request = rule["concept_prompt"].format(
         product=fields["product_name"],
         message=brief["message"],
@@ -190,20 +190,21 @@ def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict,
         direction_briefs=_format_direction_briefs(directions),
     )
     concepts = parse_json(ai.ask("poster_concepts", [to_float(photo)], request, model=MODEL)).get("concepts") or []
-    for idx, concept in enumerate(concepts):  # 줄을 나누다 제목 글자를 바꾼 콘셉트는 한 줄 제목으로 되돌립니다
+    available = {d["slot"]: d for d in directions}
+    for idx, concept in enumerate(concepts[:rule["concepts"]]):
         if squeeze("".join(concept.get("headline_lines") or [])) != squeeze(brief["headline"]):
             concept["headline_lines"] = [brief["headline"]]
-        if idx < len(directions) and "creative_axes" not in concept:
-            d = directions[idx]
-            concept["creative_axes"] = {
-                "backdrop_world": d["backdrop_world"],
-                "macro_layout": d["macro_layout"],
-                "type_voice": d["type_voice"],
-                "color_strategy": d["color_strategy"],
-                "support_treatment": d["support_treatment"],
-                "depth_behind_subject": d["depth_behind_subject"],
-                "outlined_pop": d["outlined_pop"],
-            }
+        # 구도는 순환하되 서체와 색, 보조 문구는 상품에 어울리는 조합을 고릅니다.
+        layout = directions[idx]
+        slot = concept.get("style_slot")
+        if type(slot) is not int or slot not in available:
+            slot = next(iter(available))
+        style = available.pop(slot)
+        concept["style_slot"] = slot
+        concept["creative_axes"] = {
+            **{key: layout[key] for key in ("backdrop_world", "macro_layout", "depth_behind_subject")},
+            **{key: style[key] for key in ("type_voice", "color_strategy", "support_treatment", "outlined_pop")},
+        }
     if not concepts:
         raise ValueError("디자인 콘셉트를 받지 못했습니다")
     return concepts[:rule["concepts"]]

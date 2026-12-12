@@ -639,6 +639,17 @@ def test_bottom_stack_order_joint_subject_nudge_and_local_contrast():
     assert "NOT defaulting to pointed chisel serifs" in rule["headline_block_prompt"]
 
 
+def test_style_selection_keeps_assigned_layout_without_generating_extra_posters():
+    rule = {**load_settings()["poster"], "concepts": 1}
+    ai = FakeAI({"concepts": [{"style_slot": 3}]})
+    concept, = poster_ad.plan_concepts(ai, Image.new("RGB", (8, 8)), FIELDS, BRIEF, rule)
+    choices = poster_ad.sample_creative_directions(3, f"{FIELDS['product_name']}|{BRIEF['message']}|{BRIEF['headline']}|0")
+    axes = concept["creative_axes"]
+    assert axes["macro_layout"] == choices[0]["macro_layout"]
+    assert axes["type_voice"] == choices[2]["type_voice"]
+    assert axes["outlined_pop"] == choices[2]["outlined_pop"]
+
+
 def test_combinatorial_directions_non_repeating_and_balanced():
     for seed_i in range(40):
         dirs = poster_ad.sample_creative_directions(3, f"샘플 상품|메시지|{seed_i}")
