@@ -4,7 +4,8 @@
     python -m models.generative_ai.ad_layers.poster_ad items.json 사진폴더 출력폴더
 
 상품마다 출력폴더/NN_이름/ 아래에 plan.json(기획과 콘셉트)과 c1/, c2/ ...(ad.png, plate.png,
-text_layer.png, guide.png, poster.json)을 만듭니다. 이미 완료된(ok=True) 포스터는 다시 만들지 않습니다.
+text_layer.png, guide.png, poster.json)을 만듭니다. 입력과 생성 방식이 같은 완료본만 재사용합니다.
+가격·문구·사진·검수 방식이 달라지면 revisions/에 새 결과를 저장합니다. latest.json에 현재 경로가 있습니다.
 
 복잡한 실사 배경 위에서 전체 글자를 한 번에 편집하면 제품 구도가 밀리거나 글자가 깎였습니다(poster12~13).
 그래서 (1) 글자 없는 실사 사진(plate)을 먼저 고정하고, (2) 히어로 제목 블록만 순수 검정/흰색 고대비 바탕에서
@@ -2636,12 +2637,20 @@ def _position_headline_with_subject(placed_headline: Image.Image, placement_info
     return placed_headline, info
 
 
+def _matching_conflict(concept, photo, texts):
+    conflict = concept.get("input_conflict")
+    if (isinstance(conflict, dict) and conflict.get("product_name") == texts[1]
+            and conflict.get("photo") == _photo_digest(photo)):
+        return conflict
+    return None
+
+
 def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], size: tuple[int, int], settings: dict,
                 folder: Path, *, mask_model=None) -> bool:
     """한 구도에서 부분 수정이 실패하면 원본과 판매 정보를 고정하고 다른 구도를 한 번 검수합니다."""
     # 자동 진단은 이 사진과 상품명에서만 유효합니다. 저장한 다른 기획의 보류를 이어받지 않습니다.
-    conflict = concept.get("input_conflict")
-    if (conflict and conflict.get("product_name") == texts[1] and conflict.get("photo") == _photo_digest(photo)):
+    conflict = _matching_conflict(concept, photo, texts)
+    if conflict:
         _record_input_conflict(folder, photo, texts, concept, conflict)
         return False
     if _render_concept(model, ai, photo, concept, texts, size, settings, folder, mask_model=mask_model):
@@ -3299,10 +3308,73 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
     return ok
 
 
-def main() -> None:
+def _load_renderers():
     from ..fast_image_generation.qwen_image_model import QwenImageModel
-    from ..photo_retouch.interpret import Interpreter
     from ..photo_retouch.product_mask import load_mask_model
+
+    model = QwenImageModel()
+    model.use_lora(None, 0)
+    return model, load_mask_model(low_vram=True).to("cpu")
+
+
+def _generate_items(args, items, settings, ai):
+    from .poster_runs import renderer_digest, request_digest, select_run, write_record
+
+    size = (settings["canvas"]["width"], settings["canvas"]["height"])
+    renderer = renderer_digest()
+    works = []
+    for index, item in enumerate(items, 1):
+        try:
+            root = args.output / f"{index:02d}_{Path(item['file']).stem}"
+            with Image.open(args.photos / item["file"]) as source:
+                photo = ImageOps.exif_transpose(source).convert("RGB")
+            key = request_digest(item, photo, settings, args.diversity_seed, renderer)
+            folder, plan = select_run(root, key)
+            ai.path = folder / "trace.jsonl"
+            if plan is None:
+                brief = plan_poster_copy(ai, photo, item["fields"], item.get("idea", ""), settings["poster"])
+                plan = {"request_sha256": key, "brief": brief, "concepts": plan_concepts(
+                    ai, photo, item["fields"], brief, settings["poster"], diversity_seed=args.diversity_seed,
+                )}
+                write_record(folder / "plan.json", plan)
+            texts = poster_texts(item["fields"], plan["brief"]["headline"])
+        except (ValueError, OSError, KeyError, TypeError) as error:
+            print(f"{index}번째 상품 기획 실패. {error}", flush=True)
+            continue
+        works.append((folder, photo, texts, plan))
+
+    renderers = None
+    for folder, photo, texts, plan in works:
+        ai.path = folder / "trace.jsonl"
+        for number, concept in enumerate(plan["concepts"], 1):
+            cdir = folder / f"c{number}"
+            if is_poster_completed(cdir):
+                print(cdir / "ad.png", "(기존 검수본)", flush=True)
+                continue
+            if (cdir / "ad.png").exists():
+                cdir = cdir / "reviewed"
+                if is_poster_completed(cdir):
+                    print(cdir / "ad.png", "(기존 검수본)", flush=True)
+                    continue
+            if renderers is None and not _matching_conflict(concept, photo, texts):
+                renderers = _load_renderers()
+            model, mask_model = renderers or (None, None)
+            try:
+                ok = make_poster(model, ai, photo, concept, texts, size, settings, cdir, mask_model=mask_model)
+            except (ValueError, OSError) as error:
+                print(f"{cdir} 생성 실패. {error}", flush=True)
+                continue
+            if not ok:
+                data = json.loads((cdir / "poster.json").read_text(encoding="utf-8"))
+                if data.get("status") == "needs_input":
+                    info = data["input_conflict"]
+                    print(f"{cdir} 입력 확인 필요. {info['evidence']} {info['action']}", flush=True)
+                    break
+            print(cdir / ("ad.png" if ok else "failed_ad.png"), "" if ok else "(실패)", flush=True)
+
+
+def main() -> None:
+    from ..photo_retouch.interpret import Interpreter
     from .scene_ad import TracedAI
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -3311,52 +3383,8 @@ def main() -> None:
     parser.add_argument("output", type=Path)
     parser.add_argument("--diversity-seed", type=int, default=0, help="조합 디자인 축 샘플링 시드 (바꾸면 새로운 갈래 탐색)")
     args = parser.parse_args()
-    settings = load_settings()
-    size = (settings["canvas"]["width"], settings["canvas"]["height"])
-    ai = TracedAI(Interpreter())
-
-    works = []  # 기획을 먼저 모두 끝내고 모델을 올립니다
-    for index, item in enumerate(json.loads(args.items.read_text(encoding="utf-8")), 1):
-        folder = args.output / f"{index:02d}_{Path(item['file']).stem}"
-        folder.mkdir(parents=True, exist_ok=True)
-        ai.path = folder / "trace.jsonl"
-        with Image.open(args.photos / item["file"]) as source:
-            photo = ImageOps.exif_transpose(source).convert("RGB")
-        if not (folder / "plan.json").is_file():
-            try:
-                brief = plan_poster_copy(ai, photo, item["fields"], item.get("idea", ""), settings["poster"])
-                plan = {"brief": brief, "concepts": plan_concepts(
-                    ai, photo, item["fields"], brief, settings["poster"], diversity_seed=args.diversity_seed,
-                )}
-            except ValueError as error:  # 한 상품이 실패해도 나머지 상품은 만듭니다
-                print(f"실패 {folder.name}: {error}", flush=True)
-                continue
-            (folder / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
-        works.append((folder, photo, item["fields"], json.loads((folder / "plan.json").read_text(encoding="utf-8"))))
-
-    model = QwenImageModel()
-    model.use_lora(None, 0)
-    mask_model = load_mask_model(low_vram=True).to("cpu")
-    for folder, photo, fields, plan in works:
-        ai.path = folder / "trace.jsonl"
-        for number, concept in enumerate(plan["concepts"], 1):
-            cdir = folder / f"c{number}"
-            if is_poster_completed(cdir):
-                continue
-            if (cdir / "ad.png").exists():
-                # 이전 검수 방식으로 만든 원본과 편집 레이어를 덮어쓰지 않습니다.
-                cdir = cdir / "reviewed"
-                if is_poster_completed(cdir):
-                    continue
-            ok = make_poster(model, ai, photo, concept, poster_texts(fields, plan["brief"]["headline"]),
-                             size, settings, cdir, mask_model=mask_model)
-            if not ok:
-                data = json.loads((cdir / "poster.json").read_text(encoding="utf-8"))
-                if data.get("status") == "needs_input":
-                    info = data["input_conflict"]
-                    print(f"{cdir} 입력 확인 필요. {info['evidence']} {info['action']}", flush=True)
-                    break
-            print(cdir / ("ad.png" if ok else "failed_ad.png"), "" if ok else "(실패)", flush=True)
+    items = json.loads(args.items.read_text(encoding="utf-8"))
+    _generate_items(args, items, load_settings(), TracedAI(Interpreter()))
 
 
 if __name__ == "__main__":
