@@ -654,8 +654,9 @@ def _hex_to_rgba(value: str) -> tuple[int, int, int, int]:
         return (255, 255, 255, 255)
 
 
-def _measure_styled_text(text: str, font_key: str, size: int, role: str) -> tuple[int, int, dict]:
-    """가격은 숫자를 크게, '원'을 작게 맞춰 한국 상업 포스터 비례로 측정합니다."""
+def _measure_styled_text(text: str, font_key: str, size: int, role: str,
+                         unit_style: str = "small") -> tuple[int, int, dict]:
+    """작은 단위나 숫자의 실측 높이에 맞춘 단위를 선택합니다. 가격 상자 전체를 다시 측정합니다."""
     main_font = load_guide_font(font_key, size)
     if role == "product" and "\n" in text:
         spacing = round(size * 0.18)
@@ -666,7 +667,14 @@ def _measure_styled_text(text: str, font_key: str, size: int, role: str) -> tupl
     text = " ".join(text.splitlines()).strip() or " "
     if role == "price" and text.endswith("원") and len(text) > 1:
         num, unit = text[:-1], "원"
-        unit_font = load_guide_font(font_key, max(12, round(size * 0.62)))
+        if unit_style == "aligned":
+            # 쉼표 아래 내림을 제외한 숫자의 실제 활자 높이에 맞춰 한글을 조판합니다.
+            _, top, _, bottom = main_font.getbbox(num.replace(",", ""))
+            _, u_top, _, u_bottom = main_font.getbbox(unit)
+            unit_size = round(size * (bottom - top) / max(1, u_bottom - u_top))
+        else:
+            unit_size = round(size * 0.62)
+        unit_font = load_guide_font(font_key, max(12, unit_size))
         nl, nt, nr, nb = main_font.getbbox(num)
         ul, ut, ur, ub = unit_font.getbbox(unit)
         gap = max(2, round(size * 0.06))
@@ -753,7 +761,7 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
         lo, hi, best = 10, min(bh * 2, 260), 10
         while lo <= hi:
             mid = (lo + hi) // 2
-            tw, th, _ = _measure_styled_text(text, font_key, mid, role)
+            tw, th, _ = _measure_styled_text(text, font_key, mid, role, item.get("unit_style"))
             if badge == "circle":
                 c_pad = max(16, round(mid * 0.52))
                 fits = (
@@ -773,7 +781,7 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
                 lo = mid + 1
             else:
                 hi = mid - 1
-        tw, th, info = _measure_styled_text(text, font_key, best, role)
+        tw, th, info = _measure_styled_text(text, font_key, best, role, item.get("unit_style"))
         rgba = _hex_to_rgba(item.get("color", "#FFFFFF"))
         fg_luma = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
 
@@ -2693,7 +2701,8 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         artifacts.extend(attempt.get("layout_comparison", {}).get("files", {}).values())
         for options in attempt.get("sales_surfaces", []):
             artifacts.extend(options["files"].values())
-        for step in (attempt, attempt.get("before_edge", {}), attempt.get("before_support", {}),
+        for step in (attempt, *attempt.get("support_history", []), attempt.get("before_edge", {}),
+                     attempt.get("before_support", {}),
                      attempt.get("before_refinement", {})):
             if step.get("candidate_file"):
                 artifacts.append(step["candidate_file"])
@@ -3080,7 +3089,9 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
         # 국소 수정 후 새로 확인된 보조 문구 문제까지 한 번 더 조정합니다.
         suffix = ""
         headline_plate = plate
-        for revision in range(3):
+        repairs = {"product": 0, "price": 0}
+        # 한 항목의 시도가 끝나도 뒤늦게 발견된 다른 항목은 자체 수정 기회를 보장합니다.
+        for revision in range(2 + 2 * len(repairs)):
             cand_name = f"candidate_s{used_seed}{suffix}.png"
             surface_record = None
             if palette and plate_subject_mask is not None:
@@ -3182,7 +3193,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                     repair_font = None
                 headline_feedback = _repair_request(review)
                 break
-            if revision == 2 or (revision and review["finding"] not in SUPPORT_REPAIRS):
+            if revision and review["finding"] not in SUPPORT_REPAIRS:
                 break
             if review["finding"] in HEADLINE_EDGES:
                 tone = "paper" if review["finding"] == "light_edge" else "ink"
@@ -3190,7 +3201,13 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 placed_headline = _outline_headline(placed_headline, edge)
                 before, suffix = "before_edge", "_edge"
             elif review["finding"] in SUPPORT_REPAIRS:
-                prior = entry.get("before_support")
+                targets = SUPPORT_REPAIRS[review["finding"]]
+                if all(repairs[role] >= 2 for role in targets):
+                    break
+                for role in targets:
+                    repairs[role] += 1
+                prior = next((step for step in reversed(entry.get("support_history", []))
+                              if set(targets).intersection(SUPPORT_REPAIRS[step["review"]["finding"]])), None)
 
                 def option(request):
                     revised, preserve = _revise_support(
@@ -3222,6 +3239,8 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 break
             entry[before] = {k: entry.pop(k) for k in ("candidate_file", "review", "support_boxes",
                                                         "ocr_ok", "ocr_lettering", "support_overlap_unresolved")}
+            if review["finding"] in SUPPORT_REPAIRS:
+                entry.setdefault("support_history", []).append(entry[before])
             entry["reason"] = None
             text_layer = Image.alpha_composite(placed_headline, support_layer)
             final = Image.alpha_composite(plate.convert("RGBA"), text_layer).convert("RGB")

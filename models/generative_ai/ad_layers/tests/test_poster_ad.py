@@ -262,7 +262,7 @@ def test_unverified_product_never_reaches_lettering(tmp_path, review):
     assert len(model.seeds) == count and not (tmp_path / "ad.png").exists()
 
 
-@pytest.mark.parametrize("finding", ["ready", "price", "support", "headline", "hold", "error", "strokes", "price_ocr", "dark_edge", "refine", "unresolved"])
+@pytest.mark.parametrize("finding", ["ready", "price", "support", "headline", "hold", "error", "strokes", "price_ocr", "dark_edge", "refine", "unresolved", "next_role"])
 def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, finding):
     plate = Image.new("RGB", (400, 400), "#222222")
     styled = Image.new("RGB", plate.size, "black")
@@ -281,13 +281,16 @@ def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, fin
     def render(image, items):
         layer = Image.new("RGBA", image.size)
         x = int(items[-1]["box"][0] * image.width)
+        if finding == "next_role":
+            px = int(items[0]["box"][0] * image.width)
+            ImageDraw.Draw(layer).rectangle([px, 200, px + 30, 240], fill="white")
         ImageDraw.Draw(layer).rectangle([x, 320, x + 40, 350], fill="white")
         return layer, []
 
     monkeypatch.setattr(poster_ad, "render_guide_layer", render)
     review = {**READY, "finding": finding, "fix": "increase contrast"} if finding != "error" else {}
     answers = [{"lettering": []}, READY, boxes, {"lettering": TEXTS[:1]}, {"lettering": TEXTS}, review]
-    if finding in ("refine", "unresolved"):
+    if finding in ("refine", "unresolved", "next_role"):
         answers[-1] = {**review, "finding": "price"}
         moved = {**boxes["items"][-1], "box": [0.4, 0.8, 0.9, 0.9], "color": "#440022"}
         refine = {**review, "finding": "price", "fix": "move it left"}
@@ -296,6 +299,10 @@ def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, fin
                         {"items": [shift]}, {"items": boxes["items"]},
                         {"pick": "local" if finding == "refine" else "joint", "reason": "가격 여백"},
                         {"lettering": TEXTS}, READY if finding == "refine" else refine])
+    if finding == "next_role":
+        answers[-1] = {**review, "finding": "product", "fix": "Reposition the product name"}
+        other = {**boxes["items"][1], "box": [0.3, 0.55, 0.7, 0.6]}
+        answers.extend([{"items": [other]}, {"lettering": TEXTS}, READY])
     if finding == "price_ocr":
         answers[-2:] = [{"lettering": [*TEXTS[:2], "6,800원"]}]
     if finding == "dark_edge":
@@ -315,11 +322,18 @@ def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, fin
     assert (tmp_path / "ad.png").exists() == ok
     assert len(model.seeds) == (3 if finding == "headline" else 2)
     assert not ai.answers and ai.calls[-1][1][2].shape[:2] == (360, 360)
-    if finding in ("refine", "unresolved"):
+    if finding in ("refine", "unresolved", "next_role"):
         attempt = meta["attempts"][0]
         assert attempt["before_support"]["candidate_file"] == "candidate_s0.png"
-        assert attempt["before_refinement"]["candidate_file"] == "candidate_s0_support.png"
-        assert attempt["candidate_file"] == "candidate_s0_support_refined.png"
+        assert attempt["support_history"][1]["candidate_file"] == "candidate_s0_support.png"
+        if finding != "next_role":
+            assert attempt["candidate_file"] == "candidate_s0_support_refined.png"
+        if finding == "next_role":
+            history = attempt["support_history"]
+            assert [step["review"]["finding"] for step in history] == ["price", "price", "product"]
+            assert attempt["support_boxes"][0] == other
+            assert all((tmp_path / step["candidate_file"]).is_file() for step in history)
+            return
         if finding == "refine":
             assert attempt["support_boxes"][-1]["box"] == pytest.approx([0.2, 0.8, 0.7, 0.9])
             assert attempt["support_boxes"][-1]["color"] == "#440022"
@@ -1813,3 +1827,27 @@ def test_layout_does_not_compare_or_replace_incomplete_composition(tmp_path):
                                    load_settings()["poster"], tmp_path, 1,
                                    plan=lambda *args, **kw: [boxes[0], dict(boxes[1], fallback=True)], draw=None)
     assert result is initial and record["files"] == {}
+
+
+def test_currency_unit_can_follow_digit_height_independent_of_shape():
+    sizes = []
+    for style in ("small", "aligned"):
+        width, _, details = poster_ad._measure_styled_text("34,000원", "pretendard_bold", 60, "price", style)
+        sizes.append((width, details["uh"]))
+        if style == "aligned":
+            _, top, _, bottom = details["main_font"].getbbox("34000")
+            assert abs(details["uh"] - (bottom - top)) <= 2
+    assert sizes[0][0] < sizes[1][0] and sizes[0][1] < sizes[1][1]
+
+
+def test_actionable_defect_without_keep_still_requests_repair(tmp_path):
+    from models.generative_ai.ad_layers.poster_layout import choose_layout
+
+    layer = Image.new("RGBA", (160, 160))
+    boxes = [{"role": "price", "box": [0.25, 0.76, 0.8, 0.92], "text": TEXTS[2]}]
+    plate = layer.convert("RGB")
+    ai = FakeAI({"pick": 1, "reason": "가격 단위가 너무 작다.", "finding": "price", "fix": "Enlarge the unit."})
+    _, report = choose_layout(
+        ai, plate, layer, (boxes, layer, []), boxes, CONCEPT, TEXTS, load_settings()["poster"], tmp_path, 1,
+        plan=lambda *a, **kw: boxes, draw=lambda items: (items, *poster_ad.render_guide_layer(plate, items)))
+    assert report["issue"]["finding"] == "price" and report["issue"]["keep"]

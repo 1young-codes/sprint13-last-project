@@ -79,7 +79,11 @@ def choose_layout(ai, plate, title, initial, planned, concept, texts, rule, fold
     record.update(pick=order[result["pick"] - 1], reason=result["reason"].strip())
     finding = result.get("finding")
     if (finding in ("price", "product", "support", "headline", "ground", "hold")
-            and all(isinstance(result.get(k), str) and result[k].strip() for k in ("fix", "keep"))):
+            and isinstance(result.get("fix"), str) and result["fix"].strip()):
+        # 유지할 장점이 생략되어도 구체적인 결함과 수정 방법을 버리지 않습니다.
+        keep = result.get("keep")
+        if not isinstance(keep, str) or not keep.strip():
+            keep = "Preserve the merchandise, exact copy and unaffected design elements."
         record["issue"] = {"finding": finding, "observation": record["reason"],
-                           "fix": result["fix"].strip(), "keep": result["keep"].strip()}
+                           "fix": result["fix"].strip(), "keep": keep.strip()}
     return candidates[record["pick"]], record
