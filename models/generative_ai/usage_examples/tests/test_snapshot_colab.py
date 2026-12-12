@@ -36,7 +36,7 @@ def test_snapshot_run(cells, tmp_path, monkeypatch):
         patch.setitem(sys.modules, "pathlib", SimpleNamespace(Path=lambda p: tmp_path / p.lstrip("/")))
         (tmp_path / "content/drive/MyDrive/moss-snapshot-lora/dataset/train").mkdir(parents=True)
         exec(cells["snap-02"], env)
-    env.update(Path=Path, LOCAL_TRAIN=tmp_path / "train", env_python="python", run=Mock())
+    env.update(Path=Path, LOCAL_TRAIN=tmp_path / "train", env_python="python", monitor_training=Mock())
 
     def generate_config():
         exec(cells["snap-08"], env)
@@ -45,6 +45,8 @@ def test_snapshot_run(cells, tmp_path, monkeypatch):
         return job["process"][0]
 
     pilot = generate_config()
+    env["monitor_training"].assert_called_once()
+    assert env["monitor_training"].call_args.args[-1] == 4020
     assert pilot["train"]["steps"] == pilot["save"]["save_every"] == 16
     assert pilot["train"]["disable_sampling"]
     pilot_name = env["RUN_NAME"]
@@ -127,3 +129,51 @@ def test_colab_install_recovers_and_checks_gpu_before_marking_ready(cells, tmp_p
     exec(cells["snap-06"], env)
     assert all("-m" not in cmd for cmd in calls)
     assert (old_env / "python").exists()
+
+
+@pytest.fixture
+def monitor(cells, monkeypatch):
+    import os
+
+    fake_display = SimpleNamespace(HTML=str, display=Mock(), clear_output=Mock())
+    monkeypatch.setitem(sys.modules, "IPython.display", fake_display)
+    env = {"os": os, "write_json": lambda p, data: p.write_text(json.dumps(data), encoding="utf-8")}
+    exec(cells["snap-monitor"], env)
+    env["gpu_status"] = lambda: {"used_mib": 19600, "total_mib": 23040, "busy_pct": 92}
+    return env
+
+
+def test_snapshot_monitor_estimates_and_resume(monitor):
+    progress = monitor["TrainingLog"]("demo", 4020, 402)
+    progress.read("Downloading: 25%|#| 1000/4020 [00:30]", 1)
+    assert progress.step is None
+    for step in range(395, 403):
+        progress.read(f"\rdemo: 10%|#| {step}/4020 [01:00<01:00, 5s/it, lr: 5.0e-05 loss: 3.00e-01]", 5 * step)
+    assert progress.estimate() == (5, (4020-402)*5)
+    progress.read("\nSaving at step 402\n", 2010)
+    progress.read("\rdemo: 10%|#| 403/4020 [01:00] \rdemo: 10%|#| 403/4020 [lr: 5e-5 loss: 2e-1]", 2110)
+    assert progress.estimate() == (5, (4020-403)*5+9*100)
+    assert progress.losses[403] == .2
+    assert "<polyline" in monitor["loss_chart"](progress.losses)
+    assert "10.00 CU" in monitor["forecast"](3600, 10, 4)
+    assert "부족" in monitor["forecast"](3600, 10, 4)
+
+
+def test_snapshot_monitor_child_output_and_errors(monitor, tmp_path):
+    launcher = tmp_path / "run.py"
+    launcher.write_text(
+        "import sys\n"
+        "for i in range(17):\n"
+        r"    print(f'\rdemo: 25%|##| {i}/16 [00:01, lr: 1e-4 loss: 0.25]', file=sys.stderr)" "\n",
+        encoding="utf-8",
+    )
+    args = (sys.executable, tmp_path, tmp_path / "job.json", tmp_path,
+            {"run_name": "demo", "steps": 16, "save_every": 16, "pilot": True}, 42, "L4", 4020)
+    monitor["monitor_training"](*args)
+    stats = json.loads(next(tmp_path.glob("monitor-*.json")).read_text(encoding="utf-8"))
+    assert stats["step"] == 16 and stats["peak_mib"] == 19600
+    assert len(stats["loss"]) == 16 and stats["loss"]["16"] == .25
+    assert stats["seconds_per_step"] is None
+    launcher.write_text("raise RuntimeError('simulated failure')\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="simulated failure"):
+        monitor["monitor_training"](*args)
