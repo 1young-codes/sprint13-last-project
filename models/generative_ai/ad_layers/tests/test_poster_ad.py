@@ -2826,3 +2826,17 @@ def test_ground_uses_the_physical_rewrite_only_for_a_quoted_layout_note():
         assert plan["scene_layout"] == (light if note == "beneath the headline" else concept)["scene_layout"]
         assert "type_reference" not in plan
     assert "headline" in concept["scene_layout"]
+
+
+def test_last_photo_repair_drops_the_failed_surface_from_camera_and_layout():
+    photo = Image.new("RGB", (80, 60), "white")
+    issue = {**READY, "finding": "photo", "fix": "Reveal the whole object."}
+    concept = {"open_field": "Folded translucent sheet", "backdrop": "Folded sheet", "big_idea": "Light through glass"}
+    ai = FakeAI({"lettering": []}, issue, {"lettering": []}, issue, {"lettering": []}, READY)
+    model = FakeModel([photo, photo, photo])
+    _, history = poster_ad.make_plate(model, ai, photo, concept, photo.size, load_settings(), TEXTS)
+    assert [step["source"] for step in history] == ["original"] * 3
+    assert all("Folded" in prompt for prompt in model.prompts[:2])
+    assert "Folded" not in model.prompts[2] and issue["fix"] in model.prompts[2]
+    assert "Folded" not in poster_ad._typography_summary(concept)
+    assert concept["open_field"] in model.prompts[2] and concept["big_idea"] == "Light through glass"

@@ -2555,10 +2555,12 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
         if review["finding"] != "photo" or attempt == 2:
             break
         # 편집기에 전달하는 원본 한 장에서 재현할 장면만 지시하고, 그래픽은 복구 뒤에 비교합니다.
+        if attempt:
+            # 반복해서 물건을 가린 면은 촬영과 후속 조판 양쪽에서 제외합니다.
+            concept.update(open_field="Keep the area outside the complete subject and its supports plain and continuous.",
+                           backdrop="Keep the original supports in the same light as the open area.")
         revised = {**concept, "scene_layout": review["fix"], "accents": review["keep"],
                    "art_direction": rule["restore_subject_prompt"]}
-        if attempt:
-            revised["backdrop"] = "Keep the original supports in the same light as the open area."
         prompt = plate_request(revised, rule)
         repair = "photo"
     return plate, attempts
