@@ -2104,8 +2104,15 @@ def test_new_frame_needs_both_labels_and_keeps_an_independent_copy_of_the_old_po
     assert [b["role"] for b in chosen[-1]] == ["price", "product"]
 
 
-@pytest.mark.parametrize("approval", [True, False])
-@pytest.mark.parametrize("route", ["reframe", "contour"])
+def _composition_vote(number, usable=True):
+    return {"pick": number, "usable": usable, "relationship": "상품에서 제목까지 시선이 이어진다.",
+            "concern": "가격이 강조된다.", "reason": "여백이 살아 있고 마지막 글자가 분명하다."}
+
+
+@pytest.mark.parametrize("approval,route", [
+    (True, "reframe"), (False, "reframe"), (True, "contour"), (False, "contour"),
+    (True, "retain"), (False, "retain"), (False, "incomplete"), (False, "primary"),
+])
 def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypatch, approval, route):
     from models.generative_ai.ad_layers import poster_layout, poster_tones
 
@@ -2139,21 +2146,45 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
 
     monkeypatch.setattr(poster_ad, "render_guide_layer", render)
     issue = {**READY, "finding": "price", "fix": "clear the edge"}
-    extra = []
-    if route == "contour":
+    final = READY if approval else {**READY, "finding": "ground", "fix": "correct the shadow"}
+    responses = [issue, {"items": boxes}]
+    if route != "reframe":
+        from models.generative_ai.ad_layers import poster_contour
+
+        monkeypatch.setattr(poster_contour, "_comparison_order", list)
         subject[:125] = False
         issue.update(finding="composition", fix="Follow the silhouette")
-        extra = [{"pick": "follow", "reason": "장면과 제목이 이어진다."}, {"lettering": TEXTS[:1]}]
-    final = READY if approval else {**READY, "finding": "ground", "fix": "correct the shadow"}
+        if route == "contour":
+            responses.extend([_composition_vote(2), {"lettering": TEXTS[:1]}])
+        elif route == "primary":
+            responses.append(_composition_vote(1))
+        else:
+            vote = _composition_vote(1, approval)
+            if route == "incomplete":
+                vote = {"pick": 1, "usable": True, "reason": "원안"}
+            responses = [READY, READY, *responses, vote]
+    if route in ("reframe", "contour"):
+        responses.extend([{"lettering": TEXTS}, READY, READY, final])
     ai = FakeAI({"lettering": []}, READY, {"items": boxes}, {"lettering": TEXTS[:1]},
-                {"lettering": TEXTS}, issue, {"items": boxes}, *extra, {"lettering": TEXTS}, READY, READY, final)
+                {"lettering": TEXTS}, *responses)
     ok = poster_ad._render_concept(FakeModel([plate, styled]), ai, plate, CONCEPT, TEXTS, plate.size,
                                    load_settings(), tmp_path, mask_model=object())
     assert ok == approval and (tmp_path / "ad.png").exists() == approval
-    assert not ai.answers and [call[0] for call in ai.calls[-4:]] == [
-        "poster_lettering", "poster_review", "poster_phone", "poster_art"]
+    assert not ai.answers
     data = json.loads((tmp_path / "poster.json").read_text(encoding="utf-8"))
     last = data["attempts"][-1]
+    if route in ("retain", "incomplete", "primary"):
+        assert ai.calls[-1][0] == "poster_contour"
+        assert last["candidate_file"] == "candidate_s0.png"
+        assert last.get("retained_by_comparison", False) == approval
+        assert last["review"]["finding"] == ("ready" if approval else "composition")
+        if approval:
+            assert last["art_reviews"][-1]["finding"] == "composition"
+            assert last["contour"]["preferred"] == "base"
+            assert Image.open(tmp_path / "ad.png").tobytes() == Image.open(tmp_path / "candidate_s0.png").tobytes()
+        return
+    assert [call[0] for call in ai.calls[-4:]] == [
+        "poster_lettering", "poster_review", "poster_phone", "poster_art"]
     assert last[f"before_{route}"]["candidate_file"] == "candidate_s0.png"
     assert last["review"]["finding"] == final["finding"]
     if route == "reframe":
@@ -2288,7 +2319,11 @@ def test_contour_requires_a_visual_win_and_a_fresh_reading(tmp_path, selection, 
         assert fixed.tobytes() != previous.tobytes()
         return [{"role": "product"}, {"role": "price"}]
 
-    ai = FakeAI({"pick": selection, "reason": "상품 윤곽을 따라간다"})
+    from models.generative_ai.ad_layers.poster_contour import _comparison_order
+    from models.generative_ai.ad_layers.studio import phone_preview
+
+    order = _comparison_order(dict.fromkeys(["base", "follow", "sweep", "cross"], phone_preview([previous])))
+    ai = FakeAI(_composition_vote(order.index(selection) + 1 if selection in order else True))
     result, record = choose_contour(
         ai, plate, title, subject, placement, concept, TEXTS, load_settings()["poster"],
         previous, READY, tmp_path, 0, plan=plan, draw=lambda b: (b, Image.new("RGBA", plate.size), []),
@@ -2298,6 +2333,9 @@ def test_contour_requires_a_visual_win_and_a_fresh_reading(tmp_path, selection, 
     assert bool(calls) == bool(reading)
     assert all((tmp_path / name).exists() for name in record["files"].values())
     assert ai.calls[0][0] == "poster_contour" and len(ai.calls[0][1]) == 4
+    assert ai.requests[0] == load_settings()["poster"]["contour_compare_prompt"]
+    assert record["order"] == order
+    assert record.get("preferred") == (selection if selection in order else None)
     if used:
         assert result[2]["scale"] == result[2]["contour_scale"]
         assert record["previous_placement"] == placement

@@ -1,5 +1,7 @@
 """상품의 실제 윤곽에 맞춰 활자와 판매 정보를 함께 배치하는 대안입니다."""
 
+import hashlib
+import random
 from pathlib import Path
 
 import numpy as np
@@ -143,6 +145,14 @@ def contour_options(plate, title, subject, placement, palette):
                     yield "sweep", surface_plate, lettering, info
 
 
+def _comparison_order(previews):
+    """어느 쪽이 원안인지 알려 주지 않고 같은 시안에서는 재현 가능한 순서로 섞습니다."""
+    order = list(previews)
+    digest = hashlib.sha256(previews["base"].tobytes()).digest()
+    random.Random(digest).shuffle(order)
+    return order
+
+
 def choose_contour(ai, plate, title, subject, placement, concept, texts, rule, previous, review,
                    folder: Path, seed, *, plan, draw, read, normalize):
     """원안과 연결성이 개선된 조판을 비교합니다. 판독과 전체 재검수 이전에는 채택하지 않습니다."""
@@ -169,24 +179,31 @@ def choose_contour(ai, plate, title, subject, placement, concept, texts, rule, p
         actual = Image.alpha_composite(layer, support)
         choices[name] = Image.alpha_composite(scene.convert("RGBA"), actual).convert("RGB")
     record["support_boxes"] = boxes
-    images = []
+    previews = {}
     for name, image in choices.items():
         preview = phone_preview([image])
         file = f"contour_s{seed}_{name}.png"
         preview.save(folder / file)
         record["files"][name] = file
-        images.append(to_float(preview))
+        previews[name] = preview
+    order = _comparison_order(previews)
+    record["order"] = order
     try:
-        result = parse_json(ai.ask("poster_contour", images,
-                                   rule["contour_compare_prompt"] + ", ".join(choices), model=rule["check_model"]))
+        result = parse_json(ai.ask("poster_contour", [to_float(previews[name]) for name in order],
+                                   rule["contour_compare_prompt"], model=rule["check_model"]))
     except ValueError:
         result = None
-    if not isinstance(result, dict) or not isinstance(result.get("reason"), str) or not result["reason"].strip():
+    if (not isinstance(result, dict) or type(result.get("pick")) is not int
+            or not 1 <= result["pick"] <= len(order) or type(result.get("usable")) is not bool
+            or not all(isinstance(result.get(k), str) and result[k].strip()
+                       for k in ("reason", "relationship", "concern"))):
         record["reason"] = "시안 비교 근거가 불명확함"
         return None, record
-    record["reason"] = result["reason"]
+    preferred = order[result["pick"] - 1]
+    record.update(preferred=preferred, usable=result["usable"], relationship=result["relationship"],
+                  concern=result["concern"], reason=result["reason"])
     for name, scene, layer, info in options:
-        if result.get("pick") != name:
+        if preferred != name:
             continue
         seen = read(ai, choices[name].crop(info["placed_xyxy"]), rule)
         record.update(proposed=name, lettering=seen)

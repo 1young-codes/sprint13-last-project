@@ -3354,10 +3354,14 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                               "fix": review["fix"] + " Also resolve: " + surface_record["reason"]}
             if revision == 0 and review["finding"] == "ready":
                 review = entry.get("layout_comparison", {}).get("issue", review)
+            cleared = None
             if palette and review["finding"] == "ready":
                 art = _review_art(ai, photo, final, rule)
                 entry.setdefault("art_reviews", []).append({"file": cand_name, **art})
                 if art["finding"] != "ready":
+                    # 원본 대조와 판독, 판매 정보 검수를 모두 마치고 조형 의견만 갈린 상태를 구별합니다.
+                    if art["finding"] == "composition":
+                        cleared = review
                     review = art
             entry["review"] = review
             if review["finding"] == "ready":
@@ -3391,6 +3395,10 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                     rule, final, review, folder, used_seed, plan=plan_guide_boxes, draw=draw_support,
                     read=read_lettering, normalize=squeeze)
                 if revised is None:
+                    decision = entry["contour"]
+                    if cleared and decision.get("preferred") == "base" and decision.get("usable") is True:
+                        # 후보 생성 실패나 오독으로 돌아온 원안은 승인하지 않습니다.
+                        entry.update(status="ok", review=cleared, reason=None, retained_by_comparison=True)
                     break
                 plate, placed_headline, placement_info, adj_support_boxes, support_layer, support_masks = revised
                 headline_plate = plate
