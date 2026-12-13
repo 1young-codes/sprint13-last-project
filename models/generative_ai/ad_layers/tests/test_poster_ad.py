@@ -1900,7 +1900,7 @@ def test_mixed_lettering_is_only_retained_after_visible_comparison(tmp_path, cho
     assert all((tmp_path / name).exists() for name in result["files"].values())
 
 
-@pytest.mark.parametrize("finding", ["ready", "ground", "headline", "support", "product", "price", "hold", "other"])
+@pytest.mark.parametrize("finding", ["ready", "ground", "composition", "headline", "support", "product", "price", "hold", "other"])
 def test_independent_art_review_sees_only_the_real_source_and_final_preview(finding):
     result = {"finding": finding, "observation": "기존 바닥의 일부가 새 바탕에 남는다."}
     if finding != "ready":
@@ -2105,7 +2105,8 @@ def test_new_frame_needs_both_labels_and_keeps_an_independent_copy_of_the_old_po
 
 
 @pytest.mark.parametrize("approval", [True, False])
-def test_reframe_reenters_full_review_and_saves_reproducible_layers(tmp_path, monkeypatch, approval):
+@pytest.mark.parametrize("route", ["reframe", "contour"])
+def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypatch, approval, route):
     from models.generative_ai.ad_layers import poster_layout, poster_tones
 
     plate, _, subject, _, _, masks = _frame_inputs()
@@ -2138,21 +2139,31 @@ def test_reframe_reenters_full_review_and_saves_reproducible_layers(tmp_path, mo
 
     monkeypatch.setattr(poster_ad, "render_guide_layer", render)
     issue = {**READY, "finding": "price", "fix": "clear the edge"}
+    extra = []
+    if route == "contour":
+        subject[:125] = False
+        issue.update(finding="composition", fix="Follow the silhouette")
+        extra = [{"pick": "follow", "reason": "장면과 제목이 이어진다."}, {"lettering": TEXTS[:1]}]
     final = READY if approval else {**READY, "finding": "ground", "fix": "correct the shadow"}
     ai = FakeAI({"lettering": []}, READY, {"items": boxes}, {"lettering": TEXTS[:1]},
-                {"lettering": TEXTS}, issue, {"items": boxes}, {"lettering": TEXTS}, READY, READY, final)
+                {"lettering": TEXTS}, issue, {"items": boxes}, *extra, {"lettering": TEXTS}, READY, READY, final)
     ok = poster_ad._render_concept(FakeModel([plate, styled]), ai, plate, CONCEPT, TEXTS, plate.size,
                                    load_settings(), tmp_path, mask_model=object())
     assert ok == approval and (tmp_path / "ad.png").exists() == approval
     assert not ai.answers and [call[0] for call in ai.calls[-4:]] == [
         "poster_lettering", "poster_review", "poster_phone", "poster_art"]
-    assert '"scope": "reframe"' in ai.requests[-3]
     data = json.loads((tmp_path / "poster.json").read_text(encoding="utf-8"))
     last = data["attempts"][-1]
-    assert last["before_reframe"]["candidate_file"] == "candidate_s0.png"
-    assert last["review"]["finding"] == final["finding"] and last["reframe"]["edge"] == "bottom"
+    assert last[f"before_{route}"]["candidate_file"] == "candidate_s0.png"
+    assert last["review"]["finding"] == final["finding"]
+    if route == "reframe":
+        assert '"scope": "reframe"' in ai.requests[-3]
+        assert last["reframe"]["edge"] == "bottom"
+        assert Image.open(tmp_path / "subject_mask.png").getbbox() == tuple(last["reframe"]["new_bounds"])
+    else:
+        assert '"finding": "composition"' in ai.requests[-3]
+        assert last["contour"]["pick"] == "follow"
     assert last["placement_1to1"] == data["placement_1to1"]
-    assert Image.open(tmp_path / "subject_mask.png").getbbox() == tuple(last["reframe"]["new_bounds"])
     candidate = Image.open(tmp_path / last["candidate_file"])
     background = Image.open(tmp_path / "plate.png").convert("RGBA")
     recovered = Image.alpha_composite(background, Image.open(tmp_path / "text_layer.png")).convert("RGB")
@@ -2222,3 +2233,88 @@ def test_stroke_dispute_uses_actual_isolated_answer_and_never_relies_on_a_failed
         disputed = set()
         assert poster_ad._check_strokes(ai, image, ["물결"], rule, disputed) == "(판독 응답 오류)"
         assert not disputed
+
+
+def _contour_inputs():
+    plate = Image.new("RGB", (360, 360), "#392b24")
+    title = Image.new("RGBA", plate.size)
+    for i in range(6):
+        x = 90 + i * 30
+        ImageDraw.Draw(title).rectangle((x, 30, x+22, 76), fill="#f8d9c3")
+        ImageDraw.Draw(title).rectangle((x+6, 42, x+15, 64), fill=(0, 0, 0, 0))
+    subject = Image.new("L", plate.size)
+    ImageDraw.Draw(subject).ellipse((58, 134, 295, 282), fill=255)
+    plate.paste("#dc9944", (0, 0, *plate.size), subject)
+    return plate, title, np.asarray(subject) > 0, {"placed_xyxy": list(title.getbbox()), "scale": 1.0}
+
+
+def test_a_contour_is_measured_from_each_silhouette_and_never_changes_the_merchandise():
+    from models.generative_ai.ad_layers.poster_contour import contour_options
+
+    plate, title, subject, placement = _contour_inputs()
+    palette = poster_ad._product_palette(plate, subject)
+    choices = {name: (p, layer, info) for name, p, layer, info in
+               contour_options(plate, title, subject, placement, palette)}
+    assert {"follow", "cross", "sweep"} <= choices.keys()
+    for name, (photo, lettering, info) in choices.items():
+        assert np.array_equal(np.asarray(photo)[subject], np.asarray(plate)[subject])
+        assert info["depth_behind_applied"] == bool(info["contact_xyxy"]) == (name == "cross")
+        assert info["placed_xyxy"] == list(lettering.getbbox())
+        assert not ((np.asarray(lettering.getchannel("A")) > 127) & subject).any()
+    assert choices["sweep"][0].tobytes() != plate.tobytes()
+    assert choices["follow"][0] is plate
+    assert not list(contour_options(plate, title, None, placement, palette))
+    assert not list(contour_options(plate, title, np.zeros_like(subject), placement, palette))
+    assert not list(contour_options(plate, title, subject[::-1], {"placed_xyxy": [10, 340, 40, 354]}, palette))
+
+
+@pytest.mark.parametrize("selection,reading,used", [
+    ("base", None, False), ("?", None, False), ("follow", TEXTS[:1], True),
+    ("cross", ["잘못 읽음"], False), ("sweep", TEXTS[:1], True),
+])
+def test_contour_requires_a_visual_win_and_a_fresh_reading(tmp_path, selection, reading, used):
+    from models.generative_ai.ad_layers.poster_contour import choose_contour
+
+    plate, title, subject, placement = _contour_inputs()
+    concept = {"product_palette": poster_ad._product_palette(plate, subject)}
+    previous = Image.alpha_composite(plate.convert("RGBA"), title).convert("RGB")
+    calls = []
+    def read(ai, crop, rule):
+        calls.append(crop)
+        return reading
+
+    def plan(ai, fixed, context, texts, rule, **kwargs):
+        assert kwargs["previous"] is previous and texts == TEXTS
+        assert fixed.tobytes() != previous.tobytes()
+        return [{"role": "product"}, {"role": "price"}]
+
+    ai = FakeAI({"pick": selection, "reason": "상품 윤곽을 따라간다"})
+    result, record = choose_contour(
+        ai, plate, title, subject, placement, concept, TEXTS, load_settings()["poster"],
+        previous, READY, tmp_path, 0, plan=plan, draw=lambda b: (b, Image.new("RGBA", plate.size), []),
+        read=read, normalize=poster_ad.squeeze)
+    assert (result is not None) == used
+    assert (record["pick"] != "base") == used
+    assert bool(calls) == bool(reading)
+    assert all((tmp_path / name).exists() for name in record["files"].values())
+    assert ai.calls[0][0] == "poster_contour" and len(ai.calls[0][1]) == 4
+    if used:
+        assert result[2]["scale"] == result[2]["contour_scale"]
+        assert record["previous_placement"] == placement
+    assert "depth_behind_applied" not in placement
+
+
+def test_reframe_calls_real_label_planner_with_inks_and_no_stale_open_field():
+    from models.generative_ai.ad_layers.poster_reframe import propose_frame
+
+    args = _frame_inputs()
+    proposed = [{"role": "price", "text": TEXTS[2], "box": [0.55, 0.77, 0.9, 0.91]},
+                {"role": "product", "text": TEXTS[1], "box": [0.1, 0.77, 0.49, 0.91]}]
+    ai = FakeAI({"items": proposed})
+    concept = {"product_palette": {"accent": "#989067"}, "planned_inks": ["#48321E"],
+               "open_field": "an obsolete top margin"}
+    result = propose_frame(ai, *args, ("product",), concept, TEXTS, load_settings()["poster"],
+                           args[0], plan=poster_ad.plan_guide_boxes)
+    assert [row["text"] for row in result[-1]] == [TEXTS[2], TEXTS[1]]
+    assert "an obsolete top margin" not in ai.requests[0]
+    assert "#48321E" in ai.requests[0] and "bottom" in ai.requests[0] and len(ai.calls[0][1]) == 2

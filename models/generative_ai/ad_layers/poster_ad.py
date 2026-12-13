@@ -555,8 +555,10 @@ def _typography_summary(concept: dict) -> str:
     parts = [f"{k}: {concept[k]}" for k in ("headline_style", "product_style", "price_style", "lettering", "art_direction") if concept.get(k)]
     if concept.get("product_palette"):
         parts.append(f"Use only these product inks for all type, accents and tags: {concept['product_palette']}")
+    if concept.get("open_field"):
+        parts.append(f"Open field: {concept['open_field']}.")
     if concept.get("planned_inks"):
-        parts.append(f"Open field: {concept['open_field']}. Use these headline inks in line order: "
+        parts.append(f"Use these headline inks in line order: "
                      f"{concept['planned_inks']}. These supersede earlier colour suggestions.")
     axes = concept.get("creative_axes")
     if isinstance(axes, dict):
@@ -2125,7 +2127,7 @@ def _review_art(ai, photo, poster, rule):
         data = parse_json(ai.ask("poster_art", previews, rule["art_review_prompt"], model=rule["check_model"]))
     except ValueError:
         data = {}
-    if (isinstance(data, dict) and data.get("finding") in ("ready", "ground", "headline", "hold", *SUPPORT_REPAIRS)
+    if (isinstance(data, dict) and data.get("finding") in ("ready", "ground", "composition", "headline", "hold", *SUPPORT_REPAIRS)
             and isinstance(data.get("observation"), str) and data["observation"].strip()):
         issue = data["finding"] != "ready"
         if not issue or (isinstance(data.get("fix"), str) and data["fix"].strip()):
@@ -2166,7 +2168,7 @@ def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=Non
     if stage == "poster":
         from .studio import phone_preview
 
-        choices = ("ready", "hold", "ground", "headline", "strokes", *HEADLINE_EDGES, *SUPPORT_REPAIRS)
+        choices = ("ready", "hold", "ground", "composition", "headline", "strokes", *HEADLINE_EDGES, *SUPPORT_REPAIRS)
         facts.update(price=texts[2], intent=concept.get("big_idea"))
         if detail:
             facts["enlarged_lettering_observation"] = detail
@@ -2783,13 +2785,14 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     for attempt in record["attempts"]:
         artifacts.extend(attempt.get("raw_files", []))
         artifacts.extend(attempt.get("cover", {}).get("files", {}).values())
+        artifacts.extend(attempt.get("contour", {}).get("files", {}).values())
         artifacts.extend(attempt.get("tones", {}).get("files", {}).values())
         artifacts.extend(attempt.get("layout_comparison", {}).get("files", {}).values())
         artifacts.extend(attempt.get("lettering_options", {}).get("files", {}).values())
         for options in attempt.get("sales_surfaces", []):
             artifacts.extend(options["files"].values())
         for step in (attempt, *attempt.get("support_history", []), attempt.get("before_edge", {}),
-                     attempt.get("before_support", {}),
+                     attempt.get("before_support", {}), attempt.get("before_contour", {}),
                      attempt.get("before_refinement", {})):
             if step.get("candidate_file"):
                 artifacts.append(step["candidate_file"])
@@ -3236,7 +3239,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
         repairs = {"product": 0, "price": 0}
         # 한 항목의 시도가 끝나도 뒤늦게 발견된 다른 항목은 자체 수정 기회를 보장합니다.
         # 기존 부분 조정을 소진하면 상품과 제목을 함께 재구성한 안을 한 번 더 검수합니다.
-        for revision in range(3 + 2 * len(repairs)):
+        for revision in range(4 + 2 * len(repairs)):
             cand_name = f"candidate_s{used_seed}{suffix}.png"
             surface_record = None
             if palette and plate_subject_mask is not None:
@@ -3259,7 +3262,8 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                                                    adj_support_boxes, support_masks)
                 if verified:
                     wrong, ocr_seen = None, verified
-            elif wrong and repair_font and ocr_seen and not _misread_support(ocr_seen, texts):
+            elif (wrong and repair_font and not entry.get("contour") and ocr_seen
+                  and not _misread_support(ocr_seen, texts)):
                 if palette:
                     verified = _verify_title_reading(
                         ai, final, placed_headline, texts, ocr_seen, final_rule, entry,
@@ -3343,9 +3347,30 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                     repair_font = None
                 headline_feedback = _repair_request(review)
                 break
-            if revision and review["finding"] not in SUPPORT_REPAIRS:
+            if review["finding"] == "composition":
+                if not palette or plate_subject_mask is None or any("contour" in a for a in [entry, *attempts]):
+                    break
+                from .poster_contour import choose_contour
+
+                revised, entry["contour"] = choose_contour(
+                    ai, plate, placed_headline, plate_subject_mask, placement_info, concept, texts,
+                    rule, final, review, folder, used_seed, plan=plan_guide_boxes, draw=draw_support,
+                    read=read_lettering, normalize=squeeze)
+                if revised is None:
+                    break
+                plate, placed_headline, placement_info, adj_support_boxes, support_layer, support_masks = revised
+                headline_plate = plate
+                price_options.clear()
+                pxy = placement_info["placed_xyxy"]
+                last_placement = entry["placement_1to1"] = placement_info
+                entry["placed_w_ratio"] = round((pxy[2] - pxy[0]) / size[0], 4)
+                entry["placed_h_ratio"] = round((pxy[3] - pxy[1]) / size[1], 4)
+                last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)
+                last_subject_nudge = []
+                before, suffix = "before_contour", suffix + "_contour"
+            elif revision and review["finding"] not in SUPPORT_REPAIRS:
                 break
-            if review["finding"] in HEADLINE_EDGES:
+            elif review["finding"] in HEADLINE_EDGES:
                 tone = "paper" if review["finding"] == "light_edge" else "ink"
                 edge = palette.get(tone, HEADLINE_EDGES[review["finding"]])
                 placed_headline = _outline_headline(placed_headline, edge)
@@ -3405,7 +3430,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 else:
                     before, suffix = (("before_refinement", suffix + "_refined") if revision
                                       else ("before_support", "_support"))
-                    if "reframe" not in entry:
+                    if "reframe" not in entry and "contour" not in entry:
                         support_boxes = updated
                 adj_support_boxes, support_layer, support_masks = updated, layer, masks
                 last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)
