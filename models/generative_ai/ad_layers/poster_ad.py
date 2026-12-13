@@ -3723,69 +3723,72 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 headline_feedback = _repair_request(review)
                 break
             edge_tone = HEADLINE_EDGES.get(review["finding"])
-            if review["finding"] == "composition" or (edge_tone and palette and plate_subject_mask is not None):
+            repaired = False
+            if review["finding"] == "composition" or (
+                    edge_tone and palette and plate_subject_mask is not None and "contour" not in entry):
                 # 글꼴을 다시 그리면 획의 크기와 간격도 달라집니다. 새 제목마다 구도 수정을 한 번 허용합니다.
-                if not palette or plate_subject_mask is None or "contour" in entry:
-                    break
-                from .poster_contour import choose_contour
+                if palette and plate_subject_mask is not None and "contour" not in entry:
+                    from .poster_contour import choose_contour
 
-                revised, entry["contour"] = choose_contour(
-                    ai, plate, placed_headline, plate_subject_mask, placement_info, concept, texts,
-                    rule, final, review, folder, used_seed, plan=plan_guide_boxes, draw=draw_support,
-                    read=read_lettering, normalize=squeeze, reink=reink,
-                    raw_alpha=None if split_polarity else raw_alpha)
-                decision = entry["contour"]
-                if revised is not None:
-                    plate, placed_headline, placement_info, adj_support_boxes, support_layer, support_masks = revised
-                    if decision.get("usable") is False:
-                        issue = {**review, "open_question": decision["concern"]}
-                    before, suffix = "before_contour", suffix + "_contour"
-                elif decision.get("preferred") != "base":
-                    # 비교 오류나 판독 실패는 원안 채택의 근거가 아닙니다.
-                    break
-                elif cleared and decision["usable"]:
-                    entry.update(status="ok", review=cleared, reason=None, retained_by_comparison=True)
-                    break
-                else:
-                    # 물체가 고정된 후보로 해결하지 못했을 때만 촬영 구도와 조판을 함께 고칩니다.
-                    from .poster_reframe import propose_arrangement
-
-                    arranged = propose_arrangement(
-                        ai, plate, placed_headline, plate_subject_mask, placement_info, concept, texts, rule,
-                        final, review, title_lines, reink=reink, plan=plan_guide_boxes,
+                    revised, entry["contour"] = choose_contour(
+                        ai, plate, placed_headline, plate_subject_mask, placement_info, concept, texts,
+                        rule, final, review, folder, used_seed, plan=plan_guide_boxes, draw=draw_support,
+                        read=read_lettering, normalize=squeeze, reink=reink,
                         raw_alpha=None if split_polarity else raw_alpha)
-                    if arranged is None:
+                    decision = entry["contour"]
+                    if revised is not None:
+                        plate, placed_headline, placement_info, adj_support_boxes, support_layer, support_masks = revised
+                        if decision.get("usable") is False:
+                            issue = {**review, "open_question": decision["concern"]}
+                        before, suffix, repaired = "before_contour", suffix + "_contour", True
+                    elif decision.get("preferred") != "base":
+                        # 비교 오류나 판독 실패는 원안 채택의 근거가 아닙니다.
+                        pass
+                    elif cleared and decision["usable"]:
+                        entry.update(status="ok", review=cleared, reason=None, retained_by_comparison=True)
                         break
-                    scene, title, surface, info, detail, labels = arranged
-                    entry["arrangement"] = detail
-                    fixed = Image.alpha_composite(scene.convert("RGBA"), title).convert("RGB")
-                    seen = read_lettering(ai, fixed, rule)
-                    detail["lettering"] = seen
-                    if not _intact_arrangement(seen, texts[0], detail["parts"]):
-                        detail["discarded"] = "재배치한 제목 판독 불일치"
-                        break
-                    plate, placed_headline, plate_subject_mask, placement_info = scene, title, surface, info
-                    adj_support_boxes, support_layer, support_masks = draw_support(labels)
-                    issue = {**review, "scope": "arrangement"}
-                    before, suffix = "before_arrangement", suffix + "_arranged"
-                headline_plate = plate
-                adj_support_boxes, support_layer, support_masks = finish_price(
-                    adj_support_boxes, support_layer, support_masks)
-                pxy = placement_info["placed_xyxy"]
-                last_placement = entry["placement_1to1"] = placement_info
-                entry["placed_w_ratio"] = round((pxy[2] - pxy[0]) / size[0], 4)
-                entry["placed_h_ratio"] = round((pxy[3] - pxy[1]) / size[1], 4)
-                last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)
-                last_subject_nudge = []
-            elif edge_tone and "before_edge" not in entry:
-                # 윤곽 정보가 없는 이전 기획은 획을 키우지 않고 실제 바탕에 맞춰 잉크만 조정합니다.
+                    else:
+                        # 물체가 고정된 후보로 해결하지 못했을 때만 촬영 구도와 조판을 함께 고칩니다.
+                        from .poster_reframe import propose_arrangement
+
+                        arranged = propose_arrangement(
+                            ai, plate, placed_headline, plate_subject_mask, placement_info, concept, texts, rule,
+                            final, review, title_lines, reink=reink, plan=plan_guide_boxes,
+                            raw_alpha=None if split_polarity else raw_alpha)
+                        if arranged is not None:
+                            scene, title, surface, info, detail, labels = arranged
+                            entry["arrangement"] = detail
+                            fixed = Image.alpha_composite(scene.convert("RGBA"), title).convert("RGB")
+                            seen = read_lettering(ai, fixed, rule)
+                            detail["lettering"] = seen
+                            if not _intact_arrangement(seen, texts[0], detail["parts"]):
+                                detail["discarded"] = "재배치한 제목 판독 불일치"
+                            else:
+                                plate, placed_headline, plate_subject_mask, placement_info = scene, title, surface, info
+                                adj_support_boxes, support_layer, support_masks = draw_support(labels)
+                                issue = {**review, "scope": "arrangement"}
+                                before, suffix, repaired = "before_arrangement", suffix + "_arranged", True
+                    if repaired:
+                        headline_plate = plate
+                        adj_support_boxes, support_layer, support_masks = finish_price(
+                            adj_support_boxes, support_layer, support_masks)
+                        pxy = placement_info["placed_xyxy"]
+                        last_placement = entry["placement_1to1"] = placement_info
+                        entry["placed_w_ratio"] = round((pxy[2] - pxy[0]) / size[0], 4)
+                        entry["placed_h_ratio"] = round((pxy[3] - pxy[1]) / size[1], 4)
+                        last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)
+                        last_subject_nudge = []
+            if not repaired and edge_tone and "before_edge" not in entry:
+                # 구도 이동이 불필요하거나 실패한 명암 문제는 획을 키우지 않고 실제 바탕에 맞춰 잉크만 조정합니다.
                 colors = palette or _product_palette(photo, np.ones((1, 1), dtype=bool))
-                placed_headline, inks = _ink_headline(
+                recolored, inks = _ink_headline(
                     placed_headline, plate, [{"color": colors[edge_tone]}], colors)
-                placement_info["inks"] = inks
-                placement_info.pop("actual_placed_contrast_gap", None)
-                before, suffix = "before_edge", suffix + "_edge"
-            elif review["finding"] in SUPPORT_REPAIRS:
+                if recolored.tobytes() != placed_headline.tobytes():
+                    placed_headline = recolored
+                    placement_info["inks"] = inks
+                    placement_info.pop("actual_placed_contrast_gap", None)
+                    before, suffix, repaired = "before_edge", suffix + "_edge", True
+            elif not repaired and review["finding"] in SUPPORT_REPAIRS:
                 targets = SUPPORT_REPAIRS[review["finding"]]
                 recompose = all(repairs[role] >= 2 for role in targets)
                 if not recompose:
@@ -3858,7 +3861,8 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 adj_support_boxes, support_layer, support_masks = updated, layer, masks
                 last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)
                 last_subject_nudge = []
-            else:
+                repaired = True
+            if not repaired:
                 break
             entry[before] = {k: entry.pop(k) for k in ("candidate_file", "review", "support_boxes",
                                                         "ocr_ok", "ocr_lettering", "support_overlap_unresolved")}

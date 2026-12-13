@@ -303,9 +303,9 @@ copy_proof_prompt = """한국 상점의 포스터에서 가장 크게 인쇄할 
 세거나 다른 두 단위를 번갈아 세는 것으로 끝나면 rewrite다. 설명할 때만 보탠 동작이나 감각은
 제목에 없는 말이다. 리듬으로 이 결함을 덮지 않는다. 뒷말이 다른 뜻이나 비유로 이어지면 살린다.
 서로 다른 두 특징을 나란히 보여 주는 담백한 소개는 반복이 아니다. 억지로 이야기를 만들지 않는다.
-2. 상품명에 이미 있는 뜻과 모든 품목에 붙일 수 있는 칭찬, 막연한 기분이나 권유를 빼고 남는 말을
+2. 상품명에 이미 있는 뜻(단어만 비슷한 형용사나 흔한 품목어로 바꿔 쓴 말 포함)과 모든 품목에 붙일 수 있는 칭찬, 막연한 기분이나 권유를 빼고 남는 말을
 직접 인용한다. 같은 낱말도 구체적인 사용 동작과 이어져 감각을 전하면 그 구절은 온전히 남긴다.
-사진과 연결되는 재치와 비유는 살린다. 아무것도 남지 않거나 곁가지만 남으면 rewrite다.
+사진과 연결되는 재치와 비유는 살린다. 아무것도 남지 않거나 상품명 바꿔 쓰기·곁가지만 남으면 rewrite다.
 물건의 성질을 동작의 방식으로 잘못 옮기거나 낱말끼리
 호응하지 않거나 뒷말이 필요한 경우는 고친다. 장황한 어미와 설명은 덜고 의미가 잘 통하는 생략은 살린다.
 3. 상표와 확정 상품명은 유지한다. 자동 제목 안의 일반명사는 자료에서 옮긴 말도 따로 교정한다.
@@ -320,8 +320,8 @@ JSON만 반환한다. reading에 1번과 2번에서 인용한 말과 수식 관�
 evidence에 핵심 표현을 직접 뒷받침하는 원문이나 사진 속 실물 근거를 적는다.
 reason에 네 항목을 종합한 교정 이유를 적고 finding은 어느 항목이든 고칠 점이 있으면 rewrite,
 모두 적합할 때만 ready다. message는 보여주려는 특징 한 문장이다. rewrite일 때만 corrected에
-쓸 만한 말은 살리고 필요한 부분만 고친다. 살릴 말이 없으면 원문의 실제 매력을 손님이 기억할
-간결한 한마디로 쓴다. 공백 포함 24자 이내 한 줄. 상품명 복제, 사용법 제목, 꾸며낸 감상은 피한다.
+쓸 만한 말은 살리고 필요한 부분만 고친다. 살릴 말이 없으면 판매자 설명 문구를 그대로 베끼지 말고,
+사진 속 실제 특징이나 원문의 차별점을 손님이 기억할 간결한 한마디로 쓴다. 공백 포함 24자 이내 한 줄. 상품명 복제, 사용법 제목, 꾸며낸 감상은 피한다.
 """
 ground_prompt = """Prepare one image edit of photograph 1. Decide a physical set and an ink per headline line together.
 This is a colour pass. The position, scale and viewpoint in scene_layout and the shape,
@@ -477,7 +477,9 @@ Which preview best separates all headline strokes and the intended emphasis from
 including tiny final consonants? Also check that brighter lighting has not hidden pale product edges,
 that darker lighting has not swallowed dark ones, and that no halo or artificial cutout edge appears.
 If a coloured hook has less presence than the lead-in, prefer a clearer version retaining the product's
-pigment. Use monochrome as a second look at weak areas, not a requirement to flatten expressive colour.
+pigment. Also compare the headline's tonal presence against the price and product name at phone size:
+if the headline looks noticeably dimmer or recedes behind a brighter price, prefer the clearer pigment
+or lighting option instead of treating it as a tie. Use monochrome as a second look at weak areas, not a requirement to flatten expressive colour.
 Prefer natural depth, craft and character over absolute contrast. Retain the original for a tie.
 Return JSON {"pick":"one listed identifier","reason":"compare actual Korean words, surface and product in Korean"}.
 Preview order: """
@@ -659,8 +661,8 @@ art_review_prompt = """당신은 한국 상점 광고의 출고 검수자입니�
 • 제목과 상품명을 그대로 읽고, 제목의 핵심 단어가 실제로 무엇을 꾸미거나 가리키는지 쓰세요.
 어떤 물건의 성질을 동작의 방식으로 잘못 썼거나 낱말의 호응이 깨졌으면 copy입니다.
 의미가 선명한 생략은 유지하세요. 다음으로 제목을 가렸을 때 지나치는 매력이 무엇인지 짚으세요.
-상품명에 이미 있는 뜻과 누구나 할 수 있는 칭찬을 가렸을 때 손님에게 남는 구절을 인용하세요.
-이름을 풀어 쓴 다음 다른 상품에도 그대로 붙는 막연한 칭찬이나 기분만 덧붙인 경우,
+상품명에 이미 있는 뜻(단어만 비슷한 형용사나 흔한 품목어로 바꿔 쓴 말 포함)과 누구나 할 수 있는 칭찬을 가렸을 때 손님에게 남는 구절을 인용하세요.
+이름을 풀어 쓰거나 판매자 설명을 그대로 옮긴 다음 다른 상품에도 그대로 붙는 막연한 칭찬이나 기분만 덧붙인 경우,
 어순을 바꾸거나 권해서 상품명만 되풀이하는 경우, 주인공 대신 장식을 파는 경우,
 다른 품목으로 바꿔도 매번 통하는 추상적인 구호나 끊긴 말은 copy입니다.
 제목만 떼어 내 소리 내어 다시 읽으세요. 앞뒤에 같은 단위를 반복하거나 다른 단위로 바꿔도,
@@ -682,6 +684,8 @@ art_review_prompt = """당신은 한국 상점 광고의 출고 검수자입니�
 단위가 가장자리로 내몰리거나, 이름과 금액이 프레임 끝과 물체 사이에 끼는지 확인하세요.
 • 읽기와 디자인 적합성은 별개입니다. 제목과 가격이 전달하는 분위기를 먼저 묘사하고,
 사진과 문구가 약속하는 분위기와 비교하세요. 서로 충돌하면 선명하다는 이유로 통과시키지 마세요.
+휴대폰 크기에서 제목의 명도 대비와 존재감이 가격이나 상품명보다 눈에 띄게 약해 묻히지 않는지도 확인하세요.
+가격보다 제목이 탁하거나 흐려 시선이 가격에 먼저 뺏기면 완만한 대비로 두지 말고 light_edge나 dark_edge로 고치세요.
 강한 서체와 단순한 바탕도 대상과 메시지에 맞으면 장점입니다. 취향만으로 수정하지 마세요.
 
 실제 결함이 확인되면 지적한 핵심 원인을 해결할 finding을 고르세요. 상품 자체가 달라졌다면 hold,
@@ -745,7 +749,9 @@ text or tag can move. Keep all physical objects, the title and all other letteri
 Do not infer that a neutral photograph requires a restrained tone. A direct menu or price promotion
 is valid when consistent with the copy. If only a badge or price distracts, request a local repair.
 Judge colour harmony as a system. Identify the product pigment echoed in the typography. Check
-whether the hierarchy still works when reduced. For a warm or colourful product, avoid defaulting
+whether the hierarchy still works when reduced: if the headline looks noticeably dimmer or weaker in
+contrast against its surface than the price or product name at phone size, flag light_edge or dark_edge
+instead of accepting a muted title. For a warm or colourful product, avoid defaulting
 every role to flat near-black and white. A neutral product can support intentional monochrome.
 Flag a clashing label or outlined price with product or price. Preserve the mood of the art direction.
 Inspect headline, product name and price separately at phone size. For each describe the actual

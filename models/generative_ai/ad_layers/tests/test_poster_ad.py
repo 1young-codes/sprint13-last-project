@@ -3490,3 +3490,51 @@ def test_type_repair_keeps_the_face_for_a_new_baseline_and_checks_the_actual_ink
     assert not poster_ad._pending_title_repair([dict(last, review=feedback)])
     assert not poster_ad._title_settings(dict(feedback, typeface="unknown", baseline=["bad"]))
     assert not poster_ad._title_settings(dict(feedback, finding="ground"))
+
+
+def test_edge_finding_falls_back_to_ink_recolor_when_contour_does_not_move(tmp_path, monkeypatch):
+    from models.generative_ai.ad_layers import poster_contour, poster_depth, poster_layout, poster_reframe, poster_tones
+
+    plate = Image.new("RGB", (384, 384), "#2b2b2b")
+    subject = np.zeros((384, 384), dtype=bool)
+    subject[170:320, 120:260] = True
+    monkeypatch.setattr(poster_ad, "_compute_subject_mask", lambda *args: subject)
+    monkeypatch.setattr(poster_ad, "_plan_ground", lambda ai, photo, concept, *a, **k: concept)
+    monkeypatch.setattr(poster_ad, "_check_strokes", lambda *a: None)
+    monkeypatch.setattr(poster_ad, "_ink_support", lambda p, boxes, pal: boxes)
+    monkeypatch.setattr(poster_ad, "_choose_price", lambda ai, p, boxes, pal, r: boxes)
+    monkeypatch.setattr(poster_tones, "choose_tones", lambda ai, p, t, *a: (p, t, {"pick": "base"}))
+    monkeypatch.setattr(poster_tones, "choose_sales_surface", lambda ai, p, *a: (p, None))
+    monkeypatch.setattr(poster_layout, "choose_layout", lambda ai, p, t, initial, *a, **k: (initial, {"pick": "base"}))
+    monkeypatch.setattr(poster_depth, "choose_cover", lambda ai, p, t, s, m, info, *a, **k: (t, info, {"pick": "base"}))
+    monkeypatch.setattr(poster_contour, "choose_contour", lambda *a, **k: (
+        None, {"pick": "base", "preferred": "base", "usable": False, "reason": "이동 불필요"}))
+    monkeypatch.setattr(poster_reframe, "propose_arrangement", lambda *a, **k: None)
+    concept = {
+        **CONCEPT,
+        "product_palette": {"ink": "#181818", "paper": "#f2f2f2", "accent": "#8c8c8c", "muted": "#707070"},
+        "headline_inks": ["#8c8c8c"],
+    }
+    boxes = [
+        {"role": "headline", "text": TEXTS[0], "box": [0.10, 0.08, 0.88, 0.28], "color": "#8c8c8c"},
+        {"role": "product", "text": TEXTS[1], "box": [0.08, 0.80, 0.48, 0.88], "color": "#f2f2f2"},
+        {"role": "price", "text": TEXTS[2], "box": [0.60, 0.80, 0.92, 0.88], "color": "#f2f2f2"},
+    ]
+    dim_review = dict(READY, finding="light_edge", fix="Brighten the grey headline against the dark backdrop.")
+    ai = FakeAI(
+        {"lettering": []}, READY, {"items": boxes},
+        {"lettering": TEXTS[:1]},
+        {"lettering": TEXTS}, dim_review,
+        {"lettering": TEXTS}, READY, READY, READY,
+    )
+    settings = load_settings()
+    settings["poster"]["tries"] = 1
+    styled = Image.new("RGB", plate.size, "white")
+    styled.paste("black", (60, 40, 320, 100))
+    ok = poster_ad._render_concept(FakeModel([plate, styled]), ai, plate, concept, TEXTS, plate.size,
+                                   settings, tmp_path, mask_model=object())
+    assert ok and not ai.answers
+    last = json.loads((tmp_path / "poster.json").read_text(encoding="utf-8"))["attempts"][-1]
+    assert last["before_edge"]["review"]["finding"] == "light_edge"
+    assert last["candidate_file"].endswith("_edge.png")
+    assert last["placement_1to1"]["inks"] == [poster_ad._product_palette(plate, subject)["paper"]]
