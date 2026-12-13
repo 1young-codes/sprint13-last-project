@@ -354,6 +354,14 @@ def _proof(image, contact, line_height):
     return image.crop(box)
 
 
+def title_sample(image, support, rect, contact):
+    """가린 제목은 접점을 그대로 보고, 나머지는 판매 글씨가 끼지 않는 배경까지 읽습니다."""
+    margin = 0 if contact else max(1, (rect[3] - rect[1]) // 4)
+    while margin and _proof(support, rect, margin).getbbox():
+        margin //= 2
+    return _proof(image, rect, margin)
+
+
 def choose_cover(ai, plate, title, support, subject, placement, headline, rule, folder: Path, seed,
                  read_lettering, squeeze, *, layered=True, raw_alpha=None, reread=None):
     """가림 없는 원안과 실물 크기 비교. 합성 후 무힌트 판독이 틀리면 원안을 유지합니다."""
@@ -395,12 +403,7 @@ def choose_cover(ai, plate, title, support, subject, placement, headline, rule, 
     for label, layer, rect, contact in options:
         if verdict.get("pick") != label:
             continue
-        # 실제로 상품이 앞을 가린 합성본을 읽습니다. 원래 제목 정보는 판독자에게 주지 않습니다.
-        # 가리지 않은 글자는 첫·끝 획까지 읽히도록 주위 배경도 남깁니다.
-        margin = 0 if contact else max(1, (rect[3] - rect[1]) // 4)
-        if margin and _proof(support, rect, margin).getbbox():
-            margin = 0
-        sample = _proof(choices[label], rect, margin)
+        sample = title_sample(choices[label], support, rect, contact)
         seen = read_lettering(ai, sample, rule)
         record.update(proposed=label, lettering=seen)
         if reread and not contact and seen and squeeze("".join(seen)) != squeeze(headline):

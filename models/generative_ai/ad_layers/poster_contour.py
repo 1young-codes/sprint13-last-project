@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image, ImageColor, ImageFilter, ImageChops
 
 from .layers import to_float
-from .poster_depth import _stroke_radius, share_margin, source_ink
+from .poster_depth import _stroke_radius, share_margin, source_ink, title_sample
 
 
 def _curve(profile, valid):
@@ -228,7 +228,8 @@ def choose_contour(ai, plate, title, subject, placement, concept, texts, rule, p
     for name, scene, layer, info in options:
         if preferred != name:
             continue
-        seen = read(ai, choices[name].crop(info["placed_xyxy"]), rule)
+        sample = title_sample(choices[name], support, info["placed_xyxy"], info["contact_xyxy"])
+        seen = read(ai, sample, rule)
         record.update(proposed=name, lettering=seen)
         if not seen or normalize("".join(seen)) != normalize(texts[0]):
             record["discarded"] = "새로 배치한 제목 판독 불일치"

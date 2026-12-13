@@ -2813,7 +2813,10 @@ def test_across_uses_full_size_glyphs_and_rereads_before_changing_sides(tmp_path
     _, info, _ = choose_cover(ai, plate, title, support, mask, placement, "가나다", load_settings()["poster"],
                               tmp_path, 1, poster_ad.read_lettering, poster_ad.squeeze, layered=False, raw_alpha=raw)
     left, top, right, bottom = info["placed_xyxy"]
-    assert ai.calls[-1][1][0].shape[:2] == (bottom - top, right - left)
+    crop_h, crop_w = ai.calls[-1][1][0].shape[:2]
+    # 두 화소 너머의 다른 문구를 가져오지 않으면서 첫 획과 끝 획 밖의 여백을 남깁니다.
+    assert bottom - top < crop_h <= bottom - top + 4
+    assert right - left < crop_w <= right - left + 4
 
 
 def test_ground_uses_the_physical_rewrite_only_for_a_quoted_layout_note():
@@ -2912,3 +2915,19 @@ def test_price_glyph_options_use_only_real_fonts_and_keep_the_offer(badge, alter
         assert out["box"] == price["box"] and out["badge"] == badge and price["font"] == "do_hyeon"
     else:
         assert out is price
+
+
+def test_contour_title_sample_preserves_contacts_and_stops_at_neighbouring_letters():
+    from models.generative_ai.ad_layers.poster_depth import title_sample
+
+    poster = Image.new("RGB", (160, 100), "white")
+    poster.paste("black", (40, 20, 120, 80))
+    support = Image.new("RGBA", poster.size)
+    support.paste("red", (30, 30, 36, 52))
+    poster.paste(support, mask=support)
+    rect = (40, 20, 120, 80)
+    cropped = title_sample(poster, support, rect, None)
+    assert cropped.width > 80 and cropped.height > 60
+    assert set(c for _, c in cropped.getcolors()) == {(0, 0, 0), (255, 255, 255)}
+    touched = title_sample(poster, support, rect, (95, 74, 104, 80))
+    assert touched.tobytes() == poster.crop(rect).tobytes()
