@@ -79,6 +79,27 @@ def test_wrong_or_extra_lettering_is_caught():
     assert poster_ad.wrong_lettering(FakeAI({"wrong_key": []}), poster, TEXTS, rule) == "(판독 응답 오류)"
 
 
+def test_two_columns_accept_only_intact_printed_lines_in_role_order():
+    title, product, price = TEXTS
+    first, last = "커피 곁의", "딸기 달콤함"
+    printed = [[first, last], [product], [price]]
+    across = [product, first, price, last]
+    assert not poster_ad.lettering_matches(across, TEXTS)
+    ai = FakeAI({"lettering": across})
+    wrong, seen = poster_ad._check_lettering(
+        ai, Image.new("RGB", (8, 8)), TEXTS, load_settings()["poster"], printed_lines=printed)
+    assert wrong is None and seen == across
+    assert all(part not in ai.requests[0] for part in across)
+    for misread in ([product, last, price, first], [product, first, "6,500", last],
+                    [product, first, "5,600원", last], [product, first, price, "딸기 달콤항"],
+                    [product, "커피", price, "곁의 딸기 달콤함"], across + ["SALE"]):
+        assert not poster_ad.lettering_matches(misread, TEXTS, printed_lines=printed)
+    printed[1] = ["딸기 생크림", "케이크"]
+    both = [first, "딸기 생크림", last, "케이크", price]
+    assert poster_ad.lettering_matches(both, TEXTS, printed_lines=printed)
+    assert not poster_ad.lettering_matches(both, [title, "딸기 케이크", price], printed_lines=printed)
+
+
 def test_plate_first_pipeline_highcontrast_headline_and_rejects_polluted_or_empty(tmp_path, monkeypatch):
     settings = load_settings()
     plate = Image.new("RGB", (64, 64), (160, 20, 20))

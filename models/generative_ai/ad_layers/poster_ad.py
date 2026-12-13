@@ -427,11 +427,29 @@ def read_lettering(ai, poster: Image.Image, rule: dict) -> list[str] | None:
     return lettering
 
 
-def lettering_matches(seen: list[str], texts: list[str]) -> bool:
+def lettering_matches(seen: list[str], texts: list[str], *, printed_lines=None) -> bool:
     """역할(제목·상품명·가격) 간 읽기 순서 차이는 허용하되, 각 역할 내부 글자·숫자·'원'의 정확한 순서를 검사합니다."""
     joined = squeeze("".join(seen))
     targets = [squeeze(text) for text in texts]
-    return any(joined == "".join(order) for order in permutations(targets))
+    if any(joined == "".join(order) for order in permutations(targets)):
+        return True
+    if not printed_lines:
+        return False
+
+    # 두 단을 가로로 읽은 경우에도 실제 조판한 줄 단위로만 교차를 허용합니다.
+    roles = [[squeeze(line) for line in lines] for lines in printed_lines]
+    if ["".join(lines) for lines in roles] != targets or len(seen) != sum(map(len, roles)):
+        return False
+
+    def follows(index, remaining):
+        if index == len(seen):
+            return True
+        line = squeeze(seen[index])
+        return any(lines and lines[0] == line and follows(
+            index + 1, [*remaining[:i], lines[1:], *remaining[i + 1:]])
+            for i, lines in enumerate(remaining))
+
+    return follows(0, roles)
 
 
 def _shuffle_glyphs(items):
@@ -523,11 +541,12 @@ def _check_strokes(ai, alpha, lines, rule, disputed=None):
     return None
 
 
-def _check_lettering(ai, poster: Image.Image, texts: list[str], rule: dict) -> tuple[str | None, list[str] | None]:
+def _check_lettering(ai, poster: Image.Image, texts: list[str], rule: dict, *,
+                     printed_lines=None) -> tuple[str | None, list[str] | None]:
     seen = read_lettering(ai, poster, rule)
     if seen is None:
         return "(판독 응답 오류)", None
-    if lettering_matches(seen, texts):
+    if lettering_matches(seen, texts, printed_lines=printed_lines):
         return None, seen
     return " / ".join(seen), seen
 
@@ -2226,9 +2245,9 @@ def _review_art(ai, photo, poster, rule):
 
 
 def _review_graphic(ai, photo, scene, poster, title, masks, concept, texts, rule, *,
-                    previous, issue, proof, lettering_rule):
+                    previous, issue, proof, lettering_rule, printed_lines=None):
     """배경을 바꾼 시안의 글자, 상품과 조판을 이전 승인과 독립적으로 대조합니다."""
-    wrong, seen = _check_lettering(ai, poster, texts, lettering_rule)
+    wrong, seen = _check_lettering(ai, poster, texts, lettering_rule, printed_lines=printed_lines)
     if wrong is not None or not seen:
         return {"misread": wrong, "seen": seen}
     reference = previous if issue.get("finding") != "ready" else None
@@ -3408,7 +3427,11 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
             if any(_draws_product_divider(item) for item in adj_support_boxes):
                 final_rule = {**rule, "check_prompt": rule["check_prompt"] +
                               " Ignore the decorative graphic divider rule/accent bar beside or under the product name."}
-            wrong, ocr_seen = _check_lettering(ai, final, texts, final_rule)
+            title_lines = [b["text"] for b in headline_boxes]
+            product_lines = next((b["product_lines"] for b in adj_support_boxes
+                                  if b.get("product_lines")), [texts[1]])
+            printed_lines = [title_lines, product_lines, [texts[2]]]
+            wrong, ocr_seen = _check_lettering(ai, final, texts, final_rule, printed_lines=printed_lines)
             if wrong and palette and ocr_seen and _misread_support(ocr_seen, texts):
                 verified = _verify_support_reading(ai, final, texts, ocr_seen, final_rule, entry,
                                                    adj_support_boxes, support_masks)
@@ -3419,7 +3442,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 if palette:
                     verified = _verify_title_reading(
                         ai, final, placed_headline, texts, ocr_seen, final_rule, entry,
-                        lines=[b["text"] for b in headline_boxes], shifts=title_shifts)
+                        lines=title_lines, shifts=title_shifts)
                 else:
                     verified = _reread_typeset(ai, final, text_layer, texts, final_rule, ocr_seen, entry, "poster")
                 if verified:
@@ -3492,7 +3515,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 def validate_scene(scene, candidate):
                     return _review_graphic(
                         ai, photo, scene, candidate, placed_headline, support_masks, concept, texts, rule,
-                        previous=final, issue=review, proof=proof, lettering_rule=final_rule)
+                        previous=final, issue=review, proof=proof, lettering_rule=final_rule, printed_lines=printed_lines)
 
                 graphic_name = f"candidate_s{used_seed}{suffix}_graphic.png"
                 changed, entry["graphic"] = choose_graphic(
