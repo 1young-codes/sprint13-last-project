@@ -191,15 +191,28 @@ def _select_style(concept, suggested, used):
 
 def plan_poster_copy(ai, photo, fields, idea, rule):
     """자동 작성한 문구만 독립적으로 교정합니다. 원고 오류는 그림의 문자 대조로 잡을 수 없습니다."""
-    from .creative_brief import MAX_HEADLINE_LENGTH, plan_copy, required_text
-    from ..photo_retouch.interpret import parse_json
+    from .creative_brief import plan_copy
 
     brief = plan_copy(ai, photo, fields, idea)
+    brief.pop("auto_copy", None)
     if "headline" in fields:
         return brief
-    data = {"product": fields["product_name"], "owner_idea": idea, "headline": brief["headline"],
-            "facts": {k: fields[k] for k in ("usage_example", "unit", "notes") if k in fields},
-            "draft_message": brief.get("message"), "draft_evidence": brief.get("evidence")}
+    inputs = {"product": fields["product_name"], "owner_idea": idea,
+              "facts": {k: fields[k] for k in ("usage_example", "unit", "notes") if k in fields}}
+    brief = _edit_copy(ai, photo, brief, inputs, rule)
+    brief["auto_copy"] = {"inputs": inputs, "photo": _photo_digest(photo),
+                          "texts": poster_texts(fields, brief["headline"])}
+    return brief
+
+
+def _edit_copy(ai, photo, brief, inputs, rule, *, problem=None):
+    from .creative_brief import MAX_HEADLINE_LENGTH, required_text
+    from ..photo_retouch.interpret import parse_json
+
+    data = {**inputs, "headline": brief["headline"], "draft_message": brief.get("message"),
+            "draft_evidence": brief.get("evidence")}
+    if problem:
+        data["rejected_reason"] = problem
     prompt = rule["copy_review_prompt"] + json.dumps(data, ensure_ascii=False)
     answer = parse_json(ai.ask("poster_copy_review", [to_float(photo)], prompt, model=rule["check_model"]))
     headline = " ".join(required_text(answer, "headline", "문구 교정").split())
@@ -215,7 +228,7 @@ def plan_poster_copy(ai, photo, fields, idea, rule):
     if len(options) > 1:
         # 선택자에게는 각 초안의 출처나 생성자가 주장한 장점을 넘기지 않습니다.
         random.Random(_photo_digest(photo)).shuffle(options)
-        choice = {k: data[k] for k in ("product", "owner_idea", "facts")}
+        choice = dict(inputs)
         choice["options"] = {i: line for i, line in enumerate(options, 1)}
         prompt = rule["copy_selection_prompt"] + json.dumps(choice, ensure_ascii=False)
         verdict = parse_json(ai.ask("poster_copy_choice", [to_float(photo)], prompt, model=rule["check_model"]))
@@ -301,6 +314,10 @@ def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict,
     used = {axis: set() for axis in STYLE_OPTIONS}
     for idx, concept in enumerate(concepts[:rule["concepts"]]):
         concept.pop("input_conflict", None)
+        # 기획 모델이 판매자의 확정 문구를 수정 대상으로 지정할 수 없게 합니다.
+        concept.pop("auto_copy", None)
+        if "headline" not in fields and brief.get("auto_copy"):
+            concept["auto_copy"] = brief["auto_copy"]
         if conflict:
             concept["input_conflict"] = conflict
         lines = concept.get("headline_lines")
@@ -2164,7 +2181,7 @@ def _review_art(ai, photo, poster, rule):
         data = parse_json(ai.ask("poster_art", previews, rule["art_review_prompt"], model=rule["check_model"]))
     except ValueError:
         data = {}
-    if (isinstance(data, dict) and data.get("finding") in ("ready", "ground", "composition", "headline", "hold", *SUPPORT_REPAIRS)
+    if (isinstance(data, dict) and data.get("finding") in ("ready", "ground", "composition", "headline", "copy", "hold", *SUPPORT_REPAIRS)
             and isinstance(data.get("observation"), str) and data["observation"].strip()):
         issue = data["finding"] != "ready"
         if not issue or (isinstance(data.get("fix"), str) and data["fix"].strip()):
@@ -2790,7 +2807,7 @@ def _matching_conflict(concept, photo, texts):
 
 def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], size: tuple[int, int], settings: dict,
                 folder: Path, *, mask_model=None) -> bool:
-    """한 구도에서 부분 수정이 실패하면 원본과 판매 정보를 고정하고 다른 구도를 한 번 검수합니다."""
+    """부분 수정이 실패하면 원본과 판매자 입력을 고정하고 한 번만 다시 기획합니다."""
     # 자동 진단은 이 사진과 상품명에서만 유효합니다. 저장한 다른 기획의 보류를 이어받지 않습니다.
     conflict = _matching_conflict(concept, photo, texts)
     if conflict:
@@ -2824,6 +2841,18 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         f"Problem to resolve: {reason}. Keep: {review.get('keep', 'the real product')}. "
         "Give each selling detail its own readable field. Make the framing, graphic and lettering interlock.")}
     fields = {"product_name": texts[1], "price_krw": int(texts[2].replace(",", "").removesuffix("원"))}
+    if review.get("finding") == "copy":
+        source = concept.get("auto_copy")
+        if (not isinstance(source, dict) or source.get("texts") != texts
+                or source.get("photo") != _photo_digest(photo) or not isinstance(source.get("inputs"), dict)):
+            return False
+        try:
+            brief = _edit_copy(ai, photo, {"headline": texts[0]}, source["inputs"], rule, problem=reason)
+        except ValueError:
+            return False
+        if squeeze(brief["headline"]) == squeeze(texts[0]) or not brief.get("message"):
+            return False
+        texts = poster_texts(fields, brief["headline"])
     generation = {**settings["generation"], "seed": settings["generation"]["seed"] + rule["tries"]}
     previous = None
     if record["product_verified"] and review.get("finding") == "ground" and record.get("concept", {}).get("product_palette"):
@@ -2871,6 +2900,8 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             path.replace(archive / name)
     alternative["previous_layout"] = layout
     alternative["revision_reason"] = reason
+    if review.get("finding") == "copy":
+        alternative["copy_revision"] = brief["copy_revision"]
     if alternative.get("input_conflict"):
         _record_input_conflict(folder, photo, texts, alternative, alternative["input_conflict"])
         return False
@@ -3408,11 +3439,12 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
             if revision == 0 and review["finding"] == "ready":
                 review = entry.get("layout_comparison", {}).get("issue", review)
             cleared = None
-            if palette and review["finding"] == "ready":
+            if palette and review["finding"] in ("ready", "composition", "headline"):
                 art = _review_art(ai, photo, final, rule)
                 entry.setdefault("art_reviews", []).append({"file": cand_name, **art})
-                if art["finding"] != "ready":
-                    # 원본 대조와 판독, 판매 정보 검수를 모두 마치고 조형 의견만 갈린 상태를 구별합니다.
+                # 문구 자체나 장면에 문제가 있으면 같은 말을 다시 배치하기 전에 원인을 해결합니다.
+                if art["finding"] in ("copy", "hold", "ground") or (
+                        review["finding"] == "ready" and art["finding"] != "ready"):
                     if art["finding"] == "composition":
                         cleared = review
                     review = art

@@ -1922,7 +1922,7 @@ def test_mixed_lettering_is_only_retained_after_visible_comparison(tmp_path, cho
     assert all((tmp_path / name).exists() for name in result["files"].values())
 
 
-@pytest.mark.parametrize("finding", ["ready", "ground", "composition", "headline", "support", "product", "price", "hold", "other"])
+@pytest.mark.parametrize("finding", ["ready", "ground", "composition", "headline", "copy", "support", "product", "price", "hold", "other"])
 def test_independent_art_review_sees_only_the_real_source_and_final_preview(finding):
     result = {"finding": finding, "observation": "기존 바닥의 일부가 새 바탕에 남는다."}
     if finding != "ready":
@@ -2134,7 +2134,7 @@ def _composition_vote(number, usable=True):
 @pytest.mark.parametrize("approval,route", [
     (True, "reframe"), (False, "reframe"), (True, "contour"), (False, "contour"),
     (True, "spacing"), (False, "spacing"),
-    (True, "retain"), (False, "retain"), (False, "incomplete"), (False, "primary"),
+    (True, "retain"), (False, "retain"), (False, "incomplete"), (False, "primary"), (False, "copy"),
 ])
 def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypatch, approval, route):
     from models.generative_ai.ad_layers import poster_layout, poster_tones
@@ -2184,10 +2184,14 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
         monkeypatch.setattr(poster_contour, "_comparison_order", list)
         subject[:125] = False
         issue.update(finding="composition", fix="Follow the silhouette")
+        if route in ("contour", "primary"):
+            responses.insert(1, READY)
         if route == "contour":
             responses.extend([_composition_vote(2), {"lettering": TEXTS[:1]}])
         elif route == "primary":
             responses.append(_composition_vote(1))
+        elif route == "copy":
+            responses = [issue, dict(issue, finding="copy", fix="Put the cake first.")]
         else:
             vote = _composition_vote(1, approval)
             if route == "incomplete":
@@ -2203,6 +2207,10 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
     assert not ai.answers
     data = json.loads((tmp_path / "poster.json").read_text(encoding="utf-8"))
     last = data["attempts"][-1]
+    if route == "copy":
+        assert last["review"]["finding"] == "copy" and ai.calls[-1][0] == "poster_art"
+        assert "contour" not in last
+        return
     if route in ("retain", "incomplete", "primary"):
         assert ai.calls[-1][0] == "poster_contour"
         assert last["candidate_file"] == "candidate_s0.png"
@@ -2539,3 +2547,42 @@ def test_first_design_compares_both_titles_and_rechecks_the_selected_pixels(tmp_
     assert [step for step, _ in ai.calls[-6:]] == [
         "poster_lettering_options", "poster_lettering", "poster_lettering", "poster_review", "poster_phone", "poster_art"]
     assert np.array_equal(ai.calls[-5][1][0], poster_ad.to_float(Image.open(tmp_path / saved["typeset"])))
+
+
+@pytest.mark.parametrize("mode", ["automatic", "owner", "other_photo", "edited", "unchanged"])
+def test_only_the_original_automatic_headline_can_change_after_visual_review(tmp_path, monkeypatch, mode):
+    from models.generative_ai.ad_layers import creative_brief
+
+    photo = Image.new("RGB", (24, 24))
+    settings = load_settings()
+    fields = FIELDS | ({"headline": TEXTS[0]} if mode == "owner" else {})
+    monkeypatch.setattr(creative_brief, "plan_copy", lambda *args: dict(BRIEF))
+    brief = poster_ad.plan_poster_copy(FakeAI(BRIEF), photo, fields, "층을 강조", settings["poster"])
+    injected = {**CONCEPT, "auto_copy": {"inputs": {}, "texts": TEXTS, "photo": poster_ad._photo_digest(photo)}}
+    concept = poster_ad.plan_concepts(FakeAI({"concepts": [injected]}), photo, fields, brief, settings["poster"])[0]
+    if mode == "owner":
+        assert "auto_copy" not in concept
+    if mode == "other_photo":
+        photo.putpixel((0, 0), (20, 20, 20))
+    submitted = ["따로 정한 제목", *TEXTS[1:]] if mode == "edited" else TEXTS.copy()
+    calls = []
+
+    def render(model, ai, photo, direction, texts, size, settings, folder, **kwargs):
+        calls.append((direction, texts))
+        failed = {"product_verified": True, "attempts": [{"review": {"finding": "copy", "fix": "Lead with cake."}}]}
+        (folder / "poster.json").write_text(json.dumps(failed), encoding="utf8")
+        return len(calls) == 2
+
+    monkeypatch.setattr(poster_ad, "_render_concept", render)
+    answer = dict(headline=TEXTS[0] if mode == "unchanged" else "한 층 더 달콤하게",
+                  reason="케이크 단면이 보인다", message="딸기와 크림 층")
+    ai = FakeAI(answer, {"concepts": [CONCEPT]})
+    ok = poster_ad.make_poster(None, ai, photo, concept, submitted, photo.size, settings, tmp_path)
+    assert calls[0][1] == submitted and ok == (mode == "automatic")
+    if ok:
+        assert calls[1][1] == [answer["headline"], *TEXTS[1:]]
+        assert "층을 강조" in ai.requests[0] and "Lead with cake." in ai.requests[0]
+        assert calls[1][0]["copy_revision"]["original"] == submitted[0]
+        assert (tmp_path / "rejected" / "poster.json").exists()
+    else:
+        assert len(calls) == 1 and len(ai.calls) == int(mode == "unchanged")
