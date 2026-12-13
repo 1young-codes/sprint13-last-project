@@ -437,10 +437,12 @@ Look for type shaped and placed in relation to this subject, with room around al
 negative space, and impact at phone size. A bold headline can complement a strong subject. A quiet
 or asymmetric composition can be just as persuasive. Neither a bigger title nor safer spacing alone wins.
 Then check the detail images, one per poster in the same order. These are crops, not the composition.
-Check if the first and last strokes are readable against their new surroundings. Protect the character
+Trace the ink across the WHOLE title. Where a cast shadow, edge of a supporting object or texture
+crosses any letter, identify the syllable and compare its silhouette with adjacent letters. If a word
+needs context to rescue a vanishing stroke, prefer the strongest option that preserves its shape. Protect the character
 of the Korean, visible subject, and any expressive integration that makes the original work. Distinguish
 intentional overlap behind the subject from barely touching a rim or the price by accident. Reject
-a distracting underline, stray fragments, unintended collision or missing stroke. In the base, identify exactly how the nearest strokes and subject meet. If its proportions or a
+a distracting underline, stray fragments, unintended collision or missing stroke. In the base, identify how the nearest strokes and subject meet. If its proportions or a
 legible overlap are already doing expressive work, retain them. Move the words only to solve a
 visible problem or establish a more specific visual relationship. When tied keep base.
 Return JSON {"reason":"in Korean compare the strongest two whole layouts explicitly, then check the nearest edges","pick":"one listed identifier"}.

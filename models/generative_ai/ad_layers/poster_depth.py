@@ -260,17 +260,26 @@ def spread_options(title, support, subject, placement, plate=None, *, opposite=F
             return max(margin, min(width - w - margin, (x1 + x2 - w) // 2))
         return margin if left else width - margin - w
 
-    front = surface if above else surface[::-1]
     lettering = ink if above else ink[::-1]
     occupied = np.asarray(support.getchannel("A")) > 0
     clearance = distance_transform_edt(~occupied) if occupied.any() else None
     # 실제 활자 아랫선과 피사체 윗선을 비교해 확대 가능한 폭을 먼저 탐색합니다.
     lower = crop.height - 1 - lettering[::-1].argmax(axis=0)
     columns = lettering.any(axis=0)
-    limits = front.argmax(axis=0)
-    valid = front.any(axis=0)
-    treatments = (("across", 3),) if opposite else (("spread", 3), ("weave", -1))
+    treatments = (("across", 3), ("outer", 3)) if opposite else (("spread", 3), ("weave", -1))
+    enlarged = None
     for name, spacing in treatments:
+        field = surface
+        # 반대편으로 옮긴 글자가 받침에 걸리면 그 자리에 보이는 바탕으로도 한 번 맞춰 봅니다.
+        if name == "outer":
+            if plate is None or enlarged is None:
+                continue
+            field = _field_edge(plate, enlarged, surface, radius)
+            if not (field & (np.asarray(enlarged.getchannel("A")) > 127)).any():
+                continue
+        front = field if above else field[::-1]
+        limits = front.argmax(axis=0)
+        valid = front.any(axis=0)
         for w in range(width - margin * 2, crop.width, -radius):
             scale = w / crop.width
             h = round(crop.height * scale)
@@ -297,7 +306,7 @@ def spread_options(title, support, subject, placement, plate=None, *, opposite=F
             # 확대안은 기존 판매 정보와 주 획 하나가 들어갈 간격을 두고 그립니다.
             if clearance is not None and np.any(clearance[y:y+h, x:x+w][mark] < 2 * radius * scale):
                 continue
-            hit = mark & surface[y:y+h, x:x+w]
+            hit = mark & field[y:y+h, x:x+w]
             if (name == "weave") != bool(hit.any()):
                 continue
             contact = None
@@ -308,10 +317,11 @@ def spread_options(title, support, subject, placement, plate=None, *, opposite=F
                 form.putalpha(ImageChops.multiply(form.getchannel("A"), ImageChops.invert(alpha)))
             layer = Image.new("RGBA", title.size)
             layer.alpha_composite(form, (x, y))
+            enlarged = layer
             yield name, layer, (x, y, x+w, y+h), contact
             break
 
-    if plate is None:
+    if opposite or plate is None:
         return
     # 용기나 받침이 마스크 밖에 있으면 제목 뒤의 바탕을 기준으로 원래 행 위치에서도 키워 봅니다.
     edge = _field_edge(plate, title, surface, radius)
@@ -375,7 +385,7 @@ def choose_cover(ai, plate, title, support, subject, placement, headline, rule, 
     options = list(cover_options(title, subject, placement)) if layered else []
     source = source_ink(raw_alpha, placement)
     options.extend(spread_options(title, support, subject, placement, plate, source=source))
-    options.extend(spread_options(title, support, subject, placement, opposite=True, source=source))
+    options.extend(spread_options(title, support, subject, placement, plate, opposite=True, source=source))
     if not options:
         return title, placement, {"pick": "base", "reason": "제목과 상품이 만나는 위치가 없음"}
     choices = {"base": compose(title)}
@@ -414,7 +424,8 @@ def choose_cover(ai, plate, title, support, subject, placement, headline, rule, 
             record["discarded"] = "가림 뒤 제목 판독 불일치"
             break
         record["pick"] = label
-        record["mode"] = {"swash": "flourish", "spread": "open", "field": "open", "across": "open"}.get(label, "lettering")
+        record["mode"] = {"swash": "flourish", "spread": "open", "field": "open", "across": "open",
+                          "outer": "open"}.get(label, "lettering")
         result = {**placement, "depth_behind_applied": record["mode"] == "lettering",
                   "graphic_behind_applied": label == "swash", "placed_xyxy": list(rect),
                   "before_cover_xyxy": prior, "contact_xyxy": list(contact) if contact else None}

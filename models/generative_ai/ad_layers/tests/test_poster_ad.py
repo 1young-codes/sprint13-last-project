@@ -2935,3 +2935,33 @@ def test_contour_title_sample_preserves_contacts_and_stops_at_neighbouring_lette
     assert set(c for _, c in cropped.getcolors()) == {(0, 0, 0), (255, 255, 255)}
     touched = title_sample(poster, support, rect, (95, 74, 104, 80))
     assert touched.tobytes() == poster.crop(rect).tobytes()
+
+
+@pytest.mark.parametrize("bottom", [True, False])
+def test_opposite_margin_compares_unmasked_prop_without_losing_the_open_title(bottom):
+    from models.generative_ai.ad_layers.poster_depth import spread_options
+
+    plate = Image.new("RGB", (300, 300), "white")
+    subject = np.zeros((300, 300), dtype=bool)
+    subject[110:190, 50:250] = True
+    title = Image.new("RGBA", plate.size)
+    y = 253 if bottom else 25
+    for x in (65, 96, 127, 158):
+        for dy in (0, 7, 14):
+            title.paste("black", (x, y+dy, x+24, y+dy+3))
+    support = Image.new("RGBA", plate.size)
+    info = {"placed_xyxy": title.getbbox()}
+
+    def options():
+        return {name: np.asarray(layer.getchannel("A")) > 127 for name, layer, _, _ in
+                spread_options(title, support, subject, info, plate, opposite=True)}
+
+    plain = options()
+    assert set(plain) == {"across"}
+    plate.paste("#241B10", (90, 70, 210, 230))
+    on_board = np.asarray(plate.convert("L")) < 128
+    actual = options()
+    assert np.array_equal(actual["across"], plain["across"]) and (actual["across"] & on_board).any()
+    assert actual["outer"].any() and not (actual["outer"] & on_board).any()
+    support.paste("black", (0, 0, *support.size))
+    assert not options()
