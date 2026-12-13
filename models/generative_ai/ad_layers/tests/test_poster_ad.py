@@ -728,7 +728,8 @@ def test_bottom_stack_order_joint_subject_nudge_and_local_contrast():
     # 설정 회귀: plate_prompt는 다품목 개수 보존을 명시하고, headline_block_prompt는 특정 치즐 세리프 편향을 강요하지 않아야 함
     rule = load_settings()["poster"]
     assert "exact item count" in rule["plate_prompt"]
-    assert "NOT defaulting to pointed chisel serifs" in rule["headline_block_prompt"]
+    assert "chisel serifs" not in rule["headline_block_prompt"]
+    assert "solid strokes" in rule["headline_block_prompt"]
 
 
 def test_style_selection_keeps_assigned_layout_without_generating_extra_posters():
@@ -2586,3 +2587,42 @@ def test_only_the_original_automatic_headline_can_change_after_visual_review(tmp
         assert (tmp_path / "rejected" / "poster.json").exists()
     else:
         assert len(calls) == 1 and len(ai.calls) == int(mode == "unchanged")
+
+
+def test_photo_planner_selects_layout_and_set_independently_and_ground_keeps_placement():
+    rule = {**load_settings()["poster"], "concepts": 1}
+    photo = Image.new("RGB", (8, 8))
+    plan = {"layout_slot": 3, "set_slot": 2, "style_slot": 1, "scene_layout": "Full item high left.",
+            "open_field": "Clear foreground below the item.", "type_layout": "Lock up under the base."}
+    light = {"inks": ["ink"], "backdrop": "Slate.", "scene_layout": "Item at bottom.",
+             "open_field": "Cool pale blue.", "art_direction": "One light shaft.", "accents": "Daylight."}
+    ai = FakeAI({"concepts": [plan]}, light)
+    concept, = poster_ad.plan_concepts(ai, photo, FIELDS, BRIEF, rule)
+    options = poster_ad.sample_creative_directions(3, f"{FIELDS['product_name']}|{BRIEF['message']}|{BRIEF['headline']}|0")
+    axes = concept["creative_axes"]
+    assert axes["backdrop_world"] == options[1]["backdrop_world"]
+    assert axes["macro_layout"] == options[2]["macro_layout"]
+    assert axes["depth_behind_subject"] == options[2]["depth_behind_subject"]
+    assert axes["type_voice"] == options[0]["type_voice"]
+    revised = poster_ad._plan_ground(ai, photo, concept, {"ink": "#123456"}, rule)
+    assert plan["type_layout"] in ai.requests[1] and plan["open_field"] in ai.requests[1]
+    prompt = poster_ad.plate_request(revised, rule)
+    assert plan["scene_layout"] in prompt and light["scene_layout"] not in prompt
+    assert plan["open_field"] in prompt and light["open_field"] in prompt
+    assert all(s not in prompt for s in (*TEXTS, plan["type_layout"], "#123456"))
+    assert "50/50" not in prompt and "70–92%" not in ai.requests[0]
+
+
+def test_layout_slot_is_distinct_and_skips_an_unworkable_direction():
+    photo = Image.new("RGB", (8, 8))
+    rule = load_settings()["poster"]
+    ai = FakeAI({"concepts": [{"layout_slot": 3, "set_slot": 2}, {"layout_slot": 3, "set_slot": []},
+                              {"layout_slot": False, "set_slot": 2}]})
+    plans = poster_ad.plan_concepts(ai, photo, FIELDS, BRIEF, rule)
+    for key in ("layout_slot", "set_slot"):
+        assert sorted(c[key] for c in plans) == [1, 2, 3]
+    old = plans[0]["creative_axes"]["macro_layout"]
+    ai = FakeAI({"concepts": [{"layout_slot": 3}]})
+    retry, = poster_ad.plan_concepts(ai, photo, FIELDS, BRIEF, {**rule, "concepts": 1}, avoid_layout=old)
+    assert old not in ai.requests[0]
+    assert retry["creative_axes"]["macro_layout"] != old

@@ -51,7 +51,7 @@ def poster_texts(fields: dict, headline: str) -> list[str]:
     return [headline, fields["product_name"], f"{fields['price_krw']:,}원"]
 
 
-# 2018-2022 한국 상업용 포스터 92장 분석 기반 5개 직교 디자인 축 (10 x 6 x 8 x 5 x 5 = 12,000 조합)
+# 기획자가 실제 사진과 문구를 보고 조합할 수 있는 출발점입니다.
 BACKDROP_WORLDS: tuple[tuple[str, str], ...] = (
     ("color_flood_vivid", "Vibrant saturated single-hue colour-flood studio sweep derived organically from the product's flavour/palette"),
     ("two_tone_colorblock", "Crisp horizontal two-tone studio colour-block (contrasting upper backdrop wall colour meeting a different tabletop surface colour)"),
@@ -66,12 +66,12 @@ BACKDROP_WORLDS: tuple[tuple[str, str], ...] = (
 )
 
 MACRO_LAYOUTS: tuple[tuple[str, str], ...] = (
-    ("monumental_top_masthead", "Commanding full-width upper display headline (72-90% width) over generous open top space, hero product anchored lower (42-95%)"),
-    ("asymmetric_split_editorial", "Decisive 50/50 asymmetric left-or-right product framing with large stacked display headline + support lockup owning the opposite open half"),
-    ("framed_top_bottom_band", "Poised upper display lockup + prominent centered/mid hero product + crisp bottom-band or lower-corner price anchor"),
-    ("diagonal_pop_energy", "Energetic dynamic composition with a gently tilted (-4 to +4 deg) playful display headline and lively counterbalanced hero placement"),
-    ("minimal_gallery_card", "Generous gallery breathing margins around a sculpted centered hero with refined upper-or-lower display typography and calm negative space"),
-    ("magazine_cover_depth", "Monumental full-width upper headline (76-92% width) spanning cleanly behind the topmost tip/edge of a tall hero product (magazine-cover depth layering, keeping every Korean syllable clearly readable)"),
+    ("monumental_top_masthead", "A large wordmark caps the image. Let one real edge enter its silhouette. Align the offer beside that point of contact."),
+    ("asymmetric_split_editorial", "Interlock two unequal masses side by side. Nest the headline and the offer in the negative shape left by the product."),
+    ("lower_display", "Let the product lead from high in frame. Give its base or shadow a broad answering wordmark in the foreground below it."),
+    ("diagonal_pop_energy", "Carry a real diagonal from a high off-centre detail into a low opposing wordmark. Let the smaller type mark the turn."),
+    ("edge_to_edge", "Show the complete item at close range. Let its setting bleed out of frame. Fit type into the deepest opening along its flank."),
+    ("magazine_cover_depth", "Run a large wordmark through the middle plane behind a distinctive edge of the product. Keep the words intact."),
 )
 
 TYPE_VOICES: tuple[tuple[str, str], ...] = (
@@ -154,7 +154,7 @@ def _format_direction_briefs(directions: list[dict]) -> str:
     lines: list[str] = []
     for d in directions:
         lines.append(
-            f"Concept {d['slot']}:\n"
+            f"Slot {d['slot']}:\n"
             f"  - Backdrop World ({d['backdrop_world']}): {d['backdrop_desc']}\n"
             f"  - Macro Layout ({d['macro_layout']}): {d['layout_desc']}\n"
             f"  - 2D Type Voice ({d['type_voice']}): {d['voice_desc']}\n"
@@ -292,10 +292,13 @@ def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict,
 
     texts = poster_texts(fields, brief["headline"])
     seed_key = f"{fields['product_name']}|{brief.get('message', '')}|{brief.get('headline', '')}|{diversity_seed}"
-    directions = sample_creative_directions(max(3, rule["concepts"]), seed_key)
+    count = rule["concepts"]
+    directions = sample_creative_directions(max(3, count), seed_key)
     if avoid_layout:
-        directions.sort(key=lambda d: d["macro_layout"] == avoid_layout)
-        directions = [dict(d, slot=i) for i, d in enumerate(directions, 1)]
+        # 재기획은 한 장만 요청합니다. 선택지에도 실패했던 구도를 남기지 않습니다.
+        others = [d for d in directions if d["macro_layout"] != avoid_layout]
+        if len(others) >= count:
+            directions = [dict(d, slot=i) for i, d in enumerate(others, 1)]
     request = rule["concept_prompt"].format(
         product=fields["product_name"],
         message=brief["message"],
@@ -310,9 +313,20 @@ def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict,
     conflict = None
     if response.get("source_conflict") is True:
         conflict = _source_conflict(ai, photo, fields["product_name"], rule)
-    available = {d["slot"]: d for d in directions}
+    by_slot = {d["slot"]: d for d in directions}
+    available = {axis: list(by_slot) for axis in ("layout_slot", "set_slot", "style_slot")}
+
+    def choose(axis, concept):
+        slots = available[axis]
+        slot = concept.get(axis)
+        if type(slot) is not int or slot not in slots:
+            slot = slots[0]
+        slots.remove(slot)
+        concept[axis] = slot
+        return by_slot[slot]
+
     used = {axis: set() for axis in STYLE_OPTIONS}
-    for idx, concept in enumerate(concepts[:rule["concepts"]]):
+    for concept in concepts[:rule["concepts"]]:
         concept.pop("input_conflict", None)
         # 기획 모델이 판매자의 확정 문구를 수정 대상으로 지정할 수 없게 합니다.
         concept.pop("auto_copy", None)
@@ -324,15 +338,12 @@ def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict,
         if (not isinstance(lines, list) or not all(isinstance(s, str) for s in lines)
                 or squeeze("".join(lines)) != squeeze(brief["headline"])):
             concept["headline_lines"] = [brief["headline"]]
-        # 구도는 순환하되 서체와 색, 보조 문구는 상품에 어울리는 조합을 고릅니다.
-        layout = directions[idx]
-        slot = concept.get("style_slot")
-        if type(slot) is not int or slot not in available:
-            slot = next(iter(available))
-        style = available.pop(slot)
-        concept["style_slot"] = slot
+        layout = choose("layout_slot", concept)
+        backdrop = choose("set_slot", concept)
+        style = choose("style_slot", concept)
         concept["creative_axes"] = {
-            **{key: layout[key] for key in ("backdrop_world", "macro_layout", "depth_behind_subject")},
+            "backdrop_world": backdrop["backdrop_world"],
+            "macro_layout": layout["macro_layout"], "depth_behind_subject": layout["depth_behind_subject"],
             **_select_style(concept, style, used), "outlined_pop": False,
         }
     return concepts[:rule["concepts"]]
@@ -344,7 +355,7 @@ def _plan_ground(ai, photo, concept, palette, rule, *, previous=None, feedback=N
 
     images = [photo]
     brief = {key: concept.get(key) for key in ("scene_layout", "art_direction", "backdrop", "accents",
-                                               "headline_lines", "type_layout", "headline_style", "creative_axes")}
+                                               "headline_lines", "type_layout", "open_field", "big_idea", "creative_axes")}
     world = (concept.get("creative_axes") or {}).get("backdrop_world")
     brief["set_direction"] = dict(BACKDROP_WORLDS).get(world, concept.get("backdrop"))
     brief["swatches"] = palette
@@ -362,6 +373,10 @@ def _plan_ground(ai, photo, concept, palette, rule, *, previous=None, feedback=N
     keys = plan.get("inks")
     if not isinstance(keys, list) or not 1 <= len(keys) <= 2 or not all(isinstance(k, str) and k in palette for k in keys):
         return concept
+    if previous is None and concept.get("scene_layout") and concept.get("open_field"):
+        # 첫 배색에서 촬영 구도를 다시 쓰면 이미 정한 활자 자리가 사라집니다.
+        plan["scene_layout"] = concept["scene_layout"]
+        plan["open_field"] = f'{concept["open_field"]} {plan["open_field"]}'
     return {**concept, **{k: plan[k] for k in fields}, "planned_inks": [palette[k] for k in keys]}
 
 
@@ -573,7 +588,7 @@ def _typography_summary(concept: dict) -> str:
     if concept.get("product_palette"):
         parts.append(f"Use only these product inks for all type, accents and tags: {concept['product_palette']}")
     if concept.get("open_field"):
-        parts.append(f"Open field: {concept['open_field']}.")
+        parts.append(f"Open field: {concept['open_field']}")
     if concept.get("planned_inks"):
         parts.append(f"Use these headline inks in line order: "
                      f"{concept['planned_inks']}. These supersede earlier colour suggestions.")
