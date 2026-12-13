@@ -349,7 +349,10 @@ Trace what touches what, from the actual item to the surface, in both photograph
 is shown in use, identify what contains, mounts or operates it. Check where its contents and visible
 effects actually sit. Follow any pattern underneath. Thickness, specular edges and cast shadows can
 make a planned graphic look like real props. If the visible scene loses a necessary support or suggests
-an impossible interaction, choose photo and explain what to restore. Allow an unambiguous flat graphic
+an impossible interaction, choose photo and explain what to restore. Trace the boundary where
+an added foreground shape meets the item and its required supports. If that shape severs or hides
+part of the real display, choose photo to restore its continuous edge before making colour changes.
+Do not flag valid overlaps present in the original or natural occlusion by the merchandise itself. Allow an unambiguous flat graphic
 and the removal of unrelated surroundings. Choose photo for conflicting perspectives, a flat item
 standing on edge without support, or an unintended levitating object. Allow deliberate suspension
 present in the source or a clearly graphic composition. Do not treat a background prop as a missing or extra product
@@ -370,11 +373,18 @@ surface. When a pale or dark edge dissolves into the set, choose ground and desc
 light can reveal the silhouette while preserving the product.
 When open_field is provided, inspect the actual field for the planned inks. Choose ground if a broad
 shadow, busy surface or value transition would swallow those strokes. Describe the problem and which
-surface or lighting to replace. Prioritize product integrity and copy accuracy above this check.
+surface or lighting to replace. Choose ground for this only if the whole display survived.
 Choose ready if faithful and usable, photo to restore a missing, altered or invented product detail, or hold if uncertain
 or a depicted detail contradicts the supplied product facts. Choose photo when the new scene invents
 an object or a motif resembles an extra product, so it can be removed. Do not attempt to verify sourcing,
-brand or production methods from pixels. Never invent an item to satisfy the copy."""
+brand or production methods from pixels. Never invent an item to satisfy the copy.
+
+The photo editor receives a single photograph. For photo it starts from the untouched original,
+for retouch from the proposed photograph. Write fix and keep as two short, self-contained English
+directions for that exact input. For photo, describe the complete desired object and arrangement
+positively. In keep include the successful position, angle and framing. For retouch, locate the
+defect and say what surface should continue there. Mention only visible things in the finished
+photograph. No references to image numbers, the discarded attempt, a design plan or copy."""
 price_colour_prompt = """Compare the same price unboxed in crop 1 and on a tinted paper tag in crop 2.
 Read the first digit, comma, last digit and smaller Korean 원 separately. Inspect the actual background
 behind each. Consider the neighbouring name, avoid piling up tags. Prefer unboxed if all parts
@@ -682,9 +692,8 @@ English phrases, one instruction per field, no campaign slogans or extra text. E
 The five photographic fields from scene_layout to accents will go to an image editor. Describe only
 visible physical arrangements, without lettering, typography, camera brands, abstract mood or software terms.
 """
-restore_subject_prompt = """Set aside the graphic motif for this photographic pass. Reproduce the real merchandise
-and supports exactly, without echoing them in the background. Use the colour and illumination of the
-planned open field and leave its shape uninterrupted. Only the actual item should look like merchandise."""
+restore_subject_prompt = """Continue the plain material under and behind the entire product.
+Keep the edges of the item and its supports distinct. No added shapes, patterns or reflections of the item."""
 graphic_prompt = """You design printed Korean shop advertising using cut-paper shapes, coloured light or fine silkscreen.
 Image 1 is an actual composed advertisement. Image 2 is its surface before the type. Image 3 shows the
 protected product in white. The poster may have lost its art direction during product restoration.

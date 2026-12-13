@@ -2537,7 +2537,7 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
             plate.save(folder / entry["candidate_file"])
         if review["finding"] == "retouch" and not touchup and attempt < 2:
             source, repair = plate, "retouch"
-            prompt = rule["retouch_prompt"] + _repair_request(review)
+            prompt = "\n".join((rule["retouch_prompt"], review["fix"], review["keep"]))
             continue
         if review["finding"] in ("ground", "retouch") and attempt < 2 and concept.get("product_palette"):
             revised = _plan_ground(ai, photo, concept, concept["product_palette"], rule,
@@ -2550,14 +2550,12 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
             continue
         if review["finding"] != "photo" or attempt == 2:
             break
-        # 수량과 실물 복구가 우선일 때는 사진 생성에서 소품과 모방 형태를 빼고 연출 의도는 보존합니다.
-        # 복구된 상품은 이후 다시 그리지 않고 검증된 마스크 뒤에만 배경을 디자인합니다.
-        revised = {**concept, "art_direction": rule["restore_subject_prompt"],
-                   "accents": "Keep the real contact light and shadow of this item. No new props."}
+        # 편집기에 전달하는 원본 한 장에서 재현할 장면만 지시하고, 그래픽은 복구 뒤에 비교합니다.
+        revised = {**concept, "scene_layout": review["fix"], "accents": review["keep"],
+                   "art_direction": rule["restore_subject_prompt"]}
         if attempt:
-            revised.update(backdrop="Preserve the original vessels and the open field lighting.",
-                           scene_layout="Keep every original item together with visible edges as in the source.")
-        prompt = plate_request(revised, rule) + _repair_request(review)
+            revised["backdrop"] = "Keep the original supports in the same light as the open area."
+        prompt = plate_request(revised, rule)
         repair = "photo"
     return plate, attempts
 

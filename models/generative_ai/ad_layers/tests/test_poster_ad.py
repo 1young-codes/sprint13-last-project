@@ -2534,7 +2534,8 @@ def test_photo_repair_preserves_art_intent_and_stores_rejected_photography(tmp_p
     wrong = Image.new("RGB", (70, 70), "#BE5062")
     repaired = Image.new("RGB", wrong.size, "#9E6621")
     issue = {**READY, "finding": "photo", "fix": "Remove the extra product"}
-    concept = {"art_direction": "Faceted light echoes the box", "big_idea": "Facets and reflections"}
+    concept = {"art_direction": "Faceted light echoes the box", "big_idea": "Facets and reflections",
+               "scene_layout": "Crop the box at the edge", "open_field": "Open triangle on the left"}
     ai = FakeAI({"lettering": []}, issue, {"lettering": []}, READY)
     model = FakeModel([wrong, repaired])
     settings = load_settings()
@@ -2543,6 +2544,9 @@ def test_photo_repair_preserves_art_intent_and_stores_rejected_photography(tmp_p
     assert concept["art_direction"] in model.prompts[0]
     assert concept["art_direction"] not in model.prompts[1]
     assert settings["poster"]["restore_subject_prompt"] in model.prompts[1]
+    assert concept["scene_layout"] not in model.prompts[1]
+    assert concept["open_field"] in model.prompts[1] and issue["fix"] in model.prompts[1]
+    assert attempts[1]["source"] == "original" and "previous result" not in model.prompts[1]
     assert concept["big_idea"] == "Facets and reflections"
     assert attempts[1]["repair"] == "photo" and plate.tobytes() == repaired.tobytes()
     assert Image.open(tmp_path / attempts[0]["candidate_file"]).tobytes() == wrong.tobytes()
