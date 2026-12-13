@@ -1444,7 +1444,7 @@ def test_price_colour_compares_real_crops_without_overwriting_label():
     price = {"role": "price", "box": [0.1, 0.1, 0.9, 0.6], "color": "#F9F5DE", "text": "5,500원"}
     plate = Image.new("RGB", (320, 320), "#602C0C")
     palette = {"ink": "#512714", "paper": "#F5EADD"}
-    for choice in ("unboxed", "paper"):
+    for choice in ("original", "paper"):
         ai = FakeAI({"pick": choice, "reason": "원 글자의 배경 확인"})
         label = dict(price, role="product", text="상품", box=[0.1, 0.7, 0.9, 0.9])
         name, out = poster_ad._choose_price(ai, plate, [label, price], palette, load_settings()["poster"])
@@ -2889,3 +2889,26 @@ def test_lower_title_follows_the_underside_without_flipping_letters_or_the_scene
     enlarged = list(contour_options(plate, title, mask, info, palette, source=source))
     assert enlarged[0][3]["contour_scale"] > 1
     assert enlarged[0][2].tobytes() != choices[0][2].tobytes()
+
+
+@pytest.mark.parametrize("badge,alternate,pick", [
+    ("none", "pretendard_bold", "figures"), ("ribbon", "noto_serif_kr", "figures"),
+    ("none", "do_hyeon", "figures"), ("none", "not_available", "figures"), ("none", [], "figures"),
+    ("ribbon", "pretendard_bold", "paper"), ("none", "pretendard_bold", "original"),
+])
+def test_price_glyph_options_use_only_real_fonts_and_keep_the_offer(badge, alternate, pick):
+    plate = Image.new("RGB", (320, 320), "#f6eee7")
+    price = {"role": "price", "box": [0.1, 0.1, 0.9, 0.5], "font": "do_hyeon",
+             "color": "#451A10", "text": "25,900원", "badge": badge, "alternate_font": alternate}
+    palette = {"ink": "#512714", "paper": "#F5EADD"}
+    ai = FakeAI({"pick": pick, "reason": "쉼표와 숫자 모양 비교"})
+    out, = poster_ad._choose_price(ai, plate, [price], palette, load_settings()["poster"])
+    valid = alternate in ("pretendard_bold", "noto_serif_kr")
+    assert len(ai.calls[0][1]) == 1 + (badge == "none") + valid
+    if valid:
+        assert not np.array_equal(ai.calls[0][1][0], ai.calls[0][1][-1])
+    if valid and pick == "figures":
+        assert out["font"] == alternate and out["text"] == price["text"]
+        assert out["box"] == price["box"] and out["badge"] == badge and price["font"] == "do_hyeon"
+    else:
+        assert out is price

@@ -1478,16 +1478,24 @@ def _balance_ink(plate, layer, info):
 
 
 def _choose_price(ai, plate, boxes, palette, rule):
-    """같은 위치의 가격 두 가지를 실제 배경에 올려 숫자부터 원까지 눈으로 비교합니다."""
+    """같은 가격의 서체와 바탕을 실제 판매 정보 옆에서 비교합니다."""
     from ..photo_retouch.interpret import parse_json
 
     price = next((b for b in boxes if b["role"] == "price"), None)
-    if not price or (price.get("badge") or "none") != "none":
+    if not price:
         return boxes
-    alternate = {**price, "color": palette["ink"], "bg_color": palette["paper"], "badge": "pill"}
-    alternate.pop("accent_color", None)
+    options = {"original": price}
+    if (price.get("badge") or "none") == "none":
+        paper = {**price, "color": palette["ink"], "bg_color": palette["paper"], "badge": "pill"}
+        paper.pop("accent_color", None)
+        options["paper"] = paper
+    other = price.get("alternate_font")
+    if isinstance(other, str) and other in GUIDE_FONTS and other != price.get("font"):
+        options["figures"] = {**price, "font": other}
+    if len(options) == 1:
+        return boxes
     previews = []
-    for proposal in (price, alternate):
+    for proposal in options.values():
         label, _ = render_guide_layer(plate, [proposal if b is price else b for b in boxes])
         bounds = label.getbbox()
         if not bounds:
@@ -1497,14 +1505,17 @@ def _choose_price(ai, plate, boxes, palette, rule):
         preview = Image.alpha_composite(plate.convert("RGBA"), label).convert("RGB")
         previews.append(preview.crop((max(x1-pad, 0), max(y1-pad, 0),
                                       min(x2+pad, plate.width), min(y2+pad, plate.height))))
+    prompt = rule["price_colour_prompt"] + ", ".join(options)
     try:
         decision = parse_json(ai.ask("poster_price_colour", [to_float(im) for im in previews],
-                                     rule["price_colour_prompt"], model=rule["check_model"]))
+                                     prompt, model=rule["check_model"]))
     except ValueError:
         return boxes
-    if decision.get("pick") == "paper" and decision.get("reason"):
-        alternate["price_colour_reason"] = decision["reason"]
-        return [alternate if b is price else b for b in boxes]
+    if isinstance(decision, dict) and isinstance(decision.get("reason"), str) and decision["reason"].strip():
+        chosen = options.get(str(decision.get("pick")))
+        if chosen is not None and chosen is not price:
+            chosen["price_colour_reason"] = decision["reason"]
+            return [chosen if b is price else b for b in boxes]
     return boxes
 
 

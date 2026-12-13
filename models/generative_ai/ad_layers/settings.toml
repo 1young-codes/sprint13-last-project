@@ -399,12 +399,13 @@ directions for that exact input. For photo, describe the complete desired object
 positively. In keep include the successful position, angle and framing. For retouch, locate the
 defect and say what surface should continue there. Mention only visible things in the finished
 photograph. No references to image numbers, the discarded attempt, a design plan or copy."""
-price_colour_prompt = """Compare the same price unboxed in crop 1 and on a tinted paper tag in crop 2.
-Read the first digit, comma, last digit and smaller Korean 원 separately. Inspect the actual background
-behind each. Consider the neighbouring name, avoid piling up tags. Prefer unboxed if all parts
-read naturally despite changes in light. Choose paper if any detail
-loses contrast on an uneven background and the tag fixes this without making the type hard to read.
-Return JSON {"pick":"unboxed or paper","reason":"specific evidence in Korean"}."""
+price_colour_prompt = """Compare these prints of the same Korean offer. Read each price digit, separator and 원 as drawn.
+Check the comma's descending tail, open counters and equal spacing in the actual prints. A dot can be
+read as a decimal point. If the figures lose definition on reduction, choose the better-drawn type,
+even if it differs from the product name. Consider the neighbouring name's visual weight and style.
+Use a paper tag only when it resolves a real background problem without shrinking or obscuring type.
+Preserve the original if alternatives introduce new problems or have no clear benefit.
+Return JSON {"pick":"one key from the list","reason":"specific evidence in Korean"}. Images in order: """
 sales_prompt = """Inspect the product name and price as a Korean art director. First two images are
 the current poster and a surface lighting alternative at actual phone size. Each subsequent group of
 three crops shows one local background before lettering, then the SAME area in the current poster
@@ -859,7 +860,9 @@ box_format = """Return JSON {{"items": [...]}} with one entry per line (NEVER us
 - divider: optional flat 2D hairline accent for product role ONLY — "none" | "underline" | "left_bar" (use only when fitting the concept)
 - unit_style: for price choose "aligned" to optically match the height of 원 to the digits or "small" for a subordinate unit when there is generous space. Use "aligned" whenever a small unit has been flagged. Supply this independent of the tag style.
 - accent_color: optional harmonious hex colour for product divider or price 원 unit (only when fitting the concept)
-- font: one of "gasoek_one", "do_hyeon", "black_han_sans", "gowun_batang", "nanum_myeongjo", "noto_serif_kr", "noto_sans_kr", "pretendard_bold", "pretendard_light""""
+- font: one of "gasoek_one", "do_hyeon", "black_han_sans", "gowun_batang", "nanum_myeongjo", "noto_serif_kr", "noto_sans_kr", "pretendard_bold", "pretendard_light"
+- alternate_font: for price only, choose another suitable font from that list. Look for distinctly
+shaped numerals and a clearly descending thousands comma when small. Compare with your first choice."""
 title_options_prompt = """광고 디자인의 최종 표제를 고릅니다. 이미지 1은 중립적인 철자 표본입니다.
 이미지 2·3은 첫 번째 시안의 글자와 포스터, 이미지 4·5는 다른 시안의 글자와 포스터입니다.
 어느 쪽이 원안인지 알 수 없습니다. 두 안에서 각각 처음 읽히는 말과 강조한 부분을 적고 원본과
