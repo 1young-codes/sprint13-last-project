@@ -191,7 +191,7 @@ def run_edit(plan_id: str) -> None:
     if all(step["branch"] in post_edit.NO_GPU for step in steps):  # 글자와 색감은 그래픽 카드 없이 여기서 바로
         from models.generative_ai.ad_layers.post_edit.image_edits import Tools
 
-        done = post_edit.apply_plan(folder, steps, Tools(editor()[0]), plan["request"])
+        done = post_edit.apply_plan(folder, steps, Tools(editor()[0], review=True), plan["request"])
     else:
         done = edit_process(folder, steps, plan["request"])
     with lock:

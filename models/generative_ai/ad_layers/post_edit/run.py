@@ -110,7 +110,9 @@ def apply_plan(folder: Path, steps: list[dict], tools: Tools | None = None, requ
             notes += EDITS[step["branch"]](stage, layout, step["arguments"], tools) or []
         branches = [step["branch"] for step in steps]
         layers = {load_branches()[branch]["layer"] for branch in branches}
-        if layers == {"image"} and (reason := needs_retext(stage, layout, branches, before)) is not None:
+        # 시점 교체는 글자 레이어를 다시 그려야 합니다. 나머지 서비스 요청은 실제 합성본부터 봅니다.
+        if (layers == {"image"} and ("image_angle" in branches or not tools.review)
+                and (reason := needs_retext(stage, layout, branches, before)) is not None):
             try:
                 notes += [reason, *retext(stage, layout)] if reason else retext(stage, layout)
             except ValueError as no_room:
@@ -123,6 +125,12 @@ def apply_plan(folder: Path, steps: list[dict], tools: Tools | None = None, requ
                 except ValueError:
                     raise no_room from None
                 notes += ["새 시점 사진에 제목 자리가 없어 사진을 조금 줄였어요.", *retext(stage, layout)]
+        if tools.review:
+            from .visual_review import verify_edit
+
+            checks, changes = verify_edit(tools.ai, source, stage, layout, steps)
+            notes.extend(changes)
+            (stage / "review.json").write_text(json.dumps(checks, ensure_ascii=False, indent=2), encoding="utf-8")
         compose(layout, stage).save(stage / "ad.png")
         save_layout(layout, stage)
         stage.rename(folder / "edits" / new_id)
@@ -154,7 +162,7 @@ def main() -> None:
     p.add_argument("--low-vram", action="store_true", help="생성 모델 가중치를 나눠 그래픽 카드로 옮김")
     args = p.parse_args()
     ai = Interpreter()
-    tools = Tools(ai, args.low_vram)
+    tools = Tools(ai, args.low_vram, review=True)
     if args.steps:
         try:
             done = apply_plan(args.folder, json.loads(args.steps.read_text(encoding="utf-8")), tools, args.request)
