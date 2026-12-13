@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 import random
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageOps
 
 
 def shuffled_pairs(themes: dict[str, str], seed=None, *, previous=()):
@@ -52,7 +52,42 @@ def _blind_files(folder):
     return {p.parent.name: p for p in folder.glob("*/blind.png")}
 
 
-def record_review(folder: Path, decisions: dict[str, str], observation: str):
+def _source_evidence(files, sources):
+    if set(sources) != set(files):
+        raise ValueError("검수하는 두 상품의 원본 경로가 필요합니다")
+    evidence = {}
+    for key, path in files.items():
+        with Image.open(sources[key]) as photo:
+            rgb = ImageOps.exif_transpose(photo).convert("RGB")
+            digest = sha256(rgb.tobytes()).hexdigest()
+        fields = _json(path.parent / "plan.json").get("fields")
+        if (not isinstance(fields, dict) or not isinstance(fields.get("product_name"), str)
+                or not fields["product_name"].strip() or type(fields.get("price_krw")) is not int):
+            raise ValueError("생성 전 요청의 상품명과 가격이 필요합니다")
+        evidence[key] = {"photo": digest, "product_name": fields["product_name"], "price_krw": fields["price_krw"]}
+    if len({data["photo"] for data in evidence.values()}) != len(files):
+        raise ValueError("중복 원본을 두 상품으로 검수할 수 없습니다")
+    return evidence
+
+
+def _verify_inputs(result, expected, visible):
+    """모델에 보낸 원고와 실제로 읽은 문구를 원본 사진과 판매자 요청에 연결합니다."""
+    errors = []
+    texts = result.get("texts")
+    valid = isinstance(texts, list) and len(texts) == 3 and all(isinstance(v, str) for v in texts)
+    if expected:
+        if result.get("input_photo_rgb_sha256") != expected["photo"]:
+            errors.append("검수 원본과 생성에 사용한 사진이 다름")
+        if not valid or texts[1:] != [expected["product_name"], f"{expected['price_krw']:,}원"]:
+            errors.append("판매자 요청과 출력의 상품명 또는 가격이 다름")
+    if visible:
+        for index, role in enumerate(("제목", "상품명", "가격")):
+            if not valid or "".join(visible[index].split()) != "".join(texts[index].split()):
+                errors.append(f"직접 읽은 {role}과 출력 원고가 다름")
+    return errors
+
+
+def record_review(folder: Path, decisions: dict[str, str], observation: str, *, sources=None, transcribed=None):
     """결과를 바꾸거나 이미 작성한 판정을 실수로 덮어쓰지 않도록 검수 이미지와 연결합니다."""
     files = _blind_files(folder)
     if len(files) != 2 or files.keys() != decisions.keys():
@@ -61,6 +96,16 @@ def record_review(folder: Path, decisions: dict[str, str], observation: str):
         raise ValueError("사진에서 확인한 근거와 게시, 수정, 입력 확인 중 한 판정이 필요합니다")
     receipt = {"decisions": decisions, "observation": observation,
                "image_sha256": {k: sha256(p.read_bytes()).hexdigest() for k, p in files.items()}}
+    if sources is not None:
+        receipt["inputs"] = _source_evidence(files, sources)
+    if transcribed is not None:
+        published = {key for key, decision in decisions.items() if decision == "publish"}
+        if (transcribed.keys() != published or any(
+                not isinstance(parts, list) or len(parts) != 3
+                or not all(isinstance(value, str) and value.strip() for value in parts)
+                for parts in transcribed.values())):
+            raise ValueError("게시할 포스터에서 직접 읽은 제목과 상품명, 가격을 순서대로 기록해야 합니다")
+        receipt["transcribed"] = transcribed
     with (folder / "human_review.json").open("x", encoding="utf-8") as handle:
         json.dump(receipt, handle, ensure_ascii=False, indent=2)
 
@@ -105,6 +150,8 @@ def compare_review(folder: Path):
                 info = result.get("input_conflict") or {}
                 if not info.get("action") or not info.get("evidence"):
                     errors.append("확인 요청의 이유나 조치 누락")
+        errors.extend(_verify_inputs(result, receipt.get("inputs", {}).get(key),
+                                     receipt.get("transcribed", {}).get(key)))
         direct = receipt["decisions"][key]
         comparisons[key] = {"direct": direct, "automatic": automatic, "agree": direct == automatic,
                             "publishable": direct == automatic == "publish" and not errors,

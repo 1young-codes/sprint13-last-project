@@ -115,3 +115,38 @@ def test_last_five_rounds_must_use_ten_unique_sources_and_review_the_exact_outpu
     assert not recent_evidence(folders[:4])["ten_reviewed_publications"]
     assert not recent_evidence(folders[:5])["ten_reviewed_publications"]
     assert recent_evidence(folders)["ten_reviewed_publications"]
+
+def test_bind_request_photo_and_reading_before_seeing_any_automatic_approval(tmp_path):
+    from hashlib import sha256
+
+    poster, held = _pair(tmp_path)
+    sources = {}
+    fields = {"product_name": "다크 초콜릿", "price_krw": 8500}
+    for i, folder in enumerate((poster, held)):
+        sources[folder.name] = folder / "photo.png"
+        Image.new("RGB", (20, 20), ("red", "blue")[i]).save(sources[folder.name])
+        (folder / "plan.json").write_text(json.dumps({"fields": fields}), encoding="utf-8")
+    decisions = {"poster": "publish", "held": "revise"}
+    with pytest.raises(ValueError, match="직접 읽은"):
+        record_review(tmp_path, decisions, "두 가지 판단", sources=sources, transcribed={})
+    with pytest.raises(ValueError, match="중복"):
+        record_review(tmp_path, decisions, "두 가지 판단", sources=dict.fromkeys(sources, sources["poster"]))
+    record_review(tmp_path, decisions, "상품과 가격을 읽었다", sources=sources,
+                  transcribed={"poster": ["두 입에\n쏙", "다크초콜릿", "8,500원"]})
+    for folder in (poster, held):
+        with Image.open(sources[folder.name]) as source:
+            approval = {"input_photo_rgb_sha256": sha256(source.tobytes()).hexdigest(),
+                        "texts": ["두 입에 쏙", "다크 초콜릿", "8,500원"], "ok": folder == poster,
+                        "product_verified": True, "text_ok": True, "style_verified": True}
+        (folder / "poster.json").write_text(json.dumps(approval), encoding="utf-8")
+    for name in ("ad.png", "plate.png"):
+        (poster / name).write_bytes((poster / "blind.png").read_bytes())
+    Image.new("RGBA", (20, 20)).save(poster / "text_layer.png")
+    assert compare_review(tmp_path)["poster"]["publishable"]
+    approval = json.loads((poster / "poster.json").read_text(encoding="utf-8"))
+    approval.update(input_photo_rgb_sha256="not-the-same-photo",
+                    texts=["두 입에 쑥", "다크 초콜릿", "8,900원"])
+    (poster / "poster.json").write_text(json.dumps(approval), encoding="utf-8")
+    report = compare_review(tmp_path)["poster"]
+    assert report["agree"] and not report["publishable"]
+    assert len(report["errors"]) == 4
