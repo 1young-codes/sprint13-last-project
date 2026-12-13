@@ -67,3 +67,51 @@ def test_approval_cannot_cancel_a_direct_veto_or_count_as_a_success_when_files_a
     compared = compare_review(tmp_path)
     assert not compared["poster"]["agree"] and compared["poster"]["errors"]
     assert compared["held"]["agree"] and not compared["held"]["publishable"]
+
+
+def test_unseen_themes_go_first_without_blocking_the_last_pair():
+    themes = {str(i): str(i % 7) for i in range(28)}
+    for seed in range(12):
+        pairs = shuffled_pairs(themes, seed)
+        assert len({themes[k] for pair in pairs[:4] for k in pair}) == 7
+
+
+def test_matching_holds_need_a_cause_and_action_and_never_count_as_publications(tmp_path):
+    from evaluation.poster_review import recent_evidence, record_diagnosis
+
+    a, b = _pair(tmp_path)
+    for folder in (a, b):
+        (folder / "poster.json").write_text(json.dumps({"input_photo_rgb_sha256": folder.name}), encoding="utf-8")
+    record_review(tmp_path, {"poster": "revise", "held": "revise"}, "판매 정보가 눌림")
+    assert len(recent_evidence([tmp_path])["unconfirmed_repairs"]) == 2
+    result = {"cause": True, "action": True, "observation": "둘 다 좁은 판매 정보 여백을 넓히도록 요청"}
+    with pytest.raises(ValueError):
+        record_diagnosis(tmp_path, {"poster": result})
+    record_diagnosis(tmp_path, {"poster": result, "held": dict(result, action=False)})
+    evidence = recent_evidence([tmp_path])
+    assert len(evidence["unconfirmed_repairs"]) == 1 and not evidence["ten_reviewed_publications"]
+    with pytest.raises(FileExistsError):
+        record_diagnosis(tmp_path, {"poster": result, "held": result})
+
+
+def test_last_five_rounds_must_use_ten_unique_sources_and_review_the_exact_outputs(tmp_path):
+    from evaluation.poster_review import recent_evidence
+
+    folders = []
+    for i in range(6):
+        root = tmp_path / str(i)
+        root.mkdir()
+        folders.append(root)
+        a, b = _pair(root)
+        for item in (a, b):
+            (item / "poster.json").write_text(json.dumps({
+                "input_photo_rgb_sha256": str(max(i, 1)) + item.name, "ok": True,
+                "product_verified": True, "text_ok": True, "style_verified": True,
+            }), encoding="utf-8")
+            for name in ("ad.png", "plate.png"):
+                (item / name).write_bytes((item / "blind.png").read_bytes())
+            Image.new("RGBA", (20, 20)).save(item / "text_layer.png")
+        record_review(root, {"poster": "publish", "held": "publish"}, "두 상품 모두 가격과 제목이 선명함")
+    assert not recent_evidence(folders[:4])["ten_reviewed_publications"]
+    assert not recent_evidence(folders[:5])["ten_reviewed_publications"]
+    assert recent_evidence(folders)["ten_reviewed_publications"]

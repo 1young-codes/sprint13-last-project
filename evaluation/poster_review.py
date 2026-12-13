@@ -20,6 +20,7 @@ def shuffled_pairs(themes: dict[str, str], seed=None, *, previous=()):
         raise ValueError("한 회차에 두 장씩, 짝수 장의 서로 다른 사진이 필요합니다")
     rng = random.Random(seed)
     pending = sorted(themes)
+    covered = set()
     pairs = []
     while pending:
         counts = Counter(themes[key] for key in pending)
@@ -31,7 +32,11 @@ def shuffled_pairs(themes: dict[str, str], seed=None, *, previous=()):
                    if themes[a] != themes[b] and required <= {themes[a], themes[b]}]
         if not pairs and previous:
             choices = [pair for pair in choices if set(previous).isdisjoint(pair)] or choices
-        pair = list(rng.choice(choices))
+        # 한 바퀴의 초반에는 아직 만나지 않은 주제를 우선하되, 같은 우선순위 안에서는 무작위입니다.
+        fresh = [len({themes[a], themes[b]} - covered) for a, b in choices]
+        priority = max(fresh)
+        pair = list(rng.choice([pair for pair, count in zip(choices, fresh) if count == priority]))
+        covered.update(themes[key] for key in pair)
         rng.shuffle(pair)
         for key in pair:
             pending.remove(key)
@@ -105,3 +110,45 @@ def compare_review(folder: Path):
                             "publishable": direct == automatic == "publish" and not errors,
                             "source": result.get("input_photo_rgb_sha256"), "errors": errors}
     return comparisons
+
+
+def record_diagnosis(folder: Path, reviews: dict):
+    """두 검수의 보류 사유와 해결 방법을 직접 대조한 뒤에만 원인까지 일치한 것으로 기록합니다."""
+    checks = compare_review(folder)
+    pending = {k for k, v in checks.items() if v["direct"] != "publish" or v["automatic"] != "publish"}
+    if not reviews or reviews.keys() != pending:
+        raise ValueError("보류나 수정이 필요한 상품마다 진단 비교를 남겨 주세요")
+    for key, row in reviews.items():
+        if (not isinstance(row, dict) or type(row.get("cause")) is not bool or type(row.get("action")) is not bool
+                or not isinstance(row.get("observation"), str) or not row["observation"].strip()):
+            raise ValueError("원인과 수정 방향을 대조한 근거가 필요합니다")
+        if not checks[key]["agree"] and row["cause"] and row["action"]:
+            raise ValueError("게시 판단이 다르면 검수 성공으로 볼 수 없습니다")
+    with (folder / "diagnosis.json").open("x", encoding="utf-8") as handle:
+        json.dump(reviews, handle, ensure_ascii=False, indent=2)
+
+
+def recent_evidence(folders):
+    """최근 다섯 쌍에 대한 사실만 집계합니다. 다른 목표와 작품의 질은 반드시 원본으로 검토합니다."""
+    window = list(folders)[-5:]
+    seen = set()
+    disagreements, unconfirmed, incomplete = [], [], []
+    for folder in window:
+        path = folder / "diagnosis.json"
+        diagnosis = _json(path) if path.exists() else {}
+        for key, check in compare_review(folder).items():
+            name = f"{folder.name}/{key}"
+            source = check["source"]
+            if not source or source in seen or check["errors"] or not check["publishable"]:
+                incomplete.append(name)
+            if not check["agree"]:
+                disagreements.append(name)
+            elif check["direct"] != "publish":
+                detail = diagnosis.get(key, {})
+                if detail.get("cause") is not True or detail.get("action") is not True or not detail.get("observation"):
+                    unconfirmed.append(name)
+            if source:
+                seen.add(source)
+    return {"rounds": len(window), "unique_sources": len(seen), "disagreements": disagreements,
+            "unconfirmed_repairs": unconfirmed, "incomplete": incomplete,
+            "ten_reviewed_publications": len(window) == 5 and not incomplete}
