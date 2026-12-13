@@ -8,11 +8,19 @@ from .layers import to_float
 from .studio import phone_preview
 
 
-def read_intact_line(ai, alpha, lines, seen, rule, *, read, strokes, normalize):
+def read_intact_line(ai, alpha, lines, seen, rule, *, read, strokes, normalize, disputed=()):
     """두 행 사이에 절단해도 되는 여백이 있고 한 줄만 맞을 때 그 줄을 별도로 검증합니다."""
-    if len(lines) != 2 or not seen or len(seen) != 2:
+    if len(lines) != 2 or not seen:
         return None
-    matches = [i for i, (text, actual) in enumerate(zip(lines, seen)) if normalize(actual) == normalize(text)]
+    # 문장 전체는 맞게 추론했지만 문맥을 가리자 틀린 받침이 드러나는 경우가 있습니다.
+    # 실제로 잘못 그린 음절이 들어간 행은 제외하고 다른 행만 아래에서 다시 읽습니다.
+    if disputed and normalize("".join(seen)) == normalize("".join(lines)):
+        matches = [i for i, text in enumerate(lines) if not set(normalize(text)).intersection(disputed)]
+    elif len(seen) == 2:
+        matches = [i for i, (text, actual) in enumerate(zip(lines, seen))
+                   if normalize(actual) == normalize(text) and not set(normalize(text)).intersection(disputed)]
+    else:
+        return None
     if len(matches) != 1:
         return None
     mask = alpha.getchannel("A")

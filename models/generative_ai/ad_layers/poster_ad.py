@@ -439,7 +439,7 @@ def _isolated_letters(alpha, lines):
     return grid, "".join(char for char, _ in glyphs)
 
 
-def _check_strokes(ai, alpha, lines, rule):
+def _check_strokes(ai, alpha, lines, rule, disputed=None):
     from ..photo_retouch.interpret import parse_json
 
     proof = _isolated_letters(alpha, lines)
@@ -458,9 +458,16 @@ def _check_strokes(ai, alpha, lines, rule):
         if actual == target:
             continue
         crop = _grid_glyph(grid, i)
-        result = parse_json(ai.ask("poster_glyph", [to_float(crop)], rule["stroke_prompt"], model=rule["check_model"]))
-        if result.get("glyph") != target:
-            return f"음절 대조: {target} → {actual}"
+        try:
+            result = parse_json(ai.ask("poster_glyph", [to_float(crop)], rule["stroke_prompt"], model=rule["check_model"]))
+        except ValueError:
+            return "(판독 응답 오류)"
+        if not isinstance(result, dict) or not isinstance(result.get("glyph"), str) or not result["glyph"].strip():
+            return "(판독 응답 오류)"
+        if result["glyph"] != target:
+            if disputed is not None:
+                disputed.add(target)
+            return f"음절 대조: {target} → {result['glyph']}"
     return None
 
 
@@ -3138,9 +3145,10 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
             continue
         raw_wrong = None
         raw_ocr_seen_all: list[str] = []
+        disputed = set()
         for spec, (expected_texts, ocr_img, alpha) in zip(group_specs, raw_for_ocr):
             gw, gseen = _check_lettering(ai, ocr_img, expected_texts, rule)
-            if gw and repair_font:
+            if gw and repair_font and comparison.get("pick") != "mixed":
                 verified = _reread_typeset(ai, ocr_img, alpha, expected_texts, rule, gseen, entry, "headline")
                 if verified:
                     gw, gseen = None, verified
@@ -3148,7 +3156,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                         ai, alpha, [line["text"] for line in spec[1]], gseen, rule, entry, title_shifts):
                     gw = None
             if gw is None and not repair_font:
-                gw = _check_strokes(ai, alpha, [line["text"] for line in spec[1]], rule)
+                gw = _check_strokes(ai, alpha, [line["text"] for line in spec[1]], rule, disputed)
             if gseen:
                 raw_ocr_seen_all.extend(gseen)
             if gw is not None and raw_wrong is None:
@@ -3163,7 +3171,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
 
                 intact = read_intact_line(
                     ai, raw_alpha, [b["text"] for b in headline_boxes], raw_ocr_seen_all, rule,
-                    read=_check_lettering, strokes=_check_strokes, normalize=squeeze)
+                    read=_check_lettering, strokes=_check_strokes, normalize=squeeze, disputed=disputed)
                 if intact:
                     entry["verified_line"] = intact[0] + 1
             entry["lettering_mismatch"] = raw_wrong != "(판독 응답 오류)"

@@ -2186,3 +2186,39 @@ def test_copy_choice_is_blind_to_source_and_chooses_only_offered_headlines(monke
         with pytest.raises(ValueError, match="후보 번호"):
             poster_ad.plan_poster_copy(FakeAI(revision, dict(decision, pick=invalid)), photo, data,
                                        "", load_settings()["poster"])
+
+
+@pytest.mark.parametrize("flattened", [True, False])
+def test_a_disputed_syllable_excludes_its_whole_line_even_when_context_ocr_guessed_it(flattened):
+    from models.generative_ai.ad_layers.poster_lettering import read_intact_line
+
+    lines = ["자연의", "빛으로"]
+    boxes = [{"text": text, "color": "#000000"} for text in lines]
+    fresh, _ = poster_ad.render_headline_blueprint(boxes, (512, 512), False, blueprint_font="nanum_myeongjo")
+    alpha, _ = poster_ad.extract_headline_bw(fresh, False)
+    seen = [" ".join(lines)] if flattened else lines
+    ai = FakeAI({"lettering": ["자연의"]})
+    chosen = read_intact_line(ai, alpha, lines, seen, load_settings()["poster"],
+                              read=poster_ad._check_lettering, strokes=lambda *args: None,
+                              normalize=poster_ad.squeeze, disputed={"빛"})
+    assert chosen and chosen[0] == 0
+    assert not ai.answers and "자연의" not in ai.requests[0]
+    assert read_intact_line(FakeAI(), alpha, lines, seen, {}, read=None, strokes=None,
+                            normalize=poster_ad.squeeze, disputed={"자", "빛"}) is None
+    assert read_intact_line(FakeAI(), alpha, lines, seen, {}, read=None, strokes=None,
+                            normalize=poster_ad.squeeze, disputed={"외"}) is None
+
+
+def test_stroke_dispute_uses_actual_isolated_answer_and_never_relies_on_a_failed_read(monkeypatch):
+    image = Image.new("RGB", (352, 176))
+    monkeypatch.setattr(poster_ad, "_isolated_letters", lambda *a: (image, "물결"))
+    disputed = set()
+    rule = load_settings()["poster"]
+    ai = FakeAI({"lettering": ["물견"]}, {"glyph": "겸"})
+    assert poster_ad._check_strokes(ai, image, ["물결"], rule, disputed) == "음절 대조: 결 → 겸"
+    assert disputed == {"결"}
+    for answer in ("malformed", {}, {"glyph": ""}):
+        ai = FakeAI({"lettering": ["물견"]}, answer)
+        disputed = set()
+        assert poster_ad._check_strokes(ai, image, ["물결"], rule, disputed) == "(판독 응답 오류)"
+        assert not disputed
