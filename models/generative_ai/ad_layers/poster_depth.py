@@ -67,6 +67,56 @@ def _fit_gap(ink, surface, x, y, radius):
     return left, target
 
 
+def _flourish(title, crop, x1, y1, radius, surface, foreground):
+    """제목 마지막 획 옆에서 상품 뒤로 이어지는 붓선을 그립니다."""
+    from PIL import ImageDraw
+
+    ink = np.asarray(crop)[:, :, 3] > 127
+    rows, cols = np.nonzero(ink)
+    low = rows > (rows.min() + rows.max()) / 2
+    if not low.any():
+        return None
+    x, y = cols[low], rows[low]
+    colours, counts = np.unique(np.asarray(crop)[y, x, :3], axis=0, return_counts=True)
+    pigment = tuple(int(v) for v in colours[counts.argmax()])
+    lower = y1 + y.max() + radius
+    sx, ex = x1 + x.min(), x1 + x.max()
+    shared = surface[:, sx:ex]
+    if ex <= sx or lower >= title.height or not shared.any():
+        return None
+    # 글줄 양 끝의 기울기와 상품 윤곽에 맞춰 곡선을 잡습니다.
+    first, last = np.quantile(x, (0.2, 0.8))
+    ya = y1 + y[x <= first].max() + radius * 2
+    yb = y1 + y[x >= last].max() + radius * 2
+    span = ex - sx
+    contour = shared[:, shared.any(axis=0)].argmax(axis=0)
+    if np.ptp(contour) == 0:
+        return None
+    peak = contour.min()
+    y_to = min(title.height - radius, max(lower, peak) + 0.5 * (y.max() - y.min()))
+    t = np.linspace(0, 1, 200)
+    xs = sx + t * span
+    ys = ya * (1 - t) + yb * t + 4 * (y_to - (ya + yb) / 2) * t * (1 - t)
+    thickness = radius * (1.5 - t) * np.power(np.sin(np.pi * t), 0.5)
+    border = np.column_stack((np.r_[xs, xs[::-1]], np.r_[ys - thickness, (ys + thickness)[::-1]]))
+    stroke = Image.new("L", (title.width * 3, title.height * 3))
+    ImageDraw.Draw(stroke).polygon(np.rint(border * 3).astype(int).ravel().tolist(), fill=255)
+    stroke = stroke.resize(title.size, Image.Resampling.LANCZOS)
+    hidden = ImageChops.multiply(stroke, foreground).getbbox()
+    if not hidden or not (surface & (np.asarray(stroke) > 127)).any():
+        return None
+    visible = ImageChops.multiply(stroke, ImageChops.invert(foreground))
+    touched = (np.asarray(visible) > 0) & (np.asarray(title.getchannel("A")) > 0)
+    if not visible.getbbox() or touched.any():
+        return None
+    brush = Image.new("RGBA", title.size, pigment)
+    brush.putalpha(visible)
+    # 투명 영역의 원본 RGB까지 보존합니다. 독립된 붓선만 추가합니다.
+    result = title.copy()
+    result.paste(brush, (0, 0), visible.point(lambda value: 255 if value else 0))
+    return result, hidden
+
+
 def cover_options(title, subject, placement):
     """원래 비례를 유지하고, 실제 상품의 가장자리가 제목 앞에 오는 배치를 제안합니다."""
     if subject is None or not placement.get("placed_xyxy"):
@@ -121,6 +171,11 @@ def cover_options(title, subject, placement):
         flat.putalpha(visible)
         yield label, flat, rect, hidden
 
+    # 받침을 보존하면서 추가 획만 피사체 뒤로 넘기는 안도 따로 두고 구별해 기록합니다.
+    flourish = _flourish(title, crop, x1, y1, radius, surface, foreground)
+    if flourish:
+        yield "swash", flourish[0], (x1, y1, x2, y2), flourish[1]
+
 
 def _proof(image, contact, line_height):
     left, top, right, bottom = contact
@@ -173,7 +228,9 @@ def choose_cover(ai, plate, title, support, subject, placement, headline, rule, 
             record["discarded"] = "가림 뒤 제목 판독 불일치"
             break
         record["pick"] = label
-        result = {**placement, "depth_behind_applied": True, "placed_xyxy": list(rect),
+        record["mode"] = "flourish" if label == "swash" else "lettering"
+        result = {**placement, "depth_behind_applied": label != "swash",
+                  "graphic_behind_applied": label == "swash", "placed_xyxy": list(rect),
                   "before_cover_xyxy": placement["placed_xyxy"], "contact_xyxy": list(contact)}
         return layer, result, record
     return title, placement, record

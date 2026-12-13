@@ -346,6 +346,10 @@ Preview order: """
 cover_prompt = """Review alternative magazine covers as a Korean lettering and art director.
 First come small posters in the order listed below. Then one full-resolution crop per alternative,
 excluding base, showing the actual contact between the headline and the subject.
+One candidate called swash, when present, keeps every letter intact and extends a tapered ink
+flourish behind the silhouette. Check whether this reinforces the dominant shape, stroke rhythm or
+shadow at phone size. Reject a distracting generic underline, disconnected fragments or tangents.
+Other alternatives place the actual type behind the subject. Compare the negative space as a whole.
 Compare the composition and transcribe the affected Hangul shapes visually. Prefer the most elegant
 layered option when the subject clearly passes in front of the type, reinforcing the product's shape,
 and all words remain effortless to read. Inspect any covered final consonant, change in meaning,

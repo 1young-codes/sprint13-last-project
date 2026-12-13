@@ -1946,3 +1946,29 @@ def test_cover_tuck_finds_a_gap_before_covering_a_syllable():
     assert layer.getpixel((95, 112))[3] == 0
     assert contact[3] >= 127
     assert layer.getpixel((95, 137))[3] == 0
+
+
+def test_cover_calligraphic_ink_is_reported_separately_from_covered_letters(tmp_path):
+    from models.generative_ai.ad_layers.poster_depth import choose_cover
+
+    size = (340, 340)
+    title = Image.new("RGBA", size)
+    for x in range(55, 280, 45):
+        ImageDraw.Draw(title).line([(x, 32), (x + 10, 72), (x + 34, 32)], fill="#6B4403", width=8)
+    mask = Image.new("1", size)
+    ImageDraw.Draw(mask).ellipse((102, 90, 222, 242), fill=1)
+    plate = Image.new("RGB", size, "white")
+    plate.paste("#DFBD70", mask=mask)
+    ai = FakeAI({"pick": "swash", "reason": "이어지는 획이 곡선을 살린다."},
+                {"lettering": [TEXTS[0]]})
+    selected, placement, record = choose_cover(
+        ai, plate, title, Image.new("RGBA", size), np.asarray(mask), {"placed_xyxy": [50, 24, 280, 80]},
+        TEXTS[0], load_settings()["poster"], tmp_path, 1, poster_ad.read_lettering, poster_ad.squeeze)
+    assert record["mode"] == "flourish" and record["pick"] == "swash"
+    assert not placement["depth_behind_applied"] and placement["graphic_behind_applied"]
+    assert placement["placed_xyxy"] == [50, 24, 280, 80]
+    original = np.asarray(title)
+    unchanged = (original[:, :, 3] > 0) | (np.asarray(selected)[:, :, 3] == 0)
+    assert np.array_equal(np.asarray(selected)[unchanged], original[unchanged])
+    assert np.asarray(selected)[80:, :, 3].any()
+    assert selected.getpixel((158, 103))[3] == 0

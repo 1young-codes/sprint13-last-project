@@ -3134,7 +3134,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
             placed_headline, placement_info, entry["cover"] = choose_cover(
                 ai, plate, placed_headline, support_layer, plate_subject_mask, placement_info,
                 texts[0], rule, folder, used_seed, read_lettering, squeeze)
-            if placement_info.get("depth_behind_applied"):
+            if placement_info.get("depth_behind_applied") or placement_info.get("graphic_behind_applied"):
                 pxy = placement_info["placed_xyxy"]
                 last_placement = entry["placement_1to1"] = placement_info
                 entry["placed_w_ratio"] = round((pxy[2] - pxy[0]) / size[0], 4)
