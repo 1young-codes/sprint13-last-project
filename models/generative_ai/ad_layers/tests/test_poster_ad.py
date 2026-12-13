@@ -2812,3 +2812,17 @@ def test_across_uses_full_size_glyphs_and_rereads_before_changing_sides(tmp_path
                               tmp_path, 1, poster_ad.read_lettering, poster_ad.squeeze, layered=False, raw_alpha=raw)
     left, top, right, bottom = info["placed_xyxy"]
     assert ai.calls[-1][1][0].shape[:2] == (bottom - top, right - left)
+
+
+def test_ground_uses_the_physical_rewrite_only_for_a_quoted_layout_note():
+    photo = Image.new("RGB", (24, 24))
+    rule = load_settings()["poster"]
+    concept = {"scene_layout": "Cup high on the right beneath the headline.", "open_field": "Lower left."}
+    light = {"inks": ["ink"], "backdrop": "Slate.", "scene_layout": "Cup high on the right.",
+             "open_field": "Pale stone below.", "art_direction": "Reflected light.", "accents": "Daylight."}
+    for note in ("beneath the headline", "a missing phrase", 42, ""):
+        ai = FakeAI(dict(light, type_reference=note))
+        plan = poster_ad._plan_ground(ai, photo, concept, {"ink": "#123456"}, rule)
+        assert plan["scene_layout"] == (light if note == "beneath the headline" else concept)["scene_layout"]
+        assert "type_reference" not in plan
+    assert "headline" in concept["scene_layout"]

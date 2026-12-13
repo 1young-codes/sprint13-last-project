@@ -86,19 +86,19 @@ TYPE_VOICES: tuple[tuple[str, str], ...] = (
 )
 
 COLOR_STRATEGIES: tuple[tuple[str, str], ...] = (
-    ("monochrome_restrained", "Restrained luxury/minimal monochrome: ONE timeless unified high-contrast flat ink colour across headline, product, and price"),
-    ("two_tone_editorial", "Refined two-tone editorial overlay: Headline Line 1 and Line 2 use two harmonious contrasting high-visibility flat colours of the same luminance polarity"),
-    ("vibrant_multicolor_casual", "Lively casual multi-colour overlay: distinct vibrant contrasting flat colours across Headline Line 1 vs Line 2 paired with a bold contrasting flat 2D badge colour on product or price"),
-    ("tonal_ink", "Pair a deep ink and a distinct highlight pigment from the same product hue family. Keep each fill clear on the local field without outlining"),
-    ("accent_callout_contrast", "Crisp unified high-contrast headline ink paired with a bold contrasting-colour flat 2D graphic callout badge on product or price"),
+    ("monochrome_restrained", "Use one decisive ink from the subject for all type. Separate it from the set with light."),
+    ("two_tone_editorial", "Let the two headline lines share a hue family with visibly different intensities."),
+    ("vibrant_multicolor_casual", "Echo two distinct colours of the product in the title, repeating one in the offer."),
+    ("tonal_ink", "Pair a deep ink and a highlight derived from one product hue. Adapt the surface behind each."),
+    ("accent_callout_contrast", "Keep the title unified. Pick up a small, vivid colour detail in the sales lettering."),
 )
 
 SUPPORT_TREATMENTS: tuple[tuple[str, str], ...] = (
-    ("editorial_unboxed", "Pure unboxed editorial scale and weight contrast with generous breathing room (badge='none')"),
-    ("hairline_rule_accent", "Unboxed refined typography accented by a crisp flat 2D underline or left_bar hairline rule beside product name"),
-    ("flat_pill_tag", "Crisp flat matte 2D rounded pill tag (badge='pill') on product name or price with strong contrasting fill"),
-    ("ribbon_strip_tag", "Sharp minimal-radius flat matte 2D ribbon strip (badge='ribbon') anchoring product name or price"),
-    ("circle_stamp_price", "Bold flat matte 2D circular sticker/stamp callout (badge='circle', strictly flat 2D — ZERO 3D gold coin) highlighting the price"),
+    ("editorial_unboxed", "Set the name and price directly on the surface, using weight and scale to show their roles."),
+    ("hairline_rule_accent", "Continue a line in the product with the name, a fine divider and the price."),
+    ("shared_axis", "Use a common axis through a product feature to join the offer to the headline."),
+    ("stepped_pair", "Step from name to price along a change in the silhouette, keeping the two easy to read together."),
+    ("compact_pair", "Fit name and price into a single distinct shape that answers a feature in the photograph."),
 )
 
 
@@ -159,7 +159,7 @@ def _format_direction_briefs(directions: list[dict]) -> str:
             f"  - Macro Layout ({d['macro_layout']}): {d['layout_desc']}\n"
             f"  - 2D Type Voice ({d['type_voice']}): {d['voice_desc']}\n"
             f"  - Text Colour Strategy ({d['color_strategy']}): {d['color_desc']}\n"
-            f"  - Support Graphic ({d['support_treatment']}): {d['support_desc']}"
+            f"  - Offer arrangement ({d['support_treatment']}): {d['support_desc']}"
         )
     lines.append("Other independent choices available to every concept:")
     for axis, options in STYLE_OPTIONS.items():
@@ -395,8 +395,10 @@ def _plan_ground(ai, photo, concept, palette, rule, *, previous=None, feedback=N
     if not isinstance(keys, list) or not 1 <= len(keys) <= 2 or not all(isinstance(k, str) and k in palette for k in keys):
         return concept
     if previous is None and concept.get("scene_layout") and concept.get("open_field"):
-        # 첫 배색에서 촬영 구도를 다시 쓰면 이미 정한 활자 자리가 사라집니다.
-        plan["scene_layout"] = concept["scene_layout"]
+        # 구도는 유지하되 인쇄 지시가 섞였다고 원문을 짚은 경우에만 정제한 문장을 씁니다.
+        note = plan.get("type_reference")
+        if not (isinstance(note, str) and note.strip() and note in concept["scene_layout"]):
+            plan["scene_layout"] = concept["scene_layout"]
     return {**concept, **{k: plan[k] for k in fields}, "planned_inks": [palette[k] for k in keys]}
 
 
