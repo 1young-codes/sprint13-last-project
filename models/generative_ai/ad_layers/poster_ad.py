@@ -811,20 +811,18 @@ def _measure_styled_text(text: str, font_key: str, size: int, role: str,
 
 
 def _draw_styled_text(draw: ImageDraw.ImageDraw, x: int, y: int, text: str, info: dict,
-                      fill: tuple[int, int, int, int], stroke_w: int = 0,
-                      stroke_fill: tuple[int, int, int, int] | None = None,
+                      fill: tuple[int, int, int, int],
                       unit_fill: tuple[int, int, int, int] | None = None) -> None:
-    kwargs = {"stroke_width": stroke_w, "stroke_fill": stroke_fill} if stroke_w else {}
     if "spacing" in info:
         draw.multiline_text((x - info["left"], y - info["top"]), text, font=info["main_font"],
-                            spacing=info["spacing"], align=info["align"], fill=fill, **kwargs)
+                            spacing=info["spacing"], align=info["align"], fill=fill)
     elif info["split"]:
-        draw.text((x - info["nl"], y - info["nt"]), info["num"], font=info["main_font"], fill=fill, **kwargs)
+        draw.text((x - info["nl"], y - info["nt"]), info["num"], font=info["main_font"], fill=fill)
         unit_y = y + info["unit_y"]
         draw.text((x + info["nw"] + info["gap"] - info["ul"], unit_y - info["ut"]),
-                  info["unit"], font=info["unit_font"], fill=unit_fill or fill, **kwargs)
+                  info["unit"], font=info["unit_font"], fill=unit_fill or fill)
     else:
-        draw.text((x - info["left"], y - info["top"]), text, font=info["main_font"], fill=fill, **kwargs)
+        draw.text((x - info["left"], y - info["top"]), text, font=info["main_font"], fill=fill)
 
 
 def _draws_product_divider(item: dict) -> bool:
@@ -845,6 +843,27 @@ def _local_contrast_gaps(patch: np.ndarray, fg_luma: float) -> tuple[float, floa
         else fg_luma - float(np.percentile(patch, 90))
     )
     return mean_gap, worst_gap
+
+
+def _adapt_plain_ink(stamp, background, fill):
+    """팔레트가 없는 조판도 배경 면에 맞춰 획 안의 명암만 바꿉니다."""
+    from scipy.ndimage import median_filter
+    from .poster_depth import _stroke_radius
+
+    data = np.array(stamp)
+    ink = (data[:, :, 3] > 0) & (data[:, :, :3] == fill[:3]).all(axis=2)
+    if not ink.any():
+        return stamp
+    target = "#%02X%02X%02X" % tuple(fill[:3])
+    palette = _pigment_tones(fill[:3], base=np.array(fill[:3]))
+    # 가는 무늬는 걸러 내고, 한 글자 안을 가르는 뚜렷한 경계는 그대로 유지합니다.
+    span = 2 * _stroke_radius(ink) + 1
+    field = median_filter(background.astype(np.uint8), size=(1, span))
+    field = median_filter(field, size=(span, 1))
+    levels, index = np.unique(field[ink], return_inverse=True)
+    tones = [_hex_to_rgba(_palette_ink(palette, target, [value]))[:3] for value in levels]
+    data[ink, :3] = np.array(tones)[index]
+    return Image.fromarray(data)
 
 
 def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Image, list[np.ndarray]]:
@@ -1007,27 +1026,7 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
             draw_stamp.rounded_rectangle(rect, radius=radius, outline=out_rgba, width=border_w)
             _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, unit_fill=unit_fill)
         else:
-            t_mean_gap, t_worst_gap = _local_contrast_gaps(text_patch, fg_luma)
-            if not item.get("palette_managed") and t_mean_gap < 48:
-                bg_mean = float(text_patch.mean())
-                rgba = (255, 249, 238, 255) if bg_mean < 128 else (28, 24, 22, 255)
-                fg_luma = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
-                t_mean_gap, t_worst_gap = _local_contrast_gaps(text_patch, fg_luma)
-            if t_mean_gap < 70:
-                stroke_w = max(2, round(4 * width / 1024))
-            elif t_worst_gap < 35:
-                stroke_w = max(2, round(3 * width / 1024))
-            else:
-                stroke_w = 0
-            if item.get("palette_managed"):
-                stroke_w = 0
-            stroke_fill = (250, 245, 235, 255) if fg_luma < 128 else (25, 20, 18, 255)
-            if stroke_w and unit_fill is not None:
-                unit_luma = 0.299 * unit_fill[0] + 0.587 * unit_fill[1] + 0.114 * unit_fill[2]
-                if (unit_luma < 128) != (fg_luma < 128):
-                    unit_fill = None
-            _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, stroke_w=stroke_w,
-                              stroke_fill=stroke_fill if stroke_w else None, unit_fill=unit_fill)
+            _draw_styled_text(draw_stamp, tx, ty, text, info, rgba, unit_fill=unit_fill)
             if _draws_product_divider(item):
                 acc_rgba = _hex_to_rgba(item["accent_color"]) if item.get("accent_color") else rgba
                 if divider == "underline":
@@ -1056,6 +1055,10 @@ def render_guide_layer(plate: Image.Image, items: list[dict]) -> tuple[Image.Ima
         px = max(0, min(width - stamp.width, px))
         py = max(0, min(height - stamp.height, cy - stamp.height // 2))
 
+        if (not item.get("palette_managed") and badge == "none"
+                and stamp.width + px <= width and stamp.height + py <= height):
+            area = plate_luma[py:py + stamp.height, px:px + stamp.width]
+            stamp = _adapt_plain_ink(stamp, area, rgba)
         canvas.alpha_composite(stamp, (px, py))
         single_text = Image.new("RGBA", plate.size, (0, 0, 0, 0))
         single_text.alpha_composite(text_only, (px, py))
@@ -1306,11 +1309,15 @@ def _product_palette(photo, subject):
     colors = {"base": base, "accent": accent}
     if vivid not in (tuple(base), tuple(accent)):
         colors["vivid"] = np.array(vivid)
+    return _pigment_tones(vivid, **colors)
+
+
+def _pigment_tones(vivid_rgb, **colors):
     for name, rgb in list(colors.items()):
         colors[name + "_shade"] = rgb * 0.55
         colors[name + "_tint"] = rgb * 0.45 + 255 * 0.55
     # 컵의 그림자나 흰 접시가 면적을 차지해도 진한 잉크와 종이색에는 상품의 색조를 남깁니다.
-    pigment = np.array(vivid, dtype=float)
+    pigment = np.array(vivid_rgb, dtype=float)
     colors["ink"] = pigment * (48 / max(48, max(pigment)))
     colors["paper"] = pigment * 0.15 + 255 * 0.85
     return {name: "#%02X%02X%02X" % tuple(np.rint(rgb).astype(int)) for name, rgb in colors.items()}
@@ -2267,15 +2274,7 @@ def _silhouette_iou(guide: Image.Image, raw_alpha: Image.Image, bg_is_black: boo
 
 PLATE_REPAIRS = ("photo", "ground", "retouch")
 SUPPORT_REPAIRS = {"price": ("price",), "product": ("product",), "support": ("price", "product")}
-HEADLINE_EDGES = {"light_edge": "#FFF8EB", "dark_edge": "#211A16"}
-
-
-def _outline_headline(headline, color):
-    """이미 검증한 제목의 획과 위치를 유지한 채 배경과 분리합니다."""
-    edge = Image.new("RGBA", headline.size, color)
-    radius = max(1, round(headline.height / 320))
-    edge.putalpha(headline.getchannel("A").filter(ImageFilter.MaxFilter(2 * radius + 1)))
-    return Image.alpha_composite(edge, headline)
+HEADLINE_EDGES = {"light_edge": "paper", "dark_edge": "ink"}
 
 
 def _review_art(ai, photo, poster, rule):
@@ -3628,7 +3627,8 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                     support_boxes = adj_support_boxes
                 headline_feedback = _repair_request(review)
                 break
-            if review["finding"] == "composition":
+            edge_tone = HEADLINE_EDGES.get(review["finding"])
+            if review["finding"] == "composition" or (edge_tone and palette and plate_subject_mask is not None):
                 # 글꼴을 다시 그리면 획의 크기와 간격도 달라집니다. 새 제목마다 구도 수정을 한 번 허용합니다.
                 if not palette or plate_subject_mask is None or "contour" in entry:
                     break
@@ -3637,8 +3637,8 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 revised, entry["contour"] = choose_contour(
                     ai, plate, placed_headline, plate_subject_mask, placement_info, concept, texts,
                     rule, final, review, folder, used_seed, plan=plan_guide_boxes, draw=draw_support,
-                    read=read_lettering, normalize=squeeze, reink=None if "before_edge" in entry else reink,
-                    raw_alpha=None if split_polarity or "before_edge" in entry else raw_alpha)
+                    read=read_lettering, normalize=squeeze, reink=reink,
+                    raw_alpha=None if split_polarity else raw_alpha)
                 if revised is None:
                     decision = entry["contour"]
                     if cleared and decision.get("preferred") == "base" and decision.get("usable") is True:
@@ -3658,13 +3658,14 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 if entry["contour"].get("usable") is False:
                     issue = {**review, "open_question": entry["contour"]["concern"]}
                 before, suffix = "before_contour", suffix + "_contour"
-            elif revision and review["finding"] not in SUPPORT_REPAIRS:
-                break
-            elif review["finding"] in HEADLINE_EDGES:
-                tone = "paper" if review["finding"] == "light_edge" else "ink"
-                edge = palette.get(tone, HEADLINE_EDGES[review["finding"]])
-                placed_headline = _outline_headline(placed_headline, edge)
-                before, suffix = "before_edge", "_edge"
+            elif edge_tone and "before_edge" not in entry:
+                # 윤곽 정보가 없는 이전 기획은 획을 키우지 않고 실제 바탕에 맞춰 잉크만 조정합니다.
+                colors = palette or _product_palette(photo, np.ones((1, 1), dtype=bool))
+                placed_headline, inks = _ink_headline(
+                    placed_headline, plate, [{"color": colors[edge_tone]}], colors)
+                placement_info["inks"] = inks
+                placement_info.pop("actual_placed_contrast_gap", None)
+                before, suffix = "before_edge", suffix + "_edge"
             elif review["finding"] in SUPPORT_REPAIRS:
                 targets = SUPPORT_REPAIRS[review["finding"]]
                 recompose = all(repairs[role] >= 2 for role in targets)

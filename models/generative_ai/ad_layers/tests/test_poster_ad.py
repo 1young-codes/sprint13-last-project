@@ -384,7 +384,9 @@ def test_visual_review_routes_only_the_affected_layer(tmp_path, monkeypatch, fin
         assert [len(images) for step, images in ai.calls if step == "poster_review"] == [5, 6]
     if finding == "dark_edge":
         assert meta["attempts"][0]["before_edge"]["review"]["finding"] == finding
-        assert (tmp_path / "candidate_s0_edge.png").read_bytes() != (tmp_path / "candidate_s0.png").read_bytes()
+        old, new = (np.asarray(Image.open(tmp_path / f"candidate_s0{x}.png")) for x in ("", "_edge"))
+        assert np.any(old != new)
+        assert np.array_equal(old[np.all(old == 34, axis=2)], new[np.all(old == 34, axis=2)])
     if finding == "price_ocr":
         before = meta["attempts"][0]["before_support"]
         assert not before["ocr_ok"] and before["review"]["finding"] == "price"
@@ -694,7 +696,7 @@ def test_bottom_stack_order_joint_subject_nudge_and_local_contrast():
     right_ink = right_arr[right_arr[..., 3] > 200]
     assert len(right_ink) > 50 and float(right_ink[:, :3].mean()) > 220.0  # 어두운 갈색 대신 밝은 숫자색 사용
 
-    # (b) 좌측 1/3이 어두운 그림자인 배경 위 어두운 무배지 글자는 밝은 대비 외곽선을 자동 추가
+    # (b) 좌측 1/3이 어두운 그림자인 배경 위 어두운 무배지 글자는 그림자 쪽만 밝은 잉크로 교체
     plate = Image.new("RGB", (512, 256), (220, 220, 220))
     ImageDraw.Draw(plate).rectangle([0, 0, 190, 256], fill=(25, 25, 25))     # 좌측 어두운 그림자
     layer_s, _ = poster_ad.render_guide_layer(plate, [{
@@ -703,7 +705,7 @@ def test_bottom_stack_order_joint_subject_nudge_and_local_contrast():
     }])
     s_arr = np.asarray(layer_s)
     bright_stroke_px = (s_arr[..., 3] > 200) & (s_arr[..., 0] > 220) & (s_arr[..., 1] > 220)
-    assert int(bright_stroke_px.sum()) > 100
+    assert int(bright_stroke_px[:, :190].sum()) > 100
 
     # (c) 균일하게 밝은 배경에서는 불필요한 외곽선을 추가하지 않음
     clean_plate = Image.new("RGB", (512, 256), (235, 232, 225))
@@ -712,6 +714,7 @@ def test_bottom_stack_order_joint_subject_nudge_and_local_contrast():
         "align": "left", "color": "#29211B", "badge": "none", "font": "pretendard_bold",
     }])
     c_arr = np.asarray(layer_c)
+    assert np.array_equal(s_arr[..., 3], c_arr[..., 3])
     bright_on_clean = (c_arr[..., 3] > 200) & (c_arr[..., 0] > 200)
     assert int(bright_on_clean.sum()) == 0
 
@@ -2171,7 +2174,7 @@ def _composition_vote(number, usable=True):
 
 
 @pytest.mark.parametrize("approval,route", [
-    (True, "reframe"), (False, "reframe"), (True, "contour"), (False, "contour"), (True, "sales_first"),
+    (True, "reframe"), (False, "reframe"), (True, "edge"), (True, "contour"), (False, "contour"), (True, "sales_first"),
     (True, "spacing"), (False, "spacing"), (True, "graphic"),
     (True, "retain"), (False, "retain"), (False, "incomplete"), (False, "primary"), (False, "copy"),
 ])
@@ -2228,8 +2231,10 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
 
         monkeypatch.setattr(poster_contour, "_comparison_order", list)
         subject[:125] = False
-        issue.update(finding="composition", fix="Follow the silhouette")
-        if route in ("contour", "primary"):
+        issue.update(finding="light_edge" if route == "edge" else "composition", fix="Follow the silhouette")
+        if route == "edge":
+            route = "contour"
+        elif route in ("contour", "primary"):
             responses.insert(1, READY)
         if route == "contour":
             responses.extend([_composition_vote(2), {"lettering": TEXTS[:1]}])
@@ -2284,8 +2289,8 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
         assert last["reframe"]["edge"] == "bottom"
         assert Image.open(tmp_path / "subject_mask.png").getbbox() == tuple(last["reframe"]["new_bounds"])
     else:
-        assert '"finding": "composition"' in ai.requests[-3]
-        assert last["contour"]["pick"] == "follow"
+        assert f'"finding": "{issue["finding"]}"' in ai.requests[-3]
+        assert last["contour"]["pick"] == "follow" and "before_edge" not in last
     assert last["placement_1to1"] == data["placement_1to1"]
     candidate = Image.open(tmp_path / last["candidate_file"])
     background = Image.open(tmp_path / "plate.png").convert("RGBA")
@@ -3189,3 +3194,16 @@ def test_contact_recheck_compares_only_matching_labels_and_retains_ties(tmp_path
     assert ai.calls[1][0] == "poster_contact" and len(ai.calls[1][1]) == 2
     assert "받침이 가깝다." in ai.requests[1]
     assert record["usable"] == (chosen == "follow") and not ai.answers
+
+
+def test_unmanaged_offer_keeps_solid_ink_on_a_mixed_background():
+    plate = Image.new("RGB", (500, 300), "#212121")
+    plate.paste("#FAFAFA", (240, 0, 500, 300))
+    item = {"role": "product", "text": TEXTS[1], "box": [0.1, 0.2, 0.9, 0.6], "color": "#212121"}
+    layer, _ = poster_ad.render_guide_layer(plate, [item])
+    pixels = np.asarray(layer)
+    left, right = pixels[:, :240], pixels[:, 240:]
+    assert left[left[:, :, 3] == 255, :3].min() > 210
+    assert right[right[:, :, 3] == 255, :3].max() < 60
+    control, _ = poster_ad.render_guide_layer(Image.new("RGB", plate.size, "white"), [item])
+    assert layer.getchannel("A").tobytes() == control.getchannel("A").tobytes()
