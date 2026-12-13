@@ -3293,3 +3293,27 @@ def test_reflow_follows_the_tilted_space_between_two_printed_lines():
         assert (solid[:, :3] == colour).all()
     ink.paste("#126950", (90, 0, 100, 110))
     assert _title_parts(ink, ["고운", "결"], "fall") == [ink]
+
+
+def test_failed_preview_only_reuses_verified_draft_for_the_same_photo_and_copy(tmp_path):
+    last = tmp_path / "failed_ad.png"
+    last.write_bytes(b"new plate")
+    earlier = tmp_path / "rejected-2" / "failed_ad.png"
+    earlier.parent.mkdir()
+    earlier.write_bytes(b"draft")
+    record = {"failed_stage": "plate", "failed_candidate_file": "rejected-2/failed_ad.png",
+              "texts": TEXTS, "input_photo_rgb_sha256": "same"}
+    previous = {"ok": False, "texts": TEXTS, "input_photo_rgb_sha256": "same",
+                "product_verified": True, "text_ok": True}
+    meta = earlier.parent / "poster.json"
+    for override in ({"texts": ["전 제목", *TEXTS[1:]]}, {"input_photo_rgb_sha256": "other"},
+                     {"text_ok": False}, {"product_verified": False}):
+        meta.write_text(json.dumps({**previous, **override}), encoding="utf-8")
+        assert poster_ad.failed_preview(tmp_path, record) == last
+    meta.write_text(json.dumps(previous), encoding="utf-8")
+    assert poster_ad.failed_preview(tmp_path, record) == earlier
+    assert poster_ad.failed_preview(tmp_path, {**record, "failed_stage": "source"}) == last
+    assert poster_ad.failed_preview(tmp_path, {**record, "failed_candidate_file": str(earlier)}) == last
+    meta.write_text("{", encoding="utf-8")
+    assert poster_ad.failed_preview(tmp_path, record) == last
+    assert last.read_bytes() == b"new plate" and not (tmp_path / "ad.png").exists()

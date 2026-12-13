@@ -2617,6 +2617,28 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
     return plate, attempts
 
 
+def failed_preview(folder: Path, record: dict) -> Path:
+    """재촬영에 실패해도 같은 상품과 원고를 검증한 직전 시안을 검토용으로 남깁니다."""
+    last = folder / "failed_ad.png"
+    name = record.get("failed_candidate_file")
+    if (record.get("failed_stage") != "plate" or not record.get("input_photo_rgb_sha256")
+            or not record.get("texts") or not isinstance(name, str)
+            or not re.fullmatch(r"rejected(?:-[0-9]+)?/failed_ad\.png", name)):
+        return last
+    candidate = folder / name
+    try:
+        if not candidate.is_file() or not candidate.resolve().is_relative_to(folder.resolve()):
+            return last
+        previous = json.loads((candidate.parent / "poster.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return last
+    if (isinstance(previous, dict) and previous.get("product_verified") is True
+            and previous.get("text_ok") is True and previous.get("texts") == record["texts"]
+            and previous.get("input_photo_rgb_sha256") == record["input_photo_rgb_sha256"]):
+        return candidate
+    return last
+
+
 def is_poster_completed(folder: Path) -> bool:
     """실패 산출물이 아니라 실제로 통과 완료된 포스터 폴더인지 poster.json과 ad.png로 확인합니다."""
     ad_path, meta_path = folder / "ad.png", folder / "poster.json"
@@ -3890,7 +3912,10 @@ def _generate_items(args, items, settings, ai):
                     info = data["input_conflict"]
                     print(f"{cdir} 입력 확인 필요. {info['evidence']} {info['action']}", flush=True)
                     break
-            print(cdir / ("ad.png" if ok else "failed_ad.png"), "" if ok else "(실패)", flush=True)
+                draft = failed_preview(cdir, data)
+                print(draft, "(이전 시안, 게시 보류)" if draft.parent != cdir else "(실패)", flush=True)
+            else:
+                print(cdir / "ad.png", flush=True)
 
 
 def main() -> None:
