@@ -32,6 +32,22 @@ def line_zones(alpha, rhythm):
     return []
 
 
+def proof_lines(alpha):
+    """밑그림과 실제로 인쇄된 글줄의 기울기가 달라도 획이 없는 행간을 찾습니다."""
+    mask = alpha.getchannel("A")
+    rows = np.flatnonzero(np.any(np.asarray(mask), axis=1))
+    gaps = np.flatnonzero(np.diff(rows) > 1)
+    if gaps.size:
+        split = min(((int(rows[i]) + int(rows[i + 1])) // 2 for i in gaps),
+                    key=lambda n: abs(2 * n - int(rows[0]) - int(rows[-1])))
+        return [alpha.crop((0, y, mask.width, end)) for y, end in ((0, split), (split, mask.height))]
+    for shape in ("rise", "fall", "arch", "bowl"):
+        zones = line_zones(mask, shape)
+        if zones:
+            return [Image.fromarray(np.asarray(alpha) * zone[:, :, None]) for zone in zones]
+    return []
+
+
 def read_intact_line(ai, alpha, lines, seen, rule, *, read, strokes, normalize, disputed=()):
     """두 행 사이에 절단해도 되는 여백이 있고 한 줄만 맞을 때 그 줄을 별도로 검증합니다."""
     if len(lines) != 2 or not seen:
@@ -47,17 +63,11 @@ def read_intact_line(ai, alpha, lines, seen, rule, *, read, strokes, normalize, 
         return None
     if len(matches) != 1:
         return None
-    mask = alpha.getchannel("A")
-    rows = np.flatnonzero(np.any(np.asarray(mask), axis=1))
-    gaps = np.flatnonzero(np.diff(rows) > 1)
-    if not gaps.size:
+    rows = proof_lines(alpha)
+    if not rows:
         return None
-    # 글줄과 분리된 받침을 구분하는 최종 판단은 잘라낸 이미지의 독립 판독에 맡깁니다.
-    split = min(((int(rows[i]) + int(rows[i+1])) // 2 for i in gaps),
-                key=lambda n: abs(2*n - int(rows[0]) - int(rows[-1])))
     index = matches[0]
-    top, end = (0, split) if index == 0 else (split, mask.height)
-    row = alpha.crop((0, top, mask.width, end))
+    row = rows[index]
     bounds = row.getbbox()
     if not bounds:
         return None

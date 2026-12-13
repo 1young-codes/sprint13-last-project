@@ -479,7 +479,7 @@ def _grid_glyph(grid, index):
 
 def _isolated_letters(alpha, lines):
     """한글만 있는 행에서 획 사이를 자르지 않고 음절 순서를 섞어 문맥을 숨깁니다."""
-    ink = np.asarray(alpha.getchannel("A")) > 127
+    from .poster_lettering import proof_lines
 
     def spans(active, weights):
         where = np.flatnonzero(active)
@@ -496,10 +496,18 @@ def _isolated_letters(alpha, lines):
         edges.append(end)
         return list(zip(edges, edges[1:]))
 
+    if len(lines) == 2:
+        rows = proof_lines(alpha)
+    else:
+        ink = np.asarray(alpha.getchannel("A")) > 127
+        rows = [alpha.crop((0, top, alpha.width, bottom))
+                if top is not None and bottom is not None else None
+                for top, bottom in spans(ink.any(axis=1), [1] * len(lines))]
     glyphs = []
-    for line, (top, bottom) in zip(lines, spans(ink.any(axis=1), [1] * len(lines))):
-        if top is None or bottom is None:
+    for line, row in zip(lines, rows):
+        if row is None or not row.getbbox():
             continue
+        row = row.crop(row.getbbox())
         word = squeeze(line)
         if not re.fullmatch("[가-힣]+", word):
             continue
@@ -509,10 +517,11 @@ def _isolated_letters(alpha, lines):
             i = len(squeeze(line[:gap.start()]))
             weights[i-1] += 0.15
             weights[i] += 0.15
-        parts = spans(ink[top:bottom].any(axis=0), weights)
+        ink = np.asarray(row.getchannel("A")) > 127
+        parts = spans(ink.any(axis=0), weights)
         for char, (left, right) in zip(word, parts):
             if left is not None and right is not None:
-                glyphs.append((char, alpha.crop((left, top, right, bottom))))
+                glyphs.append((char, row.crop((left, 0, right, row.height))))
     if len(glyphs) < 2:
         return None
     glyphs = _shuffle_glyphs(glyphs)

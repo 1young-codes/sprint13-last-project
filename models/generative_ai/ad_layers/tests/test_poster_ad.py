@@ -3379,3 +3379,29 @@ def test_original_print_is_only_a_replanned_photo_candidate(tmp_path, failure):
     assert settings["poster"]["print_review"] in ai.requests[-1]
     assert np.array_equal(ai.calls[-1][1][0], poster_ad.to_float(source))
     assert history[-1]["review"]["finding"] == ("photo" if failure else "ready")
+
+
+def test_ink_proof_follows_the_printed_slope_when_lines_have_no_blank_row():
+    from models.generative_ai.ad_layers.poster_lettering import proof_lines, read_intact_line
+
+    y, x = np.indices((124, 180))
+    band = (x > 8) & (x < 172) & (abs(x - 90) > 12)
+    level = y - np.rint((x - 90) * 0.12)
+    upper = band & (level >= 14) & (level < 55)
+    lower = band & (level >= 65) & (level < 106)
+    alpha = Image.new("RGBA", (180, 124))
+    alpha.putalpha(Image.fromarray((upper | lower).astype("uint8") * 255))
+    assert np.all((upper | lower).any(axis=1)[14:106])
+    first, second = proof_lines(alpha)
+    assert np.array_equal(np.asarray(first.getchannel("A")) > 0, upper)
+    assert np.array_equal(np.asarray(second.getchannel("A")) > 0, lower)
+    lines = ["가나", "다라"]
+    assert poster_ad._isolated_letters(alpha, lines)[1] == "라나가다"
+    keep = read_intact_line(FakeAI({"lettering": ["가나"]}), alpha, lines, lines, load_settings()["poster"],
+                            read=poster_ad._check_lettering, strokes=lambda *a: None,
+                            normalize=poster_ad.squeeze, disputed={"다"})
+    assert keep and keep[0] == 0 and np.count_nonzero(keep[1]) == upper.sum()
+
+    alpha.paste((0, 0, 0, 255), (30, 15, 35, 105))
+    assert not proof_lines(alpha)
+    assert poster_ad._isolated_letters(alpha, lines) is None
