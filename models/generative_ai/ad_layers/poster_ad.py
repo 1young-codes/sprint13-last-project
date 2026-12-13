@@ -2335,19 +2335,41 @@ def _compare_support(ai, plate, headline, current, local, joint, review, rule):
 
 
 def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, int],
-               settings: dict, texts: list[str]) -> tuple[Image.Image, list[dict]]:
+               settings: dict, texts: list[str], *, folder: Path | None = None) -> tuple[Image.Image, list[dict]]:
     """글자와 상품 구성을 모두 확인한 사진만 다음 단계로 넘깁니다."""
     rule, generation = settings["poster"], settings["generation"]
     prompt = plate_request(concept, rule)
     base_seed, steps = generation["seed"], generation["steps"]
     attempts = []
+    source, repair = photo, None
     for attempt in range(3):
-        plate = model.edit(photo, prompt, base_seed + attempt, steps, size=size).resize(size)
+        plate = model.edit(source, prompt, base_seed + attempt, steps, size=size).resize(size)
         seen = read_lettering(ai, plate, rule)
-        entry = {"seed": base_seed + attempt, "prompt": prompt, "lettering": seen}
+        entry = {"seed": base_seed + attempt, "prompt": prompt, "lettering": seen,
+                 "source": "original" if source is photo else "previous_plate", "repair": repair}
         attempts.append(entry)
-        if seen != []:
+        if seen is None and attempt < 2:
+            # 판독 오류 때문에 새로 촬영하거나 실제로 읽힌 문자를 무시하지 않습니다.
+            entry["reread"] = True
+            entry["lettering"] = seen = read_lettering(ai, plate, rule)
+        if seen is None:
+            break
+        if seen:
+            if folder is not None:
+                entry["candidate_file"] = f"rejected_plate_s{entry['seed']}.png"
+                plate.save(folder / entry["candidate_file"])
+            if attempt == 2:
+                break
+            # 생성된 가짜 단어를 다음 프롬프트에 복사하면 같은 자리에 다시 새겨질 수 있습니다.
+            if repair == "clean_surface":
+                source, repair = photo, "replace_surface"
+                prompt = plate_request(concept, rule) + "\n" + rule["replace_surface_prompt"]
+            else:
+                source, repair = plate, "clean_surface"
+                prompt = rule["clean_surface_prompt"]
             continue
+        # 보조물 수정 뒤에도 원본에서 출발해 상품의 형태와 수량을 다시 대조합니다.
+        source, repair = photo, None
         review = review_visual(ai, photo, plate, concept, texts, rule, stage="plate")
         entry["review"] = review
         if review["finding"] == "ground" and attempt < 2 and concept.get("product_palette"):
@@ -2357,6 +2379,7 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
                 break
             concept.update(revised)
             prompt = plate_request(concept, rule)
+            repair = "ground"
             continue
         if review["finding"] != "photo" or attempt == 2:
             break
@@ -2370,6 +2393,7 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
                            scene_layout="Keep all original items as one group, framed with space around it.")
         concept.update(revised)
         prompt = plate_request(concept, rule) + _repair_request(review)
+        repair = "photo"
     return plate, attempts
 
 
@@ -2724,6 +2748,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         archive = folder / f"rejected-{number}"
     archive.mkdir()
     artifacts = ["plate.png", "plate_source.png", "subject_mask.png", "failed_ad.png", "text_layer.png", "guide.png", "poster.json"]
+    artifacts.extend(a["candidate_file"] for a in record.get("plate_attempts", []) if a.get("candidate_file"))
     artifacts.extend(group["guide_file"] for group in record.get("split_polarity_groups", []))
     for attempt in record["attempts"]:
         artifacts.extend(attempt.get("raw_files", []))
@@ -2747,8 +2772,16 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     if alternative.get("input_conflict"):
         _record_input_conflict(folder, photo, texts, alternative, alternative["input_conflict"])
         return False
-    return _render_concept(model, ai, photo, alternative, texts, size, {**settings, "generation": generation},
-                           folder, mask_model=mask_model, previous=previous, issue=review if previous else None)
+    ok = _render_concept(model, ai, photo, alternative, texts, size, {**settings, "generation": generation},
+                         folder, mask_model=mask_model, previous=previous, issue=review if previous else None)
+    if not ok and record.get("attempts") and (archive / "failed_ad.png").is_file():
+        meta = folder / "poster.json"
+        result = json.loads(meta.read_text(encoding="utf-8"))
+        if result.get("failed_stage") == "plate":
+            # 배경만 남은 실패 사진과 직전 완성 시안을 구분합니다. 둘 다 게시하지 않습니다.
+            result["failed_candidate_file"] = f"{archive.name}/failed_ad.png"
+            meta.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    return ok
 
 
 def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[str], size: tuple[int, int], settings: dict,
@@ -2765,7 +2798,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
         concept = _plan_ground(ai, photo, {**concept, "product_palette": palette}, palette, rule,
                                previous=previous, feedback=issue)
     concept = dict(concept)
-    plate, plate_attempts = make_plate(model, ai, photo, concept, size, settings, texts)
+    plate, plate_attempts = make_plate(model, ai, photo, concept, size, settings, texts, folder=folder)
     last_plate = plate_attempts[-1]
     if last_plate.get("review", {}).get("finding") == "hold" and palette:
         conflict = _source_conflict(ai, photo, texts[1], rule)

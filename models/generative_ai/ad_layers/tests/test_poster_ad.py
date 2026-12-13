@@ -1972,3 +1972,61 @@ def test_cover_calligraphic_ink_is_reported_separately_from_covered_letters(tmp_
     assert np.array_equal(np.asarray(selected)[unchanged], original[unchanged])
     assert np.asarray(selected)[80:, :, 3].any()
     assert selected.getpixel((158, 103))[3] == 0
+
+
+def test_accidental_lettering_changes_strategy_and_still_checks_original(tmp_path):
+    original = Image.new("RGB", (40, 40), "white")
+    outputs = [Image.new("RGB", (40, 40), shade) for shade in ("red", "green", "blue")]
+    sources = []
+
+    class RecordSource(FakeModel):
+        def edit(self, image, *args, **kwargs):
+            sources.append(image.getpixel((0, 0)))
+            return super().edit(image, *args, **kwargs)
+
+    model = RecordSource(outputs)
+    settings = load_settings()
+    ai = FakeAI({"lettering": ["ABCJUNK"]}, {"lettering": ["DDJUNK"]}, {"lettering": []}, READY)
+    result, checks = poster_ad.make_plate(model, ai, original, {}, original.size, settings, TEXTS, folder=tmp_path)
+    assert [e["repair"] for e in checks] == [None, "clean_surface", "replace_surface"]
+    assert [e["source"] for e in checks] == ["original", "previous_plate", "original"]
+    assert sources == [(255, 255, 255), (255, 0, 0), (255, 255, 255)]
+    assert len(set(model.prompts)) == 3 and "JUNK" not in "".join(model.prompts)
+    assert all((tmp_path / attempt["candidate_file"]).is_file() for attempt in checks[:-1])
+    assert result.getpixel((0, 0)) == (0, 0, 255)
+    assert ai.calls[-1][0] == "plate_review"
+    assert np.array_equal(ai.calls[-1][1][0], poster_ad.to_float(original))
+    assert np.array_equal(ai.calls[-1][1][1], poster_ad.to_float(result))
+
+
+def test_malformed_plate_response_is_reread_without_editing_the_photo():
+    image = Image.new("RGB", (12, 12))
+    model = FakeModel([image])
+    ai = FakeAI("broken", {"lettering": []}, READY)
+    _, checks = poster_ad.make_plate(model, ai, image, {}, image.size, load_settings(), TEXTS)
+    assert len(model.seeds) == 1 and checks[0]["reread"] and checks[0]["review"]["finding"] == "ready"
+    _, checks = poster_ad.make_plate(FakeModel([image]), FakeAI("error", "error"), image, {},
+                                     image.size, load_settings(), TEXTS)
+    assert checks[0]["lettering"] is None and "review" not in checks[0]
+
+
+def test_plate_rejection_during_replan_keeps_the_previous_draft_separate(tmp_path, monkeypatch):
+    concept = {**CONCEPT, "creative_axes": {"macro_layout": "minimal_gallery_card"}}
+    records = [
+        {"product_verified": True, "attempts": [{"review": {"finding": "product", "fix": "clear the edge"}}]},
+        {"product_verified": False, "ok": False, "failed_stage": "plate", "attempts": []},
+    ]
+
+    def render(model, ai, photo, planned, texts, size, settings, folder, **kwargs):
+        (folder / "poster.json").write_text(json.dumps(records.pop(0)), encoding="utf-8")
+        (folder / "failed_ad.png").write_bytes(b"previous" if records else b"plate")
+        return False
+
+    monkeypatch.setattr(poster_ad, "_render_concept", render)
+    photo = Image.new("RGB", (40, 40))
+    ai = FakeAI({"concepts": [CONCEPT]})
+    assert not poster_ad.make_poster(None, ai, photo, concept, TEXTS, photo.size, load_settings(), tmp_path)
+    record = json.loads((tmp_path / "poster.json").read_text(encoding="utf-8"))
+    assert (tmp_path / record["failed_candidate_file"]).read_bytes() == b"previous"
+    assert (tmp_path / "failed_ad.png").read_bytes() == b"plate"
+    assert not (tmp_path / "ad.png").exists() and not record["ok"]

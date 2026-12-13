@@ -561,6 +561,16 @@ Return JSON {{"source_conflict": false, "concepts": [...]}} where each concept h
 - accents: minimal authentic photographic lighting/prop details appropriate to the product, or "none"
 Name every colour in plain words. Never write hex codes or numbers for colours.
 """
+clean_surface_prompt = """Retouch this existing photograph in place. Make every incidental prop,
+rim, support and background surface completely plain and unprinted. Replace all extraneous imprints,
+engraved marks, stamps and stray symbols with a continuous clean matching material and the same
+lighting. No ornaments or emblems. Keep the framing, composition, colour, shadows and every detail
+of the real merchandise exactly as photographed. Preserve all genuine product packaging, its original
+printed details and labels. Do not add, remove or replace any sale items."""
+replace_surface_prompt = """Use only unbranded, undecorated materials for the entire set. Replace
+all supporting surfaces with smooth plain uninterrupted unprinted versions. Omit incidental props.
+All edges, rims and bases must be clean with a seamless finish. Preserve the merchandise and the
+markings on its genuine packaging exactly. This takes precedence over any conflicting set styling."""
 plate_prompt = """Transform this photograph into a publishable commercial brand studio photograph of the exact same product. Preserve the exact same product(s) and exact item count (NEVER drop, add, or crop out individual items from a set — even in asymmetric split-screen or side-framed layouts, scale the complete product group down so EVERY item fits cleanly inside the product half), original shape, natural texture, authentic colours, physically natural resting under gravity on the surface (NEVER unnaturally propped upright or floating), and photographic clarity with ZERO over-sharpening or harsh HDR contrast, while cleanly removing incidental background clutter. Keep any original packaging that is part of the product. Replace the original setting as a whole without leaving fragments of the previous surface.
 Setting: {backdrop}
 Composition: {scene_layout}
