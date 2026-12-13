@@ -3538,3 +3538,18 @@ def test_edge_finding_falls_back_to_ink_recolor_when_contour_does_not_move(tmp_p
     assert last["before_edge"]["review"]["finding"] == "light_edge"
     assert last["candidate_file"].endswith("_edge.png")
     assert last["placement_1to1"]["inks"] == [poster_ad._product_palette(plate, subject)["paper"]]
+
+
+def test_review_visual_passes_owner_brief_to_poster_review():
+    photo = Image.new("RGB", (64, 64), "#ffffff")
+    concept = {
+        **CONCEPT,
+        "auto_copy": {"inputs": {"owner_idea": "한 번의 터치로 선명하게 밀착되는 립스틱"}},
+    }
+    ai = FakeAI(READY)
+    result = poster_ad.review_visual(ai, photo, photo, concept, TEXTS, load_settings()["poster"], stage="poster")
+    assert result["finding"] == "ready"
+    assert '"owner_brief": "한 번의 터치로 선명하게 밀착되는 립스틱"' in ai.requests[0]
+    ai_plain = FakeAI(READY)
+    poster_ad.review_visual(ai_plain, photo, photo, CONCEPT, TEXTS, load_settings()["poster"], stage="poster")
+    assert '"owner_brief":' not in ai_plain.requests[0]

@@ -2366,6 +2366,9 @@ def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=Non
 
         choices = ("ready", "hold", "ground", "composition", "headline", "strokes", *HEADLINE_EDGES, *SUPPORT_REPAIRS)
         facts.update(price=texts[2], intent=concept.get("big_idea"))
+        owner_brief = (concept.get("auto_copy") or {}).get("inputs", {}).get("owner_idea")
+        if isinstance(owner_brief, str) and owner_brief.strip():
+            facts["owner_brief"] = owner_brief.strip()
         if detail:
             facts["enlarged_lettering_observation"] = detail
         images.append(phone_preview([image]))
