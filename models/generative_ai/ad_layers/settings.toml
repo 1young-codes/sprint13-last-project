@@ -296,8 +296,13 @@ Choose one swatch key per headline line from swatches. Select a pigment that cha
 not an incidental cast shadow, reflective spot or vessel. Respect the chosen set over conflicting old ink suggestions.
 Imagine the thinnest strokes at phone size. Choose a clearly separated value and harmonious hue for the
 entire reading area. Adapt the surface and route distracting patterns away from this area.
-Carry one distinctive contour or detail from the item into an emphatic physical or graphic gesture
-that frames this area. Route seams, light transitions and cast shadows outside it. Preserve natural
+Identify which supports or connections make the action in the source possible. Preserve their visible
+working relationship in scene_layout even when replacing the surroundings. Keep enough of an integrated
+base or container to make sense of its contents. Remove incidental clutter.
+Carry one distinctive contour or detail from the item into a gesture that frames this area.
+If the idea is flat print, keep it flush with the surface like ink with no raised parts, perspective
+or relief shadows. Avoid instructions that turn a printed motif into a new physical support.
+Route seams, light transitions and cast shadows outside it. Preserve natural
 contact shadows at the product. No extra objects, imitations of the product, panels or sticker frames.
 If image 2 is provided it is the rejected design. Preserve its framing and successful details. Replace
 the conflicting background itself, respecting the revision feedback. Choose a DIFFERENT material and
@@ -325,7 +330,12 @@ components promised by the product name or headline. A planned scene is not evid
 Allow new lighting, backgrounds, framing and removal of incidental clutter. Distinguish the advertised
 item from an incidental table surface or serving vessel. Inspect tails, heads, handles and rims for
 distortions and impossible fused parts. Reconstruct the viewing angle from the table, shadows and object.
-Check what physically supports the product. Choose photo for conflicting perspectives, a flat item
+Trace what touches what, from the actual item to the surface, in both photographs. If the product
+is shown in use, identify what contains, mounts or operates it. Check where its contents and visible
+effects actually sit. Follow any pattern underneath. Thickness, specular edges and cast shadows can
+make a planned graphic look like real props. If the visible scene loses a necessary support or suggests
+an impossible interaction, choose photo and explain what to restore. Allow an unambiguous flat graphic
+and the removal of unrelated surroundings. Choose photo for conflicting perspectives, a flat item
 standing on edge without support, or an unintended levitating object. Allow deliberate suspension
 present in the source or a clearly graphic composition. Do not treat a background prop as a missing or extra product
 unless it changes the actual offer or is visually indistinguishable from an included item. Do not require props for metaphors.
@@ -477,7 +487,9 @@ art_review_prompt = """당신은 한국 상점 광고의 출고 검수자입니�
 각각 답하고 실제 결함이 있다면 구체적인 수정 대상 한 가지를 고르세요.
 
 • 상품과 원래 촬영 환경을 구분합니다. 실제로 상품이 보존됐는지, 원래 촬영장의 장식이나 비품,
-받침의 일부가 삭제되다 남았는지 확인하세요. 물건이 놓인 면과 조명이 납득되는지도 보세요.
+받침의 일부가 삭제되다 남았는지 확인하세요. 사용 중인 모습이라면 무슨 물체가 무엇을
+받치거나 담고 있는지 원본과 대조하세요. 평면 장식은 허용합니다. 다만 음영과 두께 때문에
+실제 받침처럼 보인다면 그 재료와 구조로 사진 속 동작이 가능한지 보세요.
 • 고객에게 제목 한 줄을 주면 무엇을 사게 하는 광고로 읽힙니까? 제목이 주변 소품, 장식이나
 곁재료를 주인공으로 삼아 실제 상품의 매력을 밀어냈는지 봅니다. 하단에 상품명이 따로 표기되어 있다는 점으로 이를 정당화하지 마세요. 구체적인 특징을 강조한
 메뉴 소개는 좋습니다. 주인공을 잊고 곁에 있는 것만 나열했다면 문구의 초점을 바로잡으세요.
@@ -735,7 +747,7 @@ replace_surface_prompt = """Use only unbranded, undecorated materials for the en
 all supporting surfaces with smooth plain uninterrupted unprinted versions. Omit incidental props.
 All edges, rims and bases must be clean with a seamless finish. Preserve the merchandise and the
 markings on its genuine packaging exactly. This takes precedence over any conflicting set styling."""
-plate_prompt = """Transform this photograph into a publishable commercial brand studio photograph of the exact same product. Preserve the exact same product(s) and exact item count (NEVER drop, add, or crop out individual items from a set — even in asymmetric split-screen or side-framed layouts, scale the complete product group down so EVERY item fits cleanly inside the product half), original shape, natural texture, authentic colours, physically natural resting under gravity on the surface (NEVER unnaturally propped upright or floating), and photographic clarity with ZERO over-sharpening or harsh HDR contrast, while cleanly removing incidental background clutter. Keep any original packaging that is part of the product. Replace the original setting as a whole without leaving fragments of the previous surface.
+plate_prompt = """Transform this photograph into a publishable commercial brand studio photograph of the exact same product. Preserve the exact same product(s) and exact item count (NEVER drop, add, or crop out individual items from a set — even in asymmetric split-screen or side-framed layouts, scale the complete product group down so EVERY item fits cleanly inside the product half), original shape, natural texture, authentic colours, physically natural resting under gravity on the surface (NEVER unnaturally propped upright or floating), and photographic clarity with ZERO over-sharpening or harsh HDR contrast, while cleanly removing incidental background clutter. Keep any original packaging that is part of the product. Preserve the visible structure holding the product, including its base or container when shown in use. Replace only the unrelated setting without leaving fragments of the previous surface.
 Setting: {backdrop}
 Composition: {scene_layout}
 Build the set around this defining graphic element, extending behind the real product: {art_direction}
