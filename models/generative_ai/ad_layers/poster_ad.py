@@ -713,7 +713,13 @@ def _measure_styled_text(text: str, font_key: str, size: int, role: str,
         gap = max(2, round(size * 0.06))
         total_w = (nr - nl) + gap + (ur - ul)
         total_h = max(nb - nt, ub - ut)
+        # 쉼표 꼬리가 내려가더라도 단위의 기준선은 숫자를 따릅니다.
+        if unit_style == "aligned":
+            unit_y = max(0, bottom - nt - (ub - ut))
+        else:
+            unit_y = max(0, nb - nt - (ub - ut) - max(1, round((nb - nt) * 0.04)))
         return total_w, total_h, {
+            "unit_y": unit_y,
             "split": True, "num": num, "unit": unit, "main_font": main_font, "unit_font": unit_font,
             "nl": nl, "nt": nt, "nw": nr - nl, "nh": nb - nt, "ul": ul, "ut": ut, "uh": ub - ut, "gap": gap,
         }
@@ -731,7 +737,7 @@ def _draw_styled_text(draw: ImageDraw.ImageDraw, x: int, y: int, text: str, info
                             spacing=info["spacing"], align=info["align"], fill=fill, **kwargs)
     elif info["split"]:
         draw.text((x - info["nl"], y - info["nt"]), info["num"], font=info["main_font"], fill=fill, **kwargs)
-        unit_y = y + max(0, info["nh"] - info["uh"] - max(1, round(info["nh"] * 0.04)))
+        unit_y = y + info["unit_y"]
         draw.text((x + info["nw"] + info["gap"] - info["ul"], unit_y - info["ut"]),
                   info["unit"], font=info["unit_font"], fill=unit_fill or fill, **kwargs)
     else:

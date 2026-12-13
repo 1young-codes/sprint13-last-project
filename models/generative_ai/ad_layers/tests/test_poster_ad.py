@@ -1837,6 +1837,9 @@ def test_currency_unit_can_follow_digit_height_independent_of_shape():
         if style == "aligned":
             _, top, _, bottom = details["main_font"].getbbox("34000")
             assert abs(details["uh"] - (bottom - top)) <= 2
+            assert abs(details["unit_y"] + details["uh"] - (bottom - details["nt"])) <= 2
+            _, _, plain = poster_ad._measure_styled_text("34000원", "pretendard_bold", 60, "price", style)
+            assert details["unit_y"] == plain["unit_y"]
     assert sizes[0][0] < sizes[1][0] and sizes[0][1] < sizes[1][1]
 
 
