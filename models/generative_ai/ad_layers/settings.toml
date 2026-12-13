@@ -329,10 +329,16 @@ Check what physically supports the product. Choose photo for conflicting perspec
 standing on edge without support, or an unintended levitating object. Allow deliberate suspension
 present in the source or a clearly graphic composition. Do not treat a background prop as a missing or extra product
 unless it changes the actual offer or is visually indistinguishable from an included item. Do not require props for metaphors.
-Trace the visible contact with the original setting. Look at objects behind and underneath the merchandise.
-When a change of setting leaves fragments of a domestic fixture, a severed prop, or an inexplicable edge
-from the old location, choose ground. Preserve intentional complete supports or vessels. Verify this from
-the actual images, not the planned description. Keep printed product markings unaltered, never invent
+Inspect the entire photographed perimeter. Follow the outer
+edge clockwise. Trace what emerges from behind it into open space and compare each end with image 1.
+In the observation identify any unexplained marks on the set and their location. Ignore natural cast
+shadows, complete props, real fine features and intentional graphic forms. If a stray fragment, broken
+prop or accidental continuation of the product's texture spoils the photograph, choose retouch and name
+its exact location. Choose ground for a change to the overall surface or lighting. Avoid inventing defects.
+Check underneath for remnants of the old setting. Preserve complete supports and vessels.
+If previous_issue is present, image 3 is the earlier exposure. Verify that the specific defect has
+gone from image 2 and no new one has appeared. Judge product identity only against image 1.
+Keep printed product markings unaltered, never invent
 or replace a name on the real item. A plain set is fine if its shape and light have a clear purpose.
 Compare the recognisable outer contour and defining thin parts of the real product against the new
 surface. When a pale or dark edge dissolves into the set, choose ground and describe how the background
@@ -716,6 +722,9 @@ JSON 하나를 반환하세요. pick은 첫 번째 포스터(이미지 2)면 1, 
 동점이면 0인 정수입니다. reason은 두 안에서 달라진 요소와 시선의 흐름, integrity는
 상품과 바닥의 보존 여부, reading은 글자 뒤의 가독성을 비교한 한국어 설명입니다.
 preserved는 선택한 안에서 상품과 글자의 장점이 모두 보존되면 true인 불리언입니다."""
+retouch_prompt = """Retouch only the indicated defect in this existing photograph. Continue the neighbouring
+material and light naturally through the repaired spot. Match the original frame exactly. Keep all other
+details, shadows, graphics, authentic product markings and contents unchanged. Add no text or objects."""
 clean_surface_prompt = """Retouch this existing photograph in place. Make every incidental prop,
 rim, support and background surface completely plain and unprinted. Replace all extraneous imprints,
 engraved marks, stamps and stray symbols with a continuous clean matching material and the same

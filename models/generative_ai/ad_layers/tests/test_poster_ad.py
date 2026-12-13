@@ -1465,6 +1465,25 @@ def test_ground_repair_rechecks_product_and_changes_set():
     assert concept["planned_inks"] == ["#FFDE22"]
 
 
+def test_plate_retouch_is_local_and_a_repeat_replans_from_the_real_photo(tmp_path):
+    image, first, second, last = [Image.new("RGB", (32, 32), c) for c in ("grey", "red", "green", "blue")]
+    issue = {**READY, "finding": "retouch", "fix": "Remove the loose fragment left of the base."}
+    plan = {"scene_layout": "on right", "inks": ["base"], "backdrop": "dusk", "art_direction": "diagonal",
+            "open_field": "deep shade on left", "accents": "light from right"}
+    ai = FakeAI({"lettering": []}, issue, {"lettering": []}, issue, plan, {"lettering": []}, READY)
+    model = FakeModel([first, second, last])
+    concept = {**CONCEPT, "product_palette": {"base": "#FFDE22"}}
+    plate, checks = poster_ad.make_plate(model, ai, image, concept, image.size, load_settings(), TEXTS,
+                                         folder=tmp_path)
+    assert [a["source"] for a in checks] == ["original", "previous_plate", "original"]
+    assert [a["repair"] for a in checks] == [None, "retouch", "ground"]
+    assert issue["fix"] in model.prompts[1] and issue["fix"] in ai.requests[3]
+    assert all(np.array_equal(v, poster_ad.to_float(im)) for v, im in
+               zip(ai.calls[3][1], [image, second, first], strict=True))
+    assert Image.open(tmp_path / checks[0]["candidate_file"]).tobytes() == first.tobytes()
+    assert plate.tobytes() == last.tobytes() and checks[-1]["review"]["finding"] == "ready"
+
+
 def test_ground_failure_keeps_design_and_supplies_previous_for_comparison(tmp_path, monkeypatch):
     concept = {**CONCEPT, "creative_axes": {"macro_layout": "framed_top_bottom_band"},
                "product_palette": {"ink": "#181818"}}
@@ -1512,7 +1531,7 @@ def test_copy_review_precedes_layout_and_respects_owner_copy(monkeypatch):
         poster_ad.plan_poster_copy(FakeAI({"headline": "글" * 30}), photo, FIELDS, *args)
 
 
-@pytest.mark.parametrize("finding, count", [("photo", 2), ("ground", 2), ("hold", 1), ("error", 1)])
+@pytest.mark.parametrize("finding, count", [("photo", 2), ("ground", 2), ("retouch", 2), ("hold", 1), ("error", 1)])
 def test_plate_replan_requires_actionable_feedback_and_checks_original_again(tmp_path, monkeypatch, finding, count):
     original = Image.new("RGB", (12, 12))
     old = "asymmetric_split_editorial"

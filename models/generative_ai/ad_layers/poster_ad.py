@@ -2141,6 +2141,7 @@ def _silhouette_iou(guide: Image.Image, raw_alpha: Image.Image, bg_is_black: boo
     return round(float((ga & ra).sum()) / union, 4)
 
 
+PLATE_REPAIRS = ("photo", "ground", "retouch")
 SUPPORT_REPAIRS = {"price": ("price",), "product": ("product",), "support": ("price", "product")}
 HEADLINE_EDGES = {"light_edge": "#FFF8EB", "dark_edge": "#211A16"}
 
@@ -2218,7 +2219,10 @@ def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=Non
     facts = {"headline": texts[0], "product": texts[1], "scene": concept.get("scene_layout")}
     if concept.get("open_field") and concept.get("planned_inks"):
         facts.update(open_field=concept["open_field"], planned_inks=concept["planned_inks"])
-    choices = ("ready", "hold", "photo", "ground")
+    choices = ("ready", "hold", *PLATE_REPAIRS)
+    if stage == "plate" and previous is not None:
+        images.append(previous)
+        facts["previous_issue"] = issue
     if stage == "poster":
         from .studio import phone_preview
 
@@ -2455,13 +2459,19 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
                 prompt = rule["clean_surface_prompt"]
             continue
         # 보조물 수정 뒤에도 원본에서 출발해 상품의 형태와 수량을 다시 대조합니다.
+        touchup = repair == "retouch"
+        review = review_visual(ai, photo, plate, concept, texts, rule, stage="plate",
+                               previous=source if touchup else None, issue=attempts[-2]["review"] if touchup else None)
         source, repair = photo, None
-        review = review_visual(ai, photo, plate, concept, texts, rule, stage="plate")
         entry["review"] = review
-        if folder is not None and review["finding"] in ("photo", "ground") and attempt < 2:
+        if folder is not None and review["finding"] in PLATE_REPAIRS and attempt < 2:
             entry["candidate_file"] = f"rejected_plate_s{entry['seed']}.png"
             plate.save(folder / entry["candidate_file"])
-        if review["finding"] == "ground" and attempt < 2 and concept.get("product_palette"):
+        if review["finding"] == "retouch" and not touchup and attempt < 2:
+            source, repair = plate, "retouch"
+            prompt = rule["retouch_prompt"] + _repair_request(review)
+            continue
+        if review["finding"] in ("ground", "retouch") and attempt < 2 and concept.get("product_palette"):
             revised = _plan_ground(ai, photo, concept, concept["product_palette"], rule,
                                    previous=plate, feedback=review)
             if revised is concept:
@@ -2799,7 +2809,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
     elif record.get("plate_attempts"):
         # 촬영 구도와 상품 보존이 충돌하면 원본에서 다른 구도를 새로 검증합니다.
         last = record["plate_attempts"][-1]
-        if last.get("review", {}).get("finding") not in ("photo", "ground"):
+        if last.get("review", {}).get("finding") not in PLATE_REPAIRS:
             return False
     else:
         return False
