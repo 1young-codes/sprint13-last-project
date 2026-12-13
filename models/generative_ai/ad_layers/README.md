@@ -81,6 +81,24 @@ python -m models.generative_ai.ad_layers.make_ad --recompose outputs/ad_layers/�
 
 결과는 `outputs/ad_layers/<사진 이름>/<분위기>/`에 저장됩니다. `base.png`는 글자를 얹기 전 합성입니다. 단계별 걸린 시간은 `layout.json`의 `seconds`에 있습니다.
 
+## 포스터의 제목과 촬영 지시 확인하기
+
+```bash
+python -m models.generative_ai.ad_layers.poster_ad items.json 사진폴더 출력폴더
+```
+
+`poster_ad`는 아래 `scene_ad`와 같은 입력을 받습니다. `fields.headline`이 있으면 확정한 제목을 유지합니다. 없으면 판매자 원문만 보고 쓴 안과 원문과 사진을 함께 보고 쓴 안을 따로 모읍니다. 작성자를 가리고 상품명과 가격에 붙여 읽은 뒤, 선택한 제목을 원문과 원본 사진에 대조합니다. 고친 문구도 다시 검수합니다.
+
+상품별 폴더의 `latest.json`에서 이번 결과 경로를 확인하세요.
+
+| 확인할 점 | 기록 |
+|---|---|
+| 자동 제목의 출처와 근거 | `plan.json`에서 `brief.copy_choice`의 후보, 선택 사유와 출처, `brief.evidence`의 근거를 확인합니다. 실제 요청과 응답은 `trace.jsonl`에 있습니다. |
+| 실제로 인쇄한 말 | 시안별 `poster.json`의 `texts`에서 제목, 상품명, 가격을 확인합니다. 검수 중 자동 제목을 교체하면 `concept.copy_revision`에 이전 제목과 사유가 남습니다. |
+| 사진과 글자에 전달한 요청 | `plate_attempts`에는 시도별 촬영 지시, `headline_prompt`에는 제목 생성 지시가 있습니다. 배경에는 새 문자나 상품을 추가하지 않도록 하고, 제목은 철자와 글자 모양에 집중하도록 별도로 요청합니다. |
+| 실제 선택한 글자 | `guide.png`는 철자를 대조하는 표본입니다. `headline_input`이 `blank`이면 모델은 빈 바탕에서 시작합니다. `guide`이면 이 표본을 받아 편집합니다. `attempts`에서 `lettering_options.files`는 비교한 시안들, `raw_files`는 배치에 사용한 글자입니다. |
+| 게시 여부 | 통과하면 `ad.png`에 저장합니다. `failed_ad.png`는 원인 확인용입니다. 원본과 판매 정보가 충돌해 `needs_input`으로 보류되면 `input_conflict`에서 이유를 확인합니다. |
+
 ## 포스터 구도를 먼저 정하기
 
 `scene_ad`는 상품 사진과 참고 포스터를 보고 강조점, 사진 영역, 문구별 배치를 정합니다. 사진을 생성할 때는 원본 상품의 윤곽과 실제 한글을 한 장에 배치해 먼저 검토합니다. 상품을 가리는 수정안은 제외하고, 나머지는 처음 구도와 비교해 고릅니다. 고른 구도는 `composition.png`에 저장합니다. 수정안을 골랐으면 `before-composition.png`도 함께 저장합니다.
