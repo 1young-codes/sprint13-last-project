@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image, ImageColor, ImageFilter, ImageChops
 
 from .layers import to_float
-from .poster_depth import _stroke_radius, share_margin
+from .poster_depth import _stroke_radius, share_margin, source_ink
 
 
 def _curve(profile, valid):
@@ -62,7 +62,7 @@ def _fit(crop, ink, surface, radius, *, cross):
     return None
 
 
-def _contour_title(crop, ink, surface, radius, *, cross=False):
+def _contour_title(crop, ink, surface, radius, *, cross=False, source=None):
     from scipy.ndimage import map_coordinates
 
     fit = _fit(crop, ink, surface, radius, cross=cross)
@@ -72,6 +72,10 @@ def _contour_title(crop, ink, surface, radius, *, cross=False):
     yy, xx = np.mgrid[:height, :width]
     coords = [(yy - offset[xx] + 0.5) / scale - 0.5, u[xx]]
     # 곡선을 보간할 때 투명 가장자리에 검은 선이 끼지 않도록 미리 알파를 곱합니다.
+    if scale > 1 and source is not None and source.width > crop.width:
+        coords = [(x + 0.5) * original / small - 0.5
+                  for x, original, small in zip(coords, source.size[::-1], crop.size[::-1])]
+        crop = source
     pixels = np.asarray(crop.convert("RGBa"))
     channels = [map_coordinates(pixels[:, :, i], coords, order=1, mode="constant") for i in range(4)]
     layer = Image.fromarray(np.stack(channels, axis=2), "RGBa").convert("RGBA")
@@ -97,8 +101,8 @@ def _contour_title(crop, ink, surface, radius, *, cross=False):
     return new, info, curve
 
 
-def _extend(plate, surface, title, curve, radius, palette):
-    """화면 밖으로 이어지는 띠는 제목의 실제 아랫선과 주조색을 따라갑니다."""
+def _extend(plate, surface, title, curve, radius, palette, direction):
+    """제목에서 상품을 향하는 쪽의 글자 윤곽과 주조색을 따라갑니다."""
     from scipy.ndimage import distance_transform_edt
 
     pixels = np.asarray(plate.convert("RGB"), dtype=np.float32)
@@ -109,7 +113,7 @@ def _extend(plate, surface, title, curve, radius, palette):
     xs = np.nonzero(surface)[1]
     center = (xs.min() + xs.max()) / 2
     edge = np.abs(columns - center) / max(1, np.ptp(xs)/2)
-    delta = rows - curve - radius * 2
+    delta = direction * (rows - curve) - radius * 2
     width = radius * (2 + edge * 3)
     strength = np.clip(0.5 + delta, 0, 1) * np.clip(0.5 + width - delta, 0, 1)
     strength *= np.clip(edge - 0.15, 0, 1)
@@ -118,7 +122,7 @@ def _extend(plate, surface, title, curve, radius, palette):
     return Image.fromarray(np.uint8(np.clip(np.rint(pixels + (wash-pixels) * strength[:, :, None]), 0, 255)))
 
 
-def contour_options(plate, title, subject, placement, palette):
+def contour_options(plate, title, subject, placement, palette, *, source=None):
     if subject is None or not placement.get("placed_xyxy") or not palette.get("accent"):
         return
     mask = Image.fromarray(np.asarray(subject, dtype=bool)).resize(title.size, Image.Resampling.NEAREST)
@@ -126,26 +130,37 @@ def contour_options(plate, title, subject, placement, palette):
     if not surface.any():
         return
     x1, y1, x2, y2 = placement["placed_xyxy"]
-    if (y1+y2) / 2 >= np.nonzero(surface)[0].mean():
-        return
+    below = (y1 + y2) / 2 > np.nonzero(surface)[0].mean()
     crop = title.crop((x1, y1, x2, y2))
+    if below:
+        crop = crop.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+        if source is not None:
+            source = source.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
     ink = np.asarray(crop.getchannel("A")) > 127
     if not ink.any():
         return
     radius = _stroke_radius(ink)
+    edge = surface[::-1] if below else surface
     for cross in (False, True):
-        result = _contour_title(crop, ink, surface, radius, cross=cross)
+        result = _contour_title(crop, ink, edge, radius, cross=cross, source=source)
         if result:
             lettering, info, curve = result
+            if below:
+                lettering = lettering.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+                info["placed_xyxy"] = list(lettering.getbbox())
+                if info["contact_xyxy"]:
+                    a, b, c, d = info["contact_xyxy"]
+                    info["contact_xyxy"] = [a, plate.height - d, c, plate.height - b]
+                curve = plate.height - 1 - curve
             if cross:
                 yield "cross", plate, lettering, info
             else:
-                opened = share_margin(lettering, surface, info, "bottom")
+                opened = share_margin(lettering, surface, info, "top" if below else "bottom")
                 if opened:
                     lettering, info = opened
                     curve += info["margin_offset"][1]
                 yield "follow", plate, lettering, info
-                surface_plate = _extend(plate, surface, lettering, curve, radius, palette)
+                surface_plate = _extend(plate, surface, lettering, curve, radius, palette, -1 if below else 1)
                 if surface_plate.tobytes() != plate.tobytes():
                     yield "sweep", surface_plate, lettering, info
 
@@ -159,14 +174,15 @@ def _comparison_order(previews):
 
 
 def choose_contour(ai, plate, title, subject, placement, concept, texts, rule, previous, review,
-                   folder: Path, seed, *, plan, draw, read, normalize):
+                   folder: Path, seed, *, plan, draw, read, normalize, raw_alpha=None):
     """원안과 연결성이 개선된 조판을 비교합니다. 판독과 전체 재검수 이전에는 채택하지 않습니다."""
     from ..photo_retouch.interpret import parse_json
     from .studio import phone_preview
     from .poster_layout import sales_context
 
     palette = concept.get("product_palette") or {}
-    options = list(contour_options(plate, title, subject, placement, palette))
+    source = source_ink(raw_alpha, placement)
+    options = list(contour_options(plate, title, subject, placement, palette, source=source))
     record = {"pick": "base", "files": {}}
     if not options:
         record["reason"] = "제목과 상품의 윤곽을 맞출 자리 없음"

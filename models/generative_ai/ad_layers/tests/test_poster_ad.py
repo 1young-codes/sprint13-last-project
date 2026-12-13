@@ -2862,3 +2862,30 @@ def test_sales_plan_does_not_move_or_request_the_printed_title(fallback):
     assert "[0.125, 0.25, 0.75, 0.5]" in request
     assert "Old direction" not in request and TEXTS[0] not in request
     assert 'role: "product" | "price"' in request and all(x in request for x in TEXTS[1:])
+
+
+def test_lower_title_follows_the_underside_without_flipping_letters_or_the_scene():
+    from models.generative_ai.ad_layers.poster_contour import contour_options
+
+    plate, title, mask, info = _contour_inputs()
+    palette = poster_ad._product_palette(plate, mask)
+    title.paste("blue", (90, 30, 104, 35))
+    flip = Image.Transpose.FLIP_TOP_BOTTOM
+    reflected = title.transpose(flip)
+    below = {**info, "placed_xyxy": list(reflected.getbbox())}
+    choices = list(contour_options(plate, title, mask, info, palette))
+    mirrored = list(contour_options(plate.transpose(flip), reflected, mask[::-1], below, palette))
+    assert len(choices) == len(mirrored) == 3
+    for (key, scene, ink, upper), (name, turned, layer, lower) in zip(choices, mirrored):
+        assert key == name and scene.tobytes() == turned.transpose(flip).tobytes()
+        assert ink.tobytes() == layer.transpose(flip).tobytes()
+        assert lower["placed_xyxy"] == list(layer.getbbox())
+        if upper["contact_xyxy"]:
+            x, y, r, b = upper["contact_xyxy"]
+            assert lower["contact_xyxy"] == [x, plate.height - b, r, plate.height - y]
+
+    source = title.crop(info["placed_xyxy"])
+    source = source.resize((source.width * 3, source.height * 3))
+    enlarged = list(contour_options(plate, title, mask, info, palette, source=source))
+    assert enlarged[0][3]["contour_scale"] > 1
+    assert enlarged[0][2].tobytes() != choices[0][2].tobytes()

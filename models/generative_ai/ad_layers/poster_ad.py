@@ -3584,7 +3584,8 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 revised, entry["contour"] = choose_contour(
                     ai, plate, placed_headline, plate_subject_mask, placement_info, concept, texts,
                     rule, final, review, folder, used_seed, plan=plan_guide_boxes, draw=draw_support,
-                    read=read_lettering, normalize=squeeze)
+                    read=read_lettering, normalize=squeeze,
+                    raw_alpha=None if split_polarity or "before_edge" in entry else raw_alpha)
                 if revised is None:
                     decision = entry["contour"]
                     if cleared and decision.get("preferred") == "base" and decision.get("usable") is True:

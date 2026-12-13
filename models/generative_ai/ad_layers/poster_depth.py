@@ -219,6 +219,17 @@ def _field_edge(plate, title, surface, radius):
     return surface | (tone > np.median(tone[behind]))
 
 
+def source_ink(raw_alpha, placement):
+    """작게 배치한 단색 제목을 키울 때 처음 판독한 크기의 획을 복원합니다."""
+    inks = placement.get("inks") or []
+    if raw_alpha is None or len(inks) != 1 or not placement.get("source_crop_xyxy"):
+        return None
+    alpha = raw_alpha.getchannel("A").crop(placement["source_crop_xyxy"])
+    source = Image.new("RGBA", alpha.size, inks[0])
+    source.putalpha(alpha)
+    return source
+
+
 def spread_options(title, support, subject, placement, plate=None, *, opposite=False, source=None):
     """상품 윤곽과 주변 여백에 맞춰 제목을 키우거나 간격을 벌린 후보를 만듭니다."""
     from scipy.ndimage import distance_transform_edt
@@ -354,13 +365,7 @@ def choose_cover(ai, plate, title, support, subject, placement, headline, rule, 
         return Image.alpha_composite(plate.convert("RGBA"), text).convert("RGB")
 
     options = list(cover_options(title, subject, placement)) if layered else []
-    # 작은 단색 제목을 키울 때는 축소본을 다시 확대하지 않고 판독한 원본 획을 씁니다.
-    source = None
-    inks = placement.get("inks") or []
-    if raw_alpha is not None and len(inks) == 1 and placement.get("source_crop_xyxy"):
-        alpha = raw_alpha.getchannel("A").crop(placement["source_crop_xyxy"])
-        source = Image.new("RGBA", alpha.size, inks[0])
-        source.putalpha(alpha)
+    source = source_ink(raw_alpha, placement)
     options.extend(spread_options(title, support, subject, placement, plate, source=source))
     options.extend(spread_options(title, support, subject, placement, opposite=True, source=source))
     if not options:
