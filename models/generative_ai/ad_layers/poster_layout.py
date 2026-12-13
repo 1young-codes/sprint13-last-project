@@ -11,11 +11,21 @@ from .layers import to_float
 from .studio import phone_preview
 
 
-def _alternative(ai, fixed, current, boxes, concept, texts, rule, plan):
+def sales_context(concept, title, layout):
+    """고정된 활자와 배색을 넘기고 촬영 전의 여백·조판 지시를 제거합니다."""
+    context = {k: concept[k] for k in ("product_palette", "planned_inks") if k in concept}
+    bounds = title.getbbox()
+    if bounds:
+        rect = [round(v / size, 4) for v, size in zip(bounds, title.size * 2)]
+        layout += (f"\nThe fixed title on image 1 occupies [x1, y1, x2, y2] = {rect} in normalized coordinates."
+                   " This includes any flourish. Follow the visible strokes and open corners.")
+    return {**context, "type_layout": layout}
+
+
+def _alternative(ai, fixed, current, title, boxes, concept, texts, rule, plan):
     """이전 기획이 가격표 모양까지 고정하지 않도록 실제로 보이는 제목과 사진에서 다시 출발합니다."""
-    context = {k: concept[k] for k in ("product_palette", "planned_inks", "open_field") if k in concept}
-    context["type_layout"] = rule["alternative_layout_prompt"] + json.dumps(boxes, ensure_ascii=False)
-    items = plan(ai, fixed, context, texts, rule, previous=current)
+    layout = rule["alternative_layout_prompt"] + json.dumps(boxes, ensure_ascii=False)
+    items = plan(ai, fixed, sales_context(concept, title, layout), texts, rule, previous=current)
     by_role = {item["role"]: item for item in items if not item.get("fallback")}
     if not all(item["role"] in by_role for item in boxes):
         return None
@@ -53,7 +63,7 @@ def choose_layout(ai, plate, title, initial, planned, concept, texts, rule, fold
     # 상자나 마스크의 겹침은 구도를 더 만들어 볼 이유입니다. 원안도 동등하게 비교합니다.
     if any(a["box"] != b["box"] for a, b in zip(planned, initial[0])):
         add("planned", planned)
-    other = _alternative(ai, fixed.convert("RGB"), current, initial[0], concept, texts, rule, plan)
+    other = _alternative(ai, fixed.convert("RGB"), current, title, initial[0], concept, texts, rule, plan)
     add("alternative", other)
     images = {key: Image.alpha_composite(fixed, layer).convert("RGB")
               for key, (_, layer, _) in candidates.items()}

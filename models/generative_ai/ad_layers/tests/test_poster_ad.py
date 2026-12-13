@@ -1849,6 +1849,7 @@ def test_layout_compares_planned_and_repositioned_support_without_assuming_a_win
     def plan(ai, fixed, context, texts, rule, previous):
         assert fixed.getpixel((110, 110)) == (86, 32, 1)
         assert "price_style" not in context and texts == TEXTS
+        assert "[0.1562, 0.125, 0.4719, 0.4562]" in context["type_layout"]
         return list(reversed(alternate))
 
     def draw(boxes):
@@ -2403,6 +2404,7 @@ def test_contour_requires_a_visual_win_and_a_fresh_reading(tmp_path, selection, 
         assert kwargs["previous"] is previous and texts == TEXTS
         assert fixed.tobytes() != previous.tobytes()
         assert "Follow the lower rim." in context["type_layout"]
+        assert "fixed title" in context["type_layout"]
         return [{"role": "product"}, {"role": "price"}]
 
     from models.generative_ai.ad_layers.poster_contour import _comparison_order
@@ -2840,3 +2842,23 @@ def test_last_photo_repair_drops_the_failed_surface_from_camera_and_layout():
     assert "Folded" not in model.prompts[2] and issue["fix"] in model.prompts[2]
     assert "Folded" not in poster_ad._typography_summary(concept)
     assert concept["open_field"] in model.prompts[2] and concept["big_idea"] == "Light through glass"
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_sales_plan_does_not_move_or_request_the_printed_title(fallback):
+    from models.generative_ai.ad_layers.poster_layout import sales_context
+
+    rule = load_settings()["poster"]
+    image = Image.new("RGB", (320, 200), "white")
+    title = Image.new("RGBA", image.size)
+    title.paste("black", (40, 50, 240, 100))
+    context = sales_context({**CONCEPT, "open_field": "Old direction"}, title, "Repair both sales items.")
+    items = [{"role": r, "text": t, "box": [0, 0, 1, 1]} for r, t in zip(("headline", "product", "price"), TEXTS)]
+    ai = FakeAI({"items": items[:1] if fallback else items})
+    result = poster_ad.plan_guide_boxes(ai, image, context, TEXTS, rule, previous=image)
+    assert {b["role"] for b in result} == {"product", "price"}
+    assert all(bool(b.get("fallback")) == fallback for b in result)
+    request = ai.requests[0]
+    assert "[0.125, 0.25, 0.75, 0.5]" in request
+    assert "Old direction" not in request and TEXTS[0] not in request
+    assert 'role: "product" | "price"' in request and all(x in request for x in TEXTS[1:])

@@ -669,7 +669,7 @@ def _split_multiline_items(items: list[dict]) -> list[dict]:
 
 def plan_guide_boxes(ai, plate: Image.Image, concept: dict, texts: list[str], rule: dict,
                      *, previous=None) -> list[dict]:
-    """글자 없는 깨끗한 실사 사진(plate)을 보고, 맞는 한글 밑그림을 올릴 자리·크기·색을 정합니다."""
+    """첫 조판에선 세 문구를, 제목이 인쇄된 뒤에는 판매 정보만 배치합니다."""
     from ..photo_retouch.interpret import parse_json
 
     fallback = _fallback_boxes(concept, texts)
@@ -677,29 +677,33 @@ def plan_guide_boxes(ai, plate: Image.Image, concept: dict, texts: list[str], ru
         role: [dict(item, fallback=True) for item in fallback if item.get("role") == role]
         for role in ("headline", "product", "price")
     }
+    roles = ("product", "price") if previous is not None else ("headline", "product", "price")
     try:
         images = [to_float(plate)]
+        task = rule["box_prompt"]
         if previous is not None:
             images.append(to_float(previous))
-        parsed = parse_json(ai.ask("poster_guide_boxes", images, rule["box_prompt"].format(
-            headline=texts[0], product=texts[1], price=texts[2],
+            task = rule["sales_box_prompt"]
+        prompt = (task + "\n\n" + rule["box_format"]).format(
+            headline=texts[0], product=texts[1], price=texts[2], roles=" | ".join(map(json.dumps, roles)),
             layout=concept.get("type_layout") or concept.get("layout", ""), style=_typography_summary(concept),
-        ), model=rule["check_model"]))
+        )
+        parsed = parse_json(ai.ask("poster_guide_boxes", images, prompt, model=rule["check_model"]))
         raw_items = parsed.get("items") if isinstance(parsed, dict) else []
     except ValueError:
         raw_items = []
     items = _split_multiline_items([
         item for item in (raw_items or [])
-        if isinstance(item, dict) and item.get("role") in ("headline", "product", "price")
+        if isinstance(item, dict) and item.get("role") in roles
         and isinstance(item.get("box"), list) and len(item["box"]) == 4
     ])
     if not items:
-        return [dict(item, fallback=True) for item in fallback]
+        return [dict(item, fallback=True) for item in fallback if item["role"] in roles]
 
     headline_items = [item for item in items if item.get("role") == "headline"]
-    if not headline_items:
+    if not headline_items and previous is None:
         items = list(fb_by_role["headline"]) + items
-    elif squeeze("".join(item.get("text", "") for item in headline_items)) != squeeze(texts[0]):
+    elif headline_items and squeeze("".join(item.get("text", "") for item in headline_items)) != squeeze(texts[0]):
         fallback_lines = concept.get("headline_lines") or [texts[0]]
         if len(headline_items) == len(fallback_lines):
             for item, line in zip(headline_items, fallback_lines):
@@ -2456,8 +2460,10 @@ def _revise_support(ai, plate, headline, boxes, concept, texts, rule, review, pr
                    "the free space in image 1 and change the shape or wrapping to fit, or find a new "
                    "visual anchor. Keep the price on one line, retain outer breathing room and preserve "
                    "readable size. Earlier labels: " + json.dumps(prior["support_boxes"], ensure_ascii=False))
-    proposed = plan_guide_boxes(ai, fixed.convert("RGB"), {**concept, "type_layout": layout}, texts, rule,
-                                previous=previous)
+    from .poster_layout import sales_context
+
+    context = sales_context(concept, headline, layout)
+    proposed = plan_guide_boxes(ai, fixed.convert("RGB"), context, texts, rule, previous=previous)
     replacements = {item["role"]: item for item in proposed if not item.get("fallback")}
     result, preserve = [], set()
     for item in boxes:

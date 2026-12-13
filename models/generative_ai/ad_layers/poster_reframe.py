@@ -116,9 +116,10 @@ def propose_frame(ai, plate, title, subject, placement, boxes, masks, targets, c
     if not result:
         return None
     scene, title, mask, info, detail = result
-    context = {k: concept[k] for k in ("product_palette", "planned_inks") if k in concept}
-    context["type_layout"] = rule["reframe_prompt"].format(
-        edge=detail["edge"], margin=detail["margin"], size=scene.size)
+    from .poster_layout import sales_context
+
+    layout = rule["reframe_prompt"].format(edge=detail["edge"], margin=detail["margin"], size=scene.size)
+    context = sales_context(concept, title, layout)
     fixed = Image.alpha_composite(scene.convert("RGBA"), title).convert("RGB")
     proposed = plan(ai, fixed, context, texts, rule, previous=previous)
     by_role = {item["role"]: item for item in proposed if not item.get("fallback")}

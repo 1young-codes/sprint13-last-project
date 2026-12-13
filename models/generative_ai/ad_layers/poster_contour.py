@@ -163,6 +163,7 @@ def choose_contour(ai, plate, title, subject, placement, concept, texts, rule, p
     """원안과 연결성이 개선된 조판을 비교합니다. 판독과 전체 재검수 이전에는 채택하지 않습니다."""
     from ..photo_retouch.interpret import parse_json
     from .studio import phone_preview
+    from .poster_layout import sales_context
 
     palette = concept.get("product_palette") or {}
     options = list(contour_options(plate, title, subject, placement, palette))
@@ -172,7 +173,7 @@ def choose_contour(ai, plate, title, subject, placement, concept, texts, rule, p
         return None, record
     ref = options[0]
     request = rule["contour_layout_prompt"] + review["observation"] + "\n" + review.get("fix", "")
-    context = {"product_palette": palette, "type_layout": request}
+    context = sales_context(concept, ref[2], request)
     fixed = Image.alpha_composite(ref[1].convert("RGBA"), ref[2]).convert("RGB")
     proposed = plan(ai, fixed, context, texts, rule, previous=previous)
     labels = [b for b in proposed if b["role"] in ("price", "product") and not b.get("fallback")]

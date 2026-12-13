@@ -824,16 +824,29 @@ title use a lower, side or middle field when planned. Keep a deliberate focal wo
 secondary line a different scale. Do not centre every element by default. Read at phone size.
 Leave room for the visible shapes of the whole product name, price and tag. Avoid accidental tangents,
 scattered labels, text collisions or weak ink over a shadow. A deliberate edge passing in front of type
-is fine if every syllable remains clear. If a previous attempt is present, keep unaffected details fixed.
+is fine if every syllable remains clear.
 Use the supplied pigment choices in order where available. Pick related inks, tints or shades with
 clear separation from the local photograph. Flat fills, no stroke effects.
 Lay the offer out directly on a surface that suits both lines. A tag can amplify an idea in this product.
 If it only covers up a busy photo, look for a different placement before adding it.
 Split the headline into one or two natural lines, one object per line. Keep the full
-price on a single horizontal line. Preserve all punctuation and digits.
+price on a single horizontal line. Preserve all punctuation and digits."""
+sales_box_prompt = """Place only the requested sales lettering in a Korean poster. Image 1 is the current print:
+the photograph and all words you can see on it are LOCKED in those positions. Do not redraw,
+move, split or cover these words. Image 2 is an earlier attempt for comparison.
+Full product name: "{product}"
+Price: "{price}"
+{style}
+{layout}
 
-Return JSON {{"items": [...]}} with one entry per line (NEVER use a line break in `text`):
-- role: "headline" | "product" | "price"
+Look back at image 1. Trace where its visible letters actually end. Choose open space that
+fits the requested information without crowding those lines or the outer frame. The figures and
+원 must stay on one line. Keep the product name readable, using two lines if needed. Let the
+placement and scale carry the offer. Add a graphic tag only if it helps this particular offer.
+Use colour from the product, clearly visible on the actual local surface without an outline.
+Omit fixed items. Return only the missing sales entries."""
+box_format = """Return JSON {{"items": [...]}} with one entry per line (NEVER use a line break in `text`):
+- role: {roles}
 - text: exact single-line Korean string
 - box: [x1, y1, x2, y2] normalised 0..1 bounding box
 - product_lines: for a long product name use two balanced lines instead of tiny lettering. Supply the two strings as an array in the ONE product item. Split at a word space only. Give the box height for both lines and use unboxed type or a single ribbon. Omit for one line. Keep the full name in text.
@@ -846,8 +859,7 @@ Return JSON {{"items": [...]}} with one entry per line (NEVER use a line break i
 - divider: optional flat 2D hairline accent for product role ONLY — "none" | "underline" | "left_bar" (use only when fitting the concept)
 - unit_style: for price choose "aligned" to optically match the height of 원 to the digits or "small" for a subordinate unit when there is generous space. Use "aligned" whenever a small unit has been flagged. Supply this independent of the tag style.
 - accent_color: optional harmonious hex colour for product divider or price 원 unit (only when fitting the concept)
-- font: one of "gasoek_one", "do_hyeon", "black_han_sans", "gowun_batang", "nanum_myeongjo", "noto_serif_kr", "noto_sans_kr", "pretendard_bold", "pretendard_light"
-"""
+- font: one of "gasoek_one", "do_hyeon", "black_han_sans", "gowun_batang", "nanum_myeongjo", "noto_serif_kr", "noto_sans_kr", "pretendard_bold", "pretendard_light""""
 title_options_prompt = """광고 디자인의 최종 표제를 고릅니다. 이미지 1은 중립적인 철자 표본입니다.
 이미지 2·3은 첫 번째 시안의 글자와 포스터, 이미지 4·5는 다른 시안의 글자와 포스터입니다.
 어느 쪽이 원안인지 알 수 없습니다. 두 안에서 각각 처음 읽히는 말과 강조한 부분을 적고 원본과
