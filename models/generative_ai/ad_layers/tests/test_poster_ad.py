@@ -3461,3 +3461,32 @@ def test_recompare_offer_after_title_move_restores_matching_shapes_and_masks(tmp
     assert np.array_equal(offer[2], masks)
     result = Image.alpha_composite(plate.convert("RGBA"), Image.alpha_composite(title[0], drawn)).convert("RGB")
     assert np.array_equal(Image.open(tmp_path / vote["files"][vote["pick"]]), phone_preview([result]))
+
+
+@pytest.mark.parametrize("stage, direction", [("poster", "fall"), ("art", "rise")])
+def test_type_repair_keeps_the_face_for_a_new_baseline_and_checks_the_actual_ink(
+        tmp_path, monkeypatch, stage, direction):
+    photo = Image.new("RGB", (384, 384), "#552132")
+    masks = iter([np.ones((384, 384), dtype=bool), None])
+    monkeypatch.setattr(poster_ad, "_compute_subject_mask", lambda *args: next(masks))
+    concept = dict(CONCEPT, baseline="straight", creative_axes={"type_voice": "plump_rounded_pop"})
+    feedback = dict(READY, finding="headline", typeface="do_hyeon", baseline=direction, fix="Follow the slope.")
+    verdicts = [feedback, READY] if stage == "poster" else [READY, READY, feedback]
+    reads = [{"lettering": TEXTS[:1]}, {"lettering": TEXTS}]
+    ai = FakeAI({}, {"lettering": []}, READY, {}, {"pick": "second", "risk": "", "reason": "글자가 선명하다."},
+                *reads, *verdicts, *reads, READY, READY, READY)
+    settings = load_settings()
+    settings["poster"]["tries"] = 1
+    model = FakeModel([photo, Image.new("RGB", photo.size, "white")])
+    assert poster_ad.make_poster(model, ai, photo, concept, TEXTS, photo.size, settings, tmp_path, mask_model=object())
+    first, last = json.loads((tmp_path / "poster.json").read_text(encoding="utf8"))["attempts"]
+    assert first["repair_font"] == last["repair_font"] == "do_hyeon"
+    assert first["baseline"] == "straight" and last["baseline"] == direction
+    original = Image.open(tmp_path / first["raw_file"])
+    changed = Image.open(tmp_path / last["raw_file"])
+    assert original.tobytes() != changed.tobytes() == poster_ad._shape_wordmark(original, direction).tobytes()
+    assert np.array_equal(ai.calls[-5][1][0], poster_ad.to_float(changed))
+    assert not ai.answers and len(model.seeds) == 2
+    assert not poster_ad._pending_title_repair([dict(last, review=feedback)])
+    assert not poster_ad._title_settings(dict(feedback, typeface="unknown", baseline=["bad"]))
+    assert not poster_ad._title_settings(dict(feedback, finding="ground"))

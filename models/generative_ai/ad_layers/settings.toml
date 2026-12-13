@@ -691,7 +691,10 @@ art_review_prompt = """당신은 한국 상점 광고의 출고 검수자입니�
 더 진한 글자가 필요하면 dark_edge, 어두운 바탕으로 옮기거나 더 밝은 글자가 필요하면 light_edge입니다.
 사진과 제목이 따로 놀거나 줄바꿈과 구성이 문제면 composition, 활자 자체를 다시 그려야 하면 headline,
 상품명은 product, 가격표는 price, 두 판매 정보는 support입니다. 장점과 한계를 종합해 상점이
-그대로 돈을 들여 내보낼 만하면 ready입니다. 반드시 다섯 필드를 모두 채운 JSON 하나만 반환하세요.
+그대로 돈을 들여 내보낼 만하면 ready입니다. 아래 다섯 필드를 채운 JSON 하나만 반환하세요.
+headline이면 두 필드를 더 적으세요. typeface에는 nanum_brush, nanum_myeongjo, do_hyeon,
+black_han_sans, noto_serif_kr 중 선택한 서체를, baseline에는 실제 수정 방향에 맞춰 straight(수평),
+rise(오른쪽이 높음), fall(오른쪽이 낮음), arch(가운데가 높음), bowl(가운데가 낮음) 중 하나를 적으세요.
 {"reading":"인쇄된 제목 원문, 수식 관계, 제목 자체에서 의미가 나아가는 지점. 쓰인 말만 대조하세요",
 "finding":"ready|copy|composition|headline|ground|light_edge|dark_edge|product|price|support|hold 중 한 값",
 "observation":"판정을 뒷받침하거나 반박하는 구체적인 시각적 증거와 해석을 한국어로 작성",
@@ -795,6 +798,10 @@ A changed typeface must still read accurately. Prioritize strokes over styling.
 Repair legibility problems before changing type style. If only title design needs repair choose headline,
 and include a typeface field choosing the best alternative for this product from nanum_brush (dry ink),
 nanum_myeongjo (serif), do_hyeon (soft cut), black_han_sans (massive blocks) or noto_serif_kr.
+For a headline repair return a baseline as well as a typeface. It controls how the typesetter
+will place the line across the image. Choose straight, rise (right end up), fall (right end down),
+arch (centre up) or bowl (centre down). Match the direction in your fix. Tie it to an actual
+feature of this product. A horizontal line is fine if it already works.
 Consider the full lockup including lead-in, baseline, emphasized word and relationship to the scene.
 Distinguish a deliberately angular display face with its own proportions from an unchanged font.
 Describe the actual letters compared, including changes in counters and stroke joints, before deciding.

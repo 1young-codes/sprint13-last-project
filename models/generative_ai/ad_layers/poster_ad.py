@@ -1382,11 +1382,13 @@ def _round_terminals(title):
     return Image.fromarray(np.maximum(gray, np.rint(result)).astype(np.uint8)).convert("RGB")
 
 
+TITLE_BASELINES = ("arch", "bowl", "rise", "fall", "straight")
+
+
 def _baseline(value, subject, boxes):
     """기획의 선택이 모호하면 제목 쪽에서 보이는 상품 가장자리의 흐름을 구합니다."""
-    allowed = ("arch", "bowl", "rise", "fall", "straight")
     requested = value.strip().lower() if isinstance(value, str) else ""
-    if requested in allowed:
+    if requested in TITLE_BASELINES:
         return requested
     options = set(re.findall(r"\b(?:arch|bowl|rise|fall|straight)\b", requested))
     if len(options) == 1:
@@ -2281,6 +2283,13 @@ SUPPORT_REPAIRS = {"price": ("price",), "product": ("product",), "support": ("pr
 HEADLINE_EDGES = {"light_edge": "paper", "dark_edge": "ink"}
 
 
+def _title_settings(review):
+    if review.get("finding") != "headline":
+        return {}
+    choices = {"typeface": DISPLAY_FONTS.values(), "baseline": TITLE_BASELINES}
+    return {key: review[key] for key, options in choices.items() if review.get(key) in options}
+
+
 def _review_art(ai, photo, poster, rule):
     """기획 의도나 확대본을 주지 않고 원본과 실제 게시 크기에서 연출의 설득력을 검수합니다."""
     from ..photo_retouch.interpret import parse_json
@@ -2301,7 +2310,7 @@ def _review_art(ai, photo, poster, rule):
             return {"finding": data["finding"], "observation": data["observation"].strip(),
                     "keep": keep.strip() if isinstance(keep, str) and keep.strip() else
                     "Preserve the product, exact copy and unaffected design elements.",
-                    "fix": data["fix"].strip() if issue else ""}
+                    "fix": data["fix"].strip() if issue else "", **_title_settings(data)}
     return {"finding": "error", "observation": "원본과 게시용 축소본의 독립 검수 응답을 확인하지 못했습니다"}
 
 
@@ -2378,8 +2387,7 @@ def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=Non
         required = ("observation", "keep") if finding == "ready" else ("observation", "keep", "fix")
         if finding in choices and all(isinstance(review.get(k), str) and review[k].strip() for k in required):
             result = {k: review[k].strip() for k in ("finding", *required)}
-            if finding == "headline" and review.get("typeface") in DISPLAY_FONTS.values():
-                result["typeface"] = review["typeface"]
+            result.update(_title_settings(review))
             return result
     except ValueError:
         pass
@@ -2415,7 +2423,8 @@ def _pending_title_repair(attempts):
         return False
     review = attempts[-1].get("review", {})
     return (review.get("finding") == "headline" and review.get("typeface") in DISPLAY_FONTS.values()
-            and all(a.get("repair_font") != review["typeface"] for a in attempts)
+            and all(a.get("repair_font") != review["typeface"]
+                    or review.get("baseline", a.get("baseline")) != a.get("baseline") for a in attempts)
             and not any(a.get("review", {}).get("finding") == "headline" for a in attempts[:-1]))
 
 
@@ -3315,6 +3324,10 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
         # 오자를 모두 고친 뒤에야 자형 검수를 받은 경우 기존 배경 위에서 제안된 글꼴을 한 번 비교합니다.
         if attempt == rule["tries"] and not (palette and _pending_title_repair(attempts)):
             break
+        if palette and attempts:
+            direction = _title_settings(attempts[-1].get("review", {}))
+            if "baseline" in direction:
+                concept["baseline"] = direction["baseline"]
         if attempts and attempts[-1].get("lettering_mismatch"):
             if attempts[-1].get("lettering_options", {}).get("pick") != "mixed":
                 repair_font = (DISPLAY_FONTS.get(axes.get("type_voice"), "pretendard_bold")
@@ -3396,6 +3409,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
         entry: dict = {
             "seed": used_seed,
             "repair_font": repair_font,
+            "baseline": concept.get("baseline"),
             "raw_file": raw_name,
             "raw_files": attempt_raw_files,
             "bg_mode": ext_meta["bg_mode"],
@@ -3698,7 +3712,8 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                     selected = review.get("typeface")
                     repair_font = selected if selected in DISPLAY_FONTS.values() else DISPLAY_FONTS.get(
                         axes.get("type_voice"), "do_hyeon")
-                    if repair_font == entry["repair_font"]:
+                    if (repair_font == entry["repair_font"]
+                            and review.get("baseline", entry["baseline"]) == entry["baseline"]):
                         repair_font = "nanum_myeongjo" if repair_font == "nanum_brush" else "nanum_brush"
                 else:
                     repair_font = None
