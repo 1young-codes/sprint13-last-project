@@ -433,6 +433,16 @@ def read_lettering(ai, poster: Image.Image, rule: dict) -> list[str] | None:
     return lettering
 
 
+def _intact_arrangement(seen, expected, parts):
+    if not seen or squeeze("".join(seen)) != squeeze(expected):
+        return False
+    if parts == 1:
+        return True
+    # 두 줄을 붙여 읽으면 맞아도 한 단어 안에서 잘린 조판은 채택하지 않습니다.
+    words = expected.split()
+    return len(seen) == 2 and any(squeeze(seen[0]) == squeeze("".join(words[:i])) for i in range(1, len(words)))
+
+
 def lettering_matches(seen: list[str], texts: list[str], *, printed_lines=None) -> bool:
     """역할(제목·상품명·가격) 간 읽기 순서 차이는 허용하되, 각 역할 내부 글자·숫자·'원'의 정확한 순서를 검사합니다."""
     joined = squeeze("".join(seen))
@@ -3002,7 +3012,8 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             artifacts.extend(options["files"].values())
         for step in (attempt, *attempt.get("support_history", []), attempt.get("before_edge", {}),
                      attempt.get("before_support", {}), attempt.get("before_contour", {}),
-                     attempt.get("before_refinement", {})):
+                     attempt.get("before_arrangement", {}), attempt.get("before_refinement", {}),
+                     attempt.get("before_reframe", {}), attempt.get("before_spacing", {})):
             if step.get("candidate_file"):
                 artifacts.append(step["candidate_file"])
     for name in artifacts:
@@ -3497,7 +3508,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
             if any(_draws_product_divider(item) for item in adj_support_boxes):
                 final_rule = {**rule, "check_prompt": rule["check_prompt"] +
                               " Ignore the decorative graphic divider rule/accent bar beside or under the product name."}
-            title_lines = [b["text"] for b in headline_boxes]
+            title_lines = entry.get("arrangement", {}).get("lettering") or [b["text"] for b in headline_boxes]
             product_lines = next((b["product_lines"] for b in adj_support_boxes
                                   if b.get("product_lines")), [texts[1]])
             printed_lines = [title_lines, product_lines, [texts[2]]]
@@ -3639,13 +3650,40 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                     rule, final, review, folder, used_seed, plan=plan_guide_boxes, draw=draw_support,
                     read=read_lettering, normalize=squeeze, reink=reink,
                     raw_alpha=None if split_polarity else raw_alpha)
-                if revised is None:
-                    decision = entry["contour"]
-                    if cleared and decision.get("preferred") == "base" and decision.get("usable") is True:
-                        # 후보 생성 실패나 오독으로 돌아온 원안은 승인하지 않습니다.
-                        entry.update(status="ok", review=cleared, reason=None, retained_by_comparison=True)
+                decision = entry["contour"]
+                if revised is not None:
+                    plate, placed_headline, placement_info, adj_support_boxes, support_layer, support_masks = revised
+                    if decision.get("usable") is False:
+                        issue = {**review, "open_question": decision["concern"]}
+                    before, suffix = "before_contour", suffix + "_contour"
+                elif decision.get("preferred") != "base":
+                    # 비교 오류나 판독 실패는 원안 채택의 근거가 아닙니다.
                     break
-                plate, placed_headline, placement_info, adj_support_boxes, support_layer, support_masks = revised
+                elif cleared and decision["usable"]:
+                    entry.update(status="ok", review=cleared, reason=None, retained_by_comparison=True)
+                    break
+                else:
+                    # 물체가 고정된 후보로 해결하지 못했을 때만 촬영 구도와 조판을 함께 고칩니다.
+                    from .poster_reframe import propose_arrangement
+
+                    arranged = propose_arrangement(
+                        ai, plate, placed_headline, plate_subject_mask, placement_info, concept, texts, rule,
+                        final, review, title_lines, reink=reink, plan=plan_guide_boxes,
+                        raw_alpha=None if split_polarity else raw_alpha)
+                    if arranged is None:
+                        break
+                    scene, title, surface, info, detail, labels = arranged
+                    entry["arrangement"] = detail
+                    fixed = Image.alpha_composite(scene.convert("RGBA"), title).convert("RGB")
+                    seen = read_lettering(ai, fixed, rule)
+                    detail["lettering"] = seen
+                    if not _intact_arrangement(seen, texts[0], detail["parts"]):
+                        detail["discarded"] = "재배치한 제목 판독 불일치"
+                        break
+                    plate, placed_headline, plate_subject_mask, placement_info = scene, title, surface, info
+                    adj_support_boxes, support_layer, support_masks = draw_support(labels)
+                    issue = {**review, "scope": "arrangement"}
+                    before, suffix = "before_arrangement", suffix + "_arranged"
                 headline_plate = plate
                 adj_support_boxes, support_layer, support_masks = finish_price(
                     adj_support_boxes, support_layer, support_masks)
@@ -3655,9 +3693,6 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 entry["placed_h_ratio"] = round((pxy[3] - pxy[1]) / size[1], 4)
                 last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)
                 last_subject_nudge = []
-                if entry["contour"].get("usable") is False:
-                    issue = {**review, "open_question": entry["contour"]["concern"]}
-                before, suffix = "before_contour", suffix + "_contour"
             elif edge_tone and "before_edge" not in entry:
                 # 윤곽 정보가 없는 이전 기획은 획을 키우지 않고 실제 바탕에 맞춰 잉크만 조정합니다.
                 colors = palette or _product_palette(photo, np.ones((1, 1), dtype=bool))

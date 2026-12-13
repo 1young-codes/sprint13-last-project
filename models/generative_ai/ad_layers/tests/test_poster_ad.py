@@ -2176,6 +2176,7 @@ def _composition_vote(number, usable=True):
 @pytest.mark.parametrize("approval,route", [
     (True, "reframe"), (False, "reframe"), (True, "edge"), (True, "contour"), (False, "contour"), (True, "sales_first"),
     (True, "spacing"), (False, "spacing"), (True, "graphic"),
+    (True, "arrangement"), (False, "arrangement"), (False, "unreadable"),
     (True, "retain"), (False, "retain"), (False, "incomplete"), (False, "primary"), (False, "copy"),
 ])
 def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypatch, approval, route):
@@ -2234,12 +2235,17 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
         issue.update(finding="light_edge" if route == "edge" else "composition", fix="Follow the silhouette")
         if route == "edge":
             route = "contour"
-        elif route in ("contour", "primary"):
+        elif route in ("contour", "primary", "arrangement", "unreadable"):
             responses.insert(1, READY)
         if route == "contour":
             responses.extend([_composition_vote(2), {"lettering": TEXTS[:1]}])
+        elif route in ("arrangement", "unreadable"):
+            frame = {"observation": "그릇의 일부를 글줄과 정렬한다.", "item": [225, 500, 540],
+                     "title": [85, 100, 680], "sales": "Follow the tray.", "behind": False}
+            responses.extend([_composition_vote(1, False), frame, {"items": boxes},
+                              {"lettering": TEXTS[:1] if route == "arrangement" else ["오탈자"]}])
         elif route == "primary":
-            responses.append(_composition_vote(1))
+            responses.extend([_composition_vote(1), {"item": []}])
         elif route == "copy":
             responses = [issue, dict(issue, finding="copy", fix="Put the cake first.")]
         else:
@@ -2247,7 +2253,9 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
             if route == "incomplete":
                 vote = {"pick": 1, "usable": True, "reason": "원안"}
             responses = [READY, READY, *responses, vote]
-    if route in ("reframe", "contour", "spacing"):
+            if route == "retain" and not approval:
+                responses.append({"behind": "true"})
+    if route in ("reframe", "contour", "spacing", "arrangement"):
         responses.extend([{"lettering": TEXTS}, READY, READY, final])
     ai = FakeAI({"lettering": []}, READY, {"items": boxes}, {"lettering": TEXTS[:1]},
                 {"pick": "base", "reason": "현재 글자 크기 유지"}, {"lettering": TEXTS}, *responses)
@@ -2266,8 +2274,13 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
         assert last["review"]["finding"] == "copy" and ai.calls[-1][0] == "poster_art"
         assert "contour" not in last
         return
+    if route == "unreadable":
+        assert last["arrangement"]["discarded"] and "before_arrangement" not in last
+        assert ai.calls[-1][0] == "poster_lettering"
+        assert last["candidate_file"] == "candidate_s0.png"
+        return
     if route in ("retain", "incomplete", "primary"):
-        assert ai.calls[-1][0] == "poster_contour"
+        assert ai.calls[-1][0] == ("poster_contour" if approval or route == "incomplete" else "poster_arrange")
         assert last["candidate_file"] == "candidate_s0.png"
         assert last.get("retained_by_comparison", False) == approval
         assert last["review"]["finding"] == ("ready" if approval else "composition")
@@ -2280,7 +2293,12 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
         "poster_lettering", "poster_review", "poster_phone", "poster_art"]
     assert last[f"before_{route}"]["candidate_file"] == "candidate_s0.png"
     assert last["review"]["finding"] == final["finding"]
-    if route == "spacing":
+    if route == "arrangement":
+        assert '"scope": "arrangement"' in ai.requests[-3]
+        assert last["arrangement"]["lettering"] == TEXTS[:1]
+        assert last["arrangement"]["parts"] == 1
+        assert Image.open(tmp_path / "subject_mask.png").getbbox() == tuple(last["arrangement"]["new_bounds"])
+    elif route == "spacing":
         assert '"scope": "spacing"' in ai.requests[-3]
         assert last["spacing"]["verified_reading"]
         assert last["spacing"]["pick"] == "balanced"
@@ -3207,3 +3225,28 @@ def test_unmanaged_offer_keeps_solid_ink_on_a_mixed_background():
     assert right[right[:, :, 3] == 255, :3].max() < 60
     control, _ = poster_ad.render_guide_layer(Image.new("RGB", plate.size, "white"), [item])
     assert layer.getchannel("A").tobytes() == control.getchannel("A").tobytes()
+
+
+def test_reflow_cuts_through_clear_space_and_will_not_clip_blocks():
+    from models.generative_ai.ad_layers.poster_reframe import _title_parts, _fit_block
+
+    ink = Image.new("RGBA", (130, 36))
+    for x in (1, 28, 70, 96):
+        ink.paste("black", (x, 1, x+24, 35))
+    pieces = _title_parts(ink, ["딸기 크림"])
+    assert [p.width for p in pieces] == [51, 50]
+    assert sum(np.asarray(p.getchannel("A")).sum() for p in pieces) == np.asarray(ink.getchannel("A")).sum()
+    assert _title_parts(ink, ["딸기크림"]) == [ink]
+    assert _title_parts(ink, ["딸기", "크림"]) == [ink]
+    for invalid in ([0, False, 25], [0, 0, 0], [0, float("nan"), 4], [1002, 4, 5], {}, None, "bad"):
+        assert _fit_block(invalid, (60, 80), ink.size) is None
+    assert _fit_block([900, 900, 700], (60, 80), ink.size) == (103, 0, 27, 36)
+
+
+def test_arranged_title_must_read_in_order_and_break_between_words():
+    original = "커피 곁의 딸기"
+    assert poster_ad._intact_arrangement(["커피 곁의", "딸기"], original, 2)
+    assert poster_ad._intact_arrangement([original], original, 1)
+    assert not poster_ad._intact_arrangement(["커", "피 곁의 딸기"], original, 2)
+    assert not poster_ad._intact_arrangement(["커피 곁의", "딸키"], original, 2)
+    assert not poster_ad._intact_arrangement([original], original, 2)

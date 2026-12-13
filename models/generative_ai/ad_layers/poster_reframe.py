@@ -228,3 +228,165 @@ def choose_spacing(ai, plate, title, subject, placement, boxes, masks, targets, 
         record["pick"] = "base"
         return None, record
     return choices[selected], record
+
+
+def _title_parts(ink, lines):
+    """한 줄짜리 제목은 단어 사이에서만 나눠 새 조판을 시도합니다."""
+    if len(lines) != 1 or len(lines[0].split()) < 2:
+        return [ink]
+    ink = ink.crop(ink.getbbox())
+    used = np.asarray(ink.getchannel("A")).any(axis=0)
+    gaps = np.flatnonzero(np.diff(np.r_[True, used, True])).reshape(-1, 2)
+    words = lines[0].split()
+    if len(gaps) < len(words) - 1:
+        return [ink]
+    # 먼저 철자 사이보다 넓게 열린 공백을 찾고 양쪽 덩어리의 균형을 봅니다.
+    spaces = sorted(gaps, key=lambda pair: pair[1] - pair[0], reverse=True)[:len(words) - 1]
+    left, right = max(spaces, key=lambda pair: (pair[1] - pair[0]) * min(pair[0], ink.width - pair[1]))
+    parts = [ink.crop((x, 0, end, ink.height)) for x, end in ((0, left), (right, ink.width))]
+    return [part.crop(part.getbbox()) for part in parts]
+
+
+def _fit_block(box, size, canvas):
+    """좌표 계약을 검증하고 비율을 고정한 채 사각형 전체가 인쇄면 안에 들어오게 합니다."""
+    if not isinstance(box, list) or len(box) != 3 or not all(
+            type(v) in (int, float) and 0 <= v <= 1000 for v in box):
+        return None
+    x, y, width = box
+    w, h = canvas
+    ratio = size[1] / size[0]
+    width = min(round(width * w / 1000), int(h / ratio))
+    height = round(width * ratio)
+    if not width or not height:
+        return None
+    return min(round(x * w / 1000), w - width), min(round(y * h / 1000), h - height), width, height
+
+
+def _open_interval(plate, title, subject):
+    """가까운 바탕의 경계와 바깥 여백에 맞춰 두 글줄을 한 덩어리로 옮깁니다."""
+    from scipy.ndimage import binary_erosion, distance_transform_edt
+    from .poster_depth import _field_edge, _stroke_radius
+
+    ink = np.asarray(title.getchannel("A")) > 127
+    if not ink.any():
+        return title
+    radius = _stroke_radius(ink)
+    field = _field_edge(plate, title, subject, radius)
+    room = distance_transform_edt(np.pad(~field, 1))[1:-1, 1:-1]
+    bounds = title.getbbox()
+    crop = title.crop(bounds)
+    space = max(radius, round(np.sqrt(radius * min(crop.size))))
+    yy, xx = np.nonzero(ink & ~binary_erosion(ink))
+    step = max(radius, round(np.sqrt(space)))
+    steps = int(np.ceil(space / step))
+    offsets = range(-steps * step, steps * step + 1, step)
+    shifts = sorted((i*i + j*j, i, j) for i in offsets for j in offsets)
+    for shrink in range(0, min(space * 3, crop.width), step):
+        w = crop.width - shrink
+        h = max(1, round(w * crop.height / crop.width))
+        left = bounds[0] + shrink // 2
+        top = bounds[1] + (crop.height - h) // 2
+        sy = ((yy - bounds[1]) * h / crop.height).astype(int) + top
+        sx = ((xx - bounds[0]) * w / crop.width).astype(int) + left
+        for _, dx, dy in shifts:
+            x, y = left + dx, top + dy
+            if x < 0 or x + w > title.width or y < 0 or y + h > title.height:
+                continue
+            if room[sy + dy, sx + dx].min() < space * w / crop.width:
+                continue
+            shifted = Image.new("RGBA", title.size)
+            shifted.alpha_composite(crop.resize((w, h), Image.Resampling.LANCZOS), (x, y))
+            return shifted
+    return title
+
+
+def propose_arrangement(ai, plate, title, subject, placement, concept, texts, rule, previous, review,
+                        lines, *, reink, plan, raw_alpha=None):
+    """기존 사진과 검증한 제목으로 상품, 제목, 판매 정보를 함께 재배치합니다."""
+    import json
+    from PIL import ImageChops, ImageFilter
+    from ..photo_retouch.interpret import parse_json
+    from .layers import to_float
+    from .poster_depth import _stroke_radius, source_ink
+    from .poster_layout import sales_context
+
+    mask = Image.fromarray(np.asarray(subject, dtype=bool)).resize(plate.size, Image.Resampling.NEAREST)
+    bounds = mask.getbbox()
+    if not bounds or not title.getbbox():
+        return None
+    ink = source_ink(raw_alpha, placement)
+    if ink is None:
+        if placement.get("depth_behind_applied") or placement.get("graphic_behind_applied"):
+            return None
+        ink = title.crop(title.getbbox())
+    if not ink.getbbox():
+        return None
+    parts = _title_parts(ink, lines)
+    images = [plate_image.convert("RGB") for plate_image in (previous, plate, mask)]
+    names = ("title", "tail")[:len(parts)]
+    x, y, r, b = bounds
+    data = {"item": [round(x * 1000 / plate.width), round(y * 1000 / plate.height),
+                     round((r-x) * 1000 / plate.width)],
+            "item_ratio": (b-y) / (r-x), "texts": texts, "emphasis": concept.get("focal_phrase"), "issue": review}
+    for name, part in zip(names, parts):
+        sample = Image.new("RGB", part.size, "white")
+        sample.paste("black", (0, 0, *part.size), part.getchannel("A"))
+        images.append(sample)
+        data[name + "_ratio"] = part.height / part.width
+    prompt = rule["arrange_prompt"].format(pieces=rule["arrange_parts"][len(parts)-1],
+                                           schema=rule["arrange_outputs"][len(parts)-1])
+    try:
+        proposal = parse_json(ai.ask("poster_arrange", [to_float(img) for img in images],
+                                     prompt + json.dumps(data, ensure_ascii=False), model=rule["check_model"]))
+    except ValueError:
+        return None
+    if (not isinstance(proposal, dict) or type(proposal.get("behind")) is not bool
+            or not all(isinstance(proposal.get(k), str) and proposal[k].strip() for k in ("sales", "observation"))):
+        return None
+    item = _fit_block(proposal.get("item"), (r-x, b-y), plate.size)
+    boxes = [_fit_block(proposal.get(name), part.size, plate.size) for name, part in zip(names, parts)]
+    if not item or not all(boxes):
+        return None
+
+    scale = item[2] / (r-x)
+    offset = (item[0] - x * scale, item[1] - y * scale)
+    moved = _move_scene(plate, title, mask, placement, bounds, scale, offset, {})
+    if moved:
+        scene, _, surface, _, detail = moved
+    else:
+        scene, surface, detail = plate, np.asarray(mask), {"kept_frame": True, "previous_placement": placement}
+    lettering = Image.new("RGBA", plate.size)
+    bottom = 0
+    for part, (left, top, width, height) in zip(parts, boxes):
+        form = part.resize((width, height), Image.Resampling.LANCZOS)
+        solid = np.asarray(form.getchannel("A")) > 127
+        if not solid.any():
+            return None
+        top = max(bottom, top)
+        if top + height > plate.height:
+            return None
+        bottom = top + height + _stroke_radius(solid)
+        lettering.alpha_composite(form, (left, top))
+
+    contact = None
+    if proposal["behind"]:
+        hit = (np.asarray(lettering.getchannel("A")) > 127) & surface
+        contact = Image.fromarray(hit).getbbox()
+    if contact:
+        matte = Image.fromarray(surface).convert("L").filter(ImageFilter.GaussianBlur(0.6))
+        lettering.putalpha(ImageChops.multiply(lettering.getchannel("A"), ImageChops.invert(matte)))
+    else:
+        lettering = _open_interval(scene, lettering, surface)
+    if not lettering.getbbox():
+        return None
+    lettering, inks = reink(scene, lettering, placement.get("inks"))
+    context = sales_context({**concept, "planned_inks": inks}, lettering, proposal["sales"])
+    fixed = Image.alpha_composite(scene.convert("RGBA"), lettering).convert("RGB")
+    labels = plan(ai, fixed, context, texts, rule, previous=previous)
+    if (len(labels) != 2 or {v["role"] for v in labels} != {"product", "price"}
+            or any(v.get("fallback") for v in labels)):
+        return None
+    info = {"placed_xyxy": list(lettering.getbbox()), "inks": inks, "contact_xyxy": contact,
+            "depth_behind_applied": bool(contact), "graphic_behind_applied": False, "empty": False}
+    detail.update(plan=proposal, parts=len(parts))
+    return scene, lettering, surface, info, detail, labels
