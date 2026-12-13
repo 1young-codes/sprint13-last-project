@@ -190,62 +190,82 @@ def _select_style(concept, suggested, used):
 
 
 def plan_poster_copy(ai, photo, fields, idea, rule):
-    """자동 작성한 문구만 독립적으로 교정합니다. 원고 오류는 그림의 문자 대조로 잡을 수 없습니다."""
+    """확정 원고는 그대로 두고, 자동 제목은 사진과 판매자 원문에서 직접 편집합니다."""
     from .creative_brief import plan_copy
 
-    brief = plan_copy(ai, photo, fields, idea)
-    brief.pop("auto_copy", None)
     if "headline" in fields:
+        brief = plan_copy(ai, photo, fields, idea)
+        brief.pop("auto_copy", None)
         return brief
-    inputs = {"product": fields["product_name"], "owner_idea": idea,
+    inputs = {"product": fields["product_name"], "price": f"{fields['price_krw']:,}원", "owner_idea": idea,
               "facts": {k: fields[k] for k in ("usage_example", "unit", "notes") if k in fields}}
-    brief = _edit_copy(ai, photo, brief, inputs, rule)
+    brief = _edit_copy(ai, photo, inputs, rule)
     brief["auto_copy"] = {"inputs": inputs, "photo": _photo_digest(photo),
                           "texts": poster_texts(fields, brief["headline"])}
     return brief
 
 
-def _edit_copy(ai, photo, brief, inputs, rule, *, problem=None):
-    from .creative_brief import MAX_HEADLINE_LENGTH, required_text
+def _edit_copy(ai, photo, inputs, rule, *, previous=None, problem=None):
+    from .creative_brief import MAX_HEADLINE_LENGTH, MODEL, required_text
     from ..photo_retouch.interpret import parse_json
 
-    data = {**inputs, "headline": brief["headline"], "draft_message": brief.get("message"),
-            "draft_evidence": brief.get("evidence")}
-    if problem:
-        data["rejected_reason"] = problem
-    prompt = rule["copy_review_prompt"] + json.dumps(data, ensure_ascii=False)
-    answer = parse_json(ai.ask("poster_copy_review", [to_float(photo)], prompt, model=rule["check_model"]))
-    headline = " ".join(required_text(answer, "headline", "문구 교정").split())
-    if len(headline) > MAX_HEADLINE_LENGTH:
-        raise ValueError("교정한 문구의 길이가 제한을 넘었습니다")
-    variants = answer.get("alternatives")
-    options = [headline]
-    for candidate in variants if isinstance(variants, list) else ():
-        if isinstance(candidate, str):
-            candidate = " ".join(candidate.split())
-            if 0 < len(candidate) <= MAX_HEADLINE_LENGTH and candidate not in options:
-                options.append(candidate)
-    if len(options) > 1:
-        # 선택자에게는 각 초안의 출처나 생성자가 주장한 장점을 넘기지 않습니다.
-        random.Random(_photo_digest(photo)).shuffle(options)
-        choice = dict(inputs)
-        choice["options"] = {i: line for i, line in enumerate(options, 1)}
-        prompt = rule["copy_selection_prompt"] + json.dumps(choice, ensure_ascii=False)
-        verdict = parse_json(ai.ask("poster_copy_choice", [to_float(photo)], prompt, model=rule["check_model"]))
-        pick = verdict.get("pick")
-        if type(pick) is not int or not 0 <= pick <= len(options):
-            raise ValueError("문구 비교에서 후보 번호를 확인할 수 없습니다")
-        headline = options[pick - 1] if pick else " ".join(required_text(verdict, "corrected", "문구 비교").split())
-        if len(headline) > MAX_HEADLINE_LENGTH:
-            raise ValueError("다시 교정한 문구의 길이가 제한을 넘었습니다")
-        answer = {"reason": required_text(verdict, "reason", "문구 비교"),
-                  "message": required_text(verdict, "message", "문구 비교")}
-        brief["copy_choice"] = {"options": options, "pick": pick, **answer}
-    if headline != brief["headline"]:
-        brief["copy_revision"] = {"original": brief["headline"], "reason": required_text(answer, "reason", "문구 교정")}
-        brief["headline"] = headline
-    if isinstance(answer.get("message"), str) and answer["message"].strip():
-        brief["message"] = answer["message"].strip()
+    images = [to_float(photo)]
+    data = dict(inputs)
+    if previous:
+        data.update(rejected_headline=previous, rejected_reason=problem)
+    # 연출안이나 다른 초고를 보지 않고, 판매자가 준 말로 쓴 문구와 실물을 보고 줄인 문구를 따로 받습니다.
+    exclude = {squeeze(inputs["product"]), squeeze(previous or "")}
+    origins = {}
+    for step, prompt, refs, model in (("poster_headline", "copy_writer_prompt", [], MODEL),
+                                      ("poster_copy_review", "copy_review_prompt", images, rule["check_model"])):
+        request = rule[prompt] + json.dumps(data, ensure_ascii=False)
+        draft = parse_json(ai.ask(step, refs, request, model=model))
+        others = draft.get("alternatives")
+        lines = [draft.get("headline")]
+        if isinstance(others, list):
+            lines.extend(others)
+        for line in lines:
+            if not isinstance(line, str):
+                continue
+            line = " ".join(line.split())
+            if 0 < len(line) <= MAX_HEADLINE_LENGTH and squeeze(line) not in exclude:
+                origins.setdefault(line, step)
+    if not origins:
+        raise ValueError("문구 비교에 쓸 제목이 없습니다")
+
+    # 사진을 본 채 고르면 상품 설명을 그대로 옮긴 문구가 유리해져, 문안부터 따로 비교합니다.
+    options = list(origins)
+    random.Random(_photo_digest(photo)).shuffle(options)
+    choices = {**inputs, "options": dict(enumerate(options, 1))}
+    request = rule["copy_selection_prompt"] + json.dumps(choices, ensure_ascii=False)
+    verdict = parse_json(ai.ask("poster_copy_choice", [], request, model=rule["check_model"]))
+    pick = verdict.get("pick")
+    if type(pick) is not int or not 0 <= pick <= len(options):
+        raise ValueError("문구 비교에서 후보 번호를 확인할 수 없습니다")
+    reason = required_text(verdict, "reason", "문구 비교")
+    headline = options[pick - 1] if pick else " ".join(required_text(verdict, "corrected", "문구 비교").split())
+    choice = {"options": options, "pick": pick, "reason": reason,
+              "source": origins.get(headline, "poster_copy_choice")}
+
+    # 확정 직전에는 이전 판단을 가린 채 실제 원문·상품·가격을 대조합니다. 새 제목도 같은 검수를 받습니다.
+    for attempt in range(2):
+        if len(headline) > MAX_HEADLINE_LENGTH or squeeze(headline) in exclude:
+            raise ValueError("문구 비교에서 사용할 수 없는 대안을 받았습니다")
+        request = rule["copy_proof_prompt"] + json.dumps({**inputs, "headline": headline}, ensure_ascii=False)
+        proof = parse_json(ai.ask("poster_copy_proof", images, request, model=rule["check_model"]))
+        if proof.get("finding") == "ready":
+            break
+        if attempt or proof.get("finding") != "rewrite":
+            raise ValueError("판매자 정보와 사진에 맞는 제목을 고르지 못했습니다")
+        reason = required_text(proof, "reason", "문구 검수")
+        choice.update(rejected=headline, correction=reason, source="poster_copy_proof")
+        exclude.add(squeeze(headline))
+        headline = " ".join(required_text(proof, "corrected", "문구 검수").split())
+    brief = {"headline": headline, "message": required_text(proof, "message", "문구 검수"),
+             "evidence": required_text(proof, "evidence", "문구 검수"), "copy_choice": choice}
+    if previous:
+        brief["copy_revision"] = {"original": previous, "reason": reason,
+                                  "choice": brief["copy_choice"], "evidence": brief["evidence"]}
     return brief
 
 
@@ -330,6 +350,7 @@ def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict,
         concept.pop("input_conflict", None)
         # 기획 모델이 판매자의 확정 문구를 수정 대상으로 지정할 수 없게 합니다.
         concept.pop("auto_copy", None)
+        concept.pop("copy_revision", None)
         if "headline" not in fields and brief.get("auto_copy"):
             concept["auto_copy"] = brief["auto_copy"]
         if conflict:
@@ -2862,7 +2883,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
                 or source.get("photo") != _photo_digest(photo) or not isinstance(source.get("inputs"), dict)):
             return False
         try:
-            brief = _edit_copy(ai, photo, {"headline": texts[0]}, source["inputs"], rule, problem=reason)
+            brief = _edit_copy(ai, photo, source["inputs"], rule, previous=texts[0], problem=reason)
         except ValueError:
             return False
         if squeeze(brief["headline"]) == squeeze(texts[0]) or not brief.get("message"):

@@ -1516,20 +1516,15 @@ def test_only_untried_title_repair_gets_an_extra_comparison():
     assert not poster_ad._pending_title_repair([{"review": {"finding": "hold"}}])
 
 
-def test_copy_review_precedes_layout_and_respects_owner_copy(monkeypatch):
+def test_confirmed_poster_copy_never_enters_automatic_editing(monkeypatch):
     from models.generative_ai.ad_layers import creative_brief
 
     draft = {"headline": "향긋한  향기"}
-    monkeypatch.setattr(creative_brief, "plan_copy", lambda *args: dict(draft))
-    ai = FakeAI({"headline": "향긋한 향기", "reason": "띄어쓰기"})
-    args = ("", load_settings()["poster"])
+    monkeypatch.setattr(creative_brief, "plan_copy", lambda *args: dict(draft, auto_copy={"inputs": {}}))
+    ai = FakeAI()
     photo = Image.new("RGB", (8, 8))
-    brief = poster_ad.plan_poster_copy(ai, photo, FIELDS, *args)
-    assert brief["headline"] == "향긋한 향기" and brief["copy_revision"]["original"] == draft["headline"]
-    assert poster_ad.plan_poster_copy(ai, photo, FIELDS | draft, *args) == draft
-    assert len(ai.calls) == 1 and len(ai.calls[0][1]) == 1
-    with pytest.raises(ValueError):
-        poster_ad.plan_poster_copy(FakeAI({"headline": "글" * 30}), photo, FIELDS, *args)
+    assert poster_ad.plan_poster_copy(ai, photo, FIELDS | draft, "", load_settings()["poster"]) == draft
+    assert not ai.calls
 
 
 @pytest.mark.parametrize("finding, count", [("photo", 2), ("ground", 2), ("retouch", 2), ("hold", 1), ("error", 1)])
@@ -1786,19 +1781,30 @@ def test_all_visual_axes_can_be_chosen_independently_without_consuming_other_slo
     assert "outlined_pop_contrast" not in ai.requests[0]
 
 
-def test_poster_copy_revision_propagates_the_new_message_but_keeps_original_evidence(monkeypatch):
-    from models.generative_ai.ad_layers import creative_brief
+COPY_PICK = {"pick": 1, "reason": "제품의 통딸기를 강조한다."}
+COPY_PROOF = {"finding": "ready", "message": "하얀 크림과 대비되는 통딸기", "evidence": "판매자가 밝힌 생딸기"}
 
-    draft = {"headline": "곁에 놓인 포크", "message": "포크를 보여줍니다.", "evidence": "딸기 단면과 크림"}
-    monkeypatch.setattr(creative_brief, "plan_copy", lambda *args: dict(draft))
-    revised = {"headline": "한 층씩, 빨갛게", "message": "흰 크림 사이 딸기의 색을 강조합니다.",
-               "reason": "소품보다 주인공의 단면을 강조합니다."}
-    ai = FakeAI(revised)
-    brief = poster_ad.plan_poster_copy(ai, Image.new("RGB", (8, 8)), FIELDS | {"notes": "생딸기"},
-                                      "층을 강조", load_settings()["poster"])
-    assert brief["headline"] == revised["headline"] and brief["message"] == revised["message"]
-    assert brief["evidence"] == draft["evidence"]
-    assert "생딸기" in ai.requests[0] and draft["evidence"] in ai.requests[0]
+
+def test_automatic_copy_never_uses_generated_staging_as_product_evidence():
+    photo = Image.new("RGB", (8, 8))
+    rule = load_settings()["poster"]
+    fields = FIELDS | {"notes": "생딸기"}
+    draft = {"headline": "케이크 위의 주인공", "message": "모델의 상상", "evidence": "모델의 추측"}
+    ai = FakeAI(draft, draft, COPY_PICK, COPY_PROOF)
+    brief = poster_ad.plan_poster_copy(ai, photo, fields, "층을 강조", rule)
+    assert [stage for stage, _ in ai.calls] == [
+        "poster_headline", "poster_copy_review", "poster_copy_choice", "poster_copy_proof"]
+    assert all("생딸기" in q and "층을 강조" in q for q in ai.requests)
+    assert draft["headline"] not in ai.requests[1]
+    assert draft["evidence"] not in ai.requests[2] and draft["message"] not in ai.requests[2]
+    assert "6,500원" in ai.requests[-1] and COPY_PICK["reason"] not in ai.requests[-1]
+    assert brief["message"] == COPY_PROOF["message"] and brief["evidence"] == COPY_PROOF["evidence"]
+    assert brief["headline"] == draft["headline"]
+    assert brief["auto_copy"]["texts"] == poster_ad.poster_texts(fields, draft["headline"])
+    with pytest.raises(ValueError, match="제목"):
+        poster_ad.plan_poster_copy(FakeAI({"headline": "글" * 30}, {}), photo, fields, "", rule)
+    with pytest.raises(ValueError, match="evidence"):
+        poster_ad.plan_poster_copy(FakeAI(draft, draft, COPY_PICK, dict(COPY_PROOF, evidence="")), photo, fields, "", rule)
 
 
 @pytest.mark.parametrize("pick", [1, 2, 3, 0, 4, False, "2", None])
@@ -2244,33 +2250,31 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
     assert recovered.tobytes() == candidate.tobytes()
 
 
-def test_copy_choice_is_blind_to_source_and_chooses_only_offered_headlines(monkeypatch):
-    from models.generative_ai.ad_layers import creative_brief
-
-    draft = {"headline": "색을 나열한 초안", "message": "기획 의도", "evidence": "모델 추측"}
-    monkeypatch.setattr(creative_brief, "plan_copy", lambda *args: dict(draft))
-    revision = {"headline": "크림 속의 딸기", "reason": "편집자의 사견",
-                "alternatives": ["한 층씩, 빨갛게", "  한 층씩, 빨갛게 ", "글" * 25, None, ""]}
-    decision = {"pick": 2, "message": "케이크 단면을 중심으로", "reason": "층에 시선이 간다",
-                "corrected": "임의의 수정"}
-    ai = FakeAI(revision, decision)
-    photo = Image.new("RGB", (20, 20))
-    data = FIELDS | {"notes": "입력 사실"}
-    result = poster_ad.plan_poster_copy(ai, photo, data, "단면을 강조", load_settings()["poster"])
-    assert len(ai.calls) == 2 and ai.calls[1][0] == "poster_copy_choice"
-    assert len(ai.calls[1][1]) == 1
-    assert all(word not in ai.requests[1] for word in (*draft.values(), revision["reason"]))
-    assert "입력 사실" in ai.requests[1] and "단면을 강조" in ai.requests[1]
+def test_copy_choice_is_blind_to_source_and_rechecks_a_new_correction():
+    first = {"headline": "크림 속의 딸기", "reason": "작성자의 사견"}
+    second = {"headline": "한 층씩, 빨갛게",
+              "alternatives": ["  한 층씩, 빨갛게 ", "글" * 25, FIELDS["product_name"], None, ""]}
+    decision = dict(COPY_PICK, pick=2, corrected="고친  문장")
+    args = (Image.new("RGB", (20, 20)), FIELDS, "", load_settings()["poster"])
+    ai = FakeAI(first, second, decision, COPY_PROOF)
+    result = poster_ad.plan_poster_copy(ai, *args)
+    assert [len(images) for _, images in ai.calls] == [0, 1, 0, 1]
+    assert all(word not in ai.requests[2] for word in ("poster_headline", "poster_copy_review", first["reason"]))
     options = result["copy_choice"]["options"]
-    assert len(options) == 2 and set(options) == {"한 층씩, 빨갛게", revision["headline"]}
-    assert result["headline"] == options[1] and result["message"] == decision["message"]
-    assert result["copy_revision"]["reason"] == decision["reason"]
-    corrected = FakeAI(revision, {**decision, "pick": 0, "corrected": "고친  문장"})
-    assert poster_ad.plan_poster_copy(corrected, photo, data, "", load_settings()["poster"])["headline"] == "고친 문장"
+    assert len(options) == 2 and set(options) == {first["headline"], second["headline"]}
+    assert result["headline"] == options[1]
+    assert result["copy_choice"]["source"] == ("poster_headline" if options[1] == first["headline"] else "poster_copy_review")
     for invalid in (True, 3, "1", None):
         with pytest.raises(ValueError, match="후보 번호"):
-            poster_ad.plan_poster_copy(FakeAI(revision, dict(decision, pick=invalid)), photo, data,
-                                       "", load_settings()["poster"])
+            poster_ad.plan_poster_copy(FakeAI(first, second, dict(decision, pick=invalid)), *args)
+
+    rewrite = dict(decision, pick=0)
+    ai = FakeAI(first, second, rewrite, COPY_PROOF)
+    revised = poster_ad.plan_poster_copy(ai, *args)
+    assert revised["headline"] == "고친 문장" and revised["copy_choice"]["source"] == "poster_copy_choice"
+    assert "고친 문장" in ai.requests[-1] and first["headline"] not in ai.requests[-1]
+    with pytest.raises(ValueError, match="고르지 못했습니다"):
+        poster_ad.plan_poster_copy(FakeAI(first, second, rewrite, rewrite), *args)
 
 
 @pytest.mark.parametrize("flattened", [True, False])
@@ -2558,7 +2562,7 @@ def test_only_the_original_automatic_headline_can_change_after_visual_review(tmp
     settings = load_settings()
     fields = FIELDS | ({"headline": TEXTS[0]} if mode == "owner" else {})
     monkeypatch.setattr(creative_brief, "plan_copy", lambda *args: dict(BRIEF))
-    brief = poster_ad.plan_poster_copy(FakeAI(BRIEF), photo, fields, "층을 강조", settings["poster"])
+    brief = poster_ad.plan_poster_copy(FakeAI(BRIEF, BRIEF, COPY_PICK, COPY_PROOF), photo, fields, "층을 강조", settings["poster"])
     injected = {**CONCEPT, "auto_copy": {"inputs": {}, "texts": TEXTS, "photo": poster_ad._photo_digest(photo)}}
     concept = poster_ad.plan_concepts(FakeAI({"concepts": [injected]}), photo, fields, brief, settings["poster"])[0]
     if mode == "owner":
@@ -2577,16 +2581,19 @@ def test_only_the_original_automatic_headline_can_change_after_visual_review(tmp
     monkeypatch.setattr(poster_ad, "_render_concept", render)
     answer = dict(headline=TEXTS[0] if mode == "unchanged" else "한 층 더 달콤하게",
                   reason="케이크 단면이 보인다", message="딸기와 크림 층")
-    ai = FakeAI(answer, {"concepts": [CONCEPT]})
+    ai = FakeAI(answer, answer, COPY_PICK, COPY_PROOF, {"concepts": [CONCEPT]})
     ok = poster_ad.make_poster(None, ai, photo, concept, submitted, photo.size, settings, tmp_path)
     assert calls[0][1] == submitted and ok == (mode == "automatic")
     if ok:
         assert calls[1][1] == [answer["headline"], *TEXTS[1:]]
         assert "층을 강조" in ai.requests[0] and "Lead with cake." in ai.requests[0]
-        assert calls[1][0]["copy_revision"]["original"] == submitted[0]
+        revision = calls[1][0]["copy_revision"]
+        assert revision["original"] == submitted[0]
+        assert revision["choice"]["options"] == [answer["headline"]]
+        assert revision["evidence"] == COPY_PROOF["evidence"]
         assert (tmp_path / "rejected" / "poster.json").exists()
     else:
-        assert len(calls) == 1 and len(ai.calls) == int(mode == "unchanged")
+        assert len(calls) == 1 and len(ai.calls) == (2 if mode == "unchanged" else 0)
 
 
 def test_photo_planner_selects_layout_and_set_independently_and_ground_keeps_placement():
@@ -2626,3 +2633,22 @@ def test_layout_slot_is_distinct_and_skips_an_unworkable_direction():
     retry, = poster_ad.plan_concepts(ai, photo, FIELDS, BRIEF, {**rule, "concepts": 1}, avoid_layout=old)
     assert old not in ai.requests[0]
     assert retry["creative_axes"]["macro_layout"] != old
+
+
+def test_copy_proof_rechecks_the_actual_correction_without_the_old_verdict():
+    draft = {"headline": "한 상자 가득"}
+    issue = {"finding": "rewrite", "reason": "상자 판매로 오인", "corrected": "크림 사이로 딸기가 쏙"}
+    args = (Image.new("RGB", (20, 20)), FIELDS, "", load_settings()["poster"])
+    ai = FakeAI(draft, draft, COPY_PICK, issue, COPY_PROOF)
+    result = poster_ad.plan_poster_copy(ai, *args)
+    assert result["headline"] == issue["corrected"]
+    assert result["copy_choice"]["rejected"] == draft["headline"]
+    assert [step for step, _ in ai.calls[-2:]] == ["poster_copy_proof"] * 2
+    assert draft["headline"] in ai.requests[-2] and issue["corrected"] in ai.requests[-1]
+    assert draft["headline"] not in ai.requests[-1] and issue["reason"] not in ai.requests[-1]
+    for invalid in (issue, {}, {"finding": "maybe"}):
+        with pytest.raises(ValueError):
+            poster_ad.plan_poster_copy(FakeAI(draft, draft, COPY_PICK, issue, invalid), *args)
+    for invalid in (FIELDS["product_name"], draft["headline"], "글" * 25):
+        with pytest.raises(ValueError):
+            poster_ad.plan_poster_copy(FakeAI(draft, draft, COPY_PICK, dict(issue, corrected=invalid)), *args)
