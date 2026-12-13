@@ -404,12 +404,16 @@ Prefer natural depth, craft and character over absolute contrast. Retain the ori
 Return JSON {"pick":"one listed identifier","reason":"compare actual Korean words, surface and product in Korean"}.
 Preview order: """
 cover_prompt = """You are choosing the strongest Korean poster, looking only at finished artwork.
-Small posters come first in the order below, then one enlarged detail per alternative except base.
+Small posters come first in the order below, then one enlarged detail per poster in the same order, including base.
 Compare the impact of the title, merchandise, product name and price as a system. When title and sales
 information all have similar weight the price may drown out the message. Look for an alternative that
 lets you enter through the title and product together. Welcome an intentionally quiet composition if
 it suits the subject. Do not let a larger title swamp the merchandise or leave a new hole elsewhere.
-Read the first and last syllables. A new field may swallow the colour, introduce a seam or put a final
+Read the complete row nearest the product. Where is the closest pair of visible edges?
+A tight, clearly legible fit can carry the silhouette of the merchandise. If the craft of base depends
+on that particular relationship, protect it. Extra space or scale alone is no improvement.
+If a vessel, surface or object appears to join a stroke accidentally at phone size, consider field,
+which may resize the title in either direction while preserving the offer. A new field may swallow the colour, introduce a seam or put a final
 consonant too close to another object. Look for deliberate rhythm in the gaps, not a near collision.
 Spread and field aim to keep letters clear. Inspect what is actually behind the first and last word,
 including utensils, the edge of the plate and texture changes. Examine the neighbouring price tag

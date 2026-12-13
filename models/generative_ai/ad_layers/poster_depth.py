@@ -220,7 +220,7 @@ def _field_edge(plate, title, surface, radius):
 
 
 def spread_options(title, support, subject, placement, plate=None):
-    """제목과 상품의 실제 위아래 윤곽을 따라 원래 축을 살린 확대안을 만듭니다."""
+    """상품 윤곽과 주변 여백에 맞춰 제목을 키우거나 간격을 벌린 후보를 만듭니다."""
     from scipy.ndimage import distance_transform_edt
 
     if subject is None or not placement.get("placed_xyxy"):
@@ -307,13 +307,23 @@ def spread_options(title, support, subject, placement, plate=None):
         np.minimum(room, clearance, out=room)
     spacing = np.sqrt(radius * crop.height)
     iy, ix = np.nonzero(ink)
-    for w in range(width - 2 * margin, crop.width, -radius):
+    space = room[y1:y2, x1:x2]
+    can_reduce = (space.shape == ink.shape and space[ink].min() < spacing
+                  and not any(placement.get(k) for k in ("contact_xyxy", "depth_behind_applied", "graphic_behind_applied")))
+    for w in range(width - 2 * margin, radius if can_reduce else crop.width, -radius):
         scale = w / crop.width
         h = round(crop.height * scale)
-        if h > height - 2 * margin:
+        if h < 1 or w == crop.width:
             continue
-        x = anchor(w)
-        y = max(margin, min(height - margin - h, (y1 + y2 - h) // 2))
+        if w < crop.width:
+            # 폭을 줄일 때는 바깥쪽을 잡아 두어 상품 쪽에 여백을 내고, 의도된 가림은 그대로 둡니다.
+            x = {"left": x1, "right": x2 - w}.get(placement.get("align"), (x1 + x2 - w) // 2)
+            y = y1 if above else y2 - h
+        else:
+            if h > height - 2 * margin:
+                continue
+            x = anchor(w)
+            y = max(margin, min(height - margin - h, (y1 + y2 - h) // 2))
         ys = y + ((iy + 0.5) * h / crop.height).astype(int)
         xs = x + ((ix + 0.5) * scale).astype(int)
         if room[ys, xs].min() < spacing * scale:
@@ -346,7 +356,8 @@ def choose_cover(ai, plate, title, support, subject, placement, headline, rule, 
     if not options:
         return title, placement, {"pick": "base", "reason": "제목과 상품이 만나는 위치가 없음"}
     choices = {"base": compose(title)}
-    proofs = []
+    prior = placement["placed_xyxy"]
+    proofs = [_proof(choices["base"], placement.get("contact_xyxy") or prior, prior[3] - prior[1])]
     for label, layer, rect, contact in options:
         choices[label] = compose(layer)
         proofs.append(_proof(choices[label], contact or rect, rect[3] - rect[1]))
@@ -377,7 +388,6 @@ def choose_cover(ai, plate, title, support, subject, placement, headline, rule, 
             break
         record["pick"] = label
         record["mode"] = {"swash": "flourish", "spread": "open", "field": "open"}.get(label, "lettering")
-        prior = placement["placed_xyxy"]
         result = {**placement, "depth_behind_applied": record["mode"] == "lettering",
                   "graphic_behind_applied": label == "swash", "placed_xyxy": list(rect),
                   "before_cover_xyxy": prior, "contact_xyxy": list(contact) if contact else None}

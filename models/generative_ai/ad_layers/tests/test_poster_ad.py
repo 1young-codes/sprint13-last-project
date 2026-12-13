@@ -1652,7 +1652,11 @@ def test_cover_compares_real_contact_and_requires_unprompted_reading(tmp_path, p
         tmp_path, 1, poster_ad.read_lettering, poster_ad.squeeze)
     assert record["files"].keys() == {"base", "touch", "wrap", "spread", "weave", "field"}
     assert all((tmp_path / name).is_file() for name in record["files"].values())
-    assert ai.calls[0][0] == "poster_cover" and len(ai.calls[0][1]) == 11
+    assert ai.calls[0][0] == "poster_cover" and len(ai.calls[0][1]) == 2 * len(record["files"])
+    # 원안도 같은 순서로 확대하므로 가까운 간격과 의도한 가림을 대조할 수 있습니다.
+    original = Image.open(tmp_path / record["files"]["base"])
+    detail = poster_depth._proof(original, info["placed_xyxy"], 28)
+    assert np.array_equal(ai.calls[0][1][len(record["files"])], poster_ad.to_float(detail))
     assert all("커피" not in prompt for prompt in ai.requests)
     assert placement["depth_behind_applied"] == applied
     if applied:
@@ -2685,3 +2689,32 @@ def test_spread_compares_a_centered_title_with_the_actual_free_space(bottom):
         assert x1 < 150 < x2 and (y1 + y2 > 300) == bottom
     covered = Image.new("RGBA", size, "red")
     assert not list(spread_options(layer, covered, surface, info))
+
+
+@pytest.mark.parametrize("align", ["left", "center", "right"])
+@pytest.mark.parametrize("bottom", [False, True])
+def test_open_field_can_ease_a_tangent_without_changing_alignment_or_an_intended_overlap(align, bottom):
+    from models.generative_ai.ad_layers.poster_depth import spread_options
+
+    size = (300, 240)
+    plate = Image.new("RGB", size, "white")
+    plate.paste("#313438", (0, 60, 300, 180))
+    mask = np.zeros((240, 300), dtype=bool)
+    mask[90:150, 75:225] = True
+    title, support = Image.new("RGBA", size), Image.new("RGBA", size)
+    y = 182 if bottom else 20
+    for dy in (0, 16, 32):
+        title.paste("black", (50, y+dy, 250, y+dy+6))
+    info = {"placed_xyxy": list(title.getbbox()), "align": align}
+
+    def fields(placement):
+        return [box for label, _, box, _ in spread_options(title, support, mask, placement, plate)
+                if label == "field"]
+
+    (x1, y1, x2, y2), = fields(info)
+    assert x2 - x1 < 200
+    assert {"left": x1 == 50, "right": x2 == 250, "center": abs(x1+x2-300) <= 1}[align]
+    assert (y2 == y+38 and y1 > y) if bottom else (y1 == y and y2 < y+38)
+    assert not fields(dict(info, contact_xyxy=[50, y, 70, y+4]))
+    support.paste("black", (0, 0, *size))
+    assert not fields(info)
