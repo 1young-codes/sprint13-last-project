@@ -397,7 +397,6 @@ def _plan_ground(ai, photo, concept, palette, rule, *, previous=None, feedback=N
     if previous is None and concept.get("scene_layout") and concept.get("open_field"):
         # 첫 배색에서 촬영 구도를 다시 쓰면 이미 정한 활자 자리가 사라집니다.
         plan["scene_layout"] = concept["scene_layout"]
-        plan["open_field"] = f'{concept["open_field"]} {plan["open_field"]}'
     return {**concept, **{k: plan[k] for k in fields}, "planned_inks": [palette[k] for k in keys]}
 
 

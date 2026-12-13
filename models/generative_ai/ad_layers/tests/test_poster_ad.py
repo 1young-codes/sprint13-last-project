@@ -2600,9 +2600,9 @@ def test_photo_planner_selects_layout_and_set_independently_and_ground_keeps_pla
     rule = {**load_settings()["poster"], "concepts": 1}
     photo = Image.new("RGB", (8, 8))
     plan = {"layout_slot": 3, "set_slot": 2, "style_slot": 1, "scene_layout": "Full item high left.",
-            "open_field": "Clear foreground below the item.", "type_layout": "Lock up under the base."}
+            "open_field": "Red foreground below the item for the headline.", "type_layout": "Lock up under the base."}
     light = {"inks": ["ink"], "backdrop": "Slate.", "scene_layout": "Item at bottom.",
-             "open_field": "Cool pale blue.", "art_direction": "One light shaft.", "accents": "Daylight."}
+             "open_field": "Cool pale blue below the item.", "art_direction": "One light shaft.", "accents": "Daylight."}
     ai = FakeAI({"concepts": [plan]}, light)
     concept, = poster_ad.plan_concepts(ai, photo, FIELDS, BRIEF, rule)
     options = poster_ad.sample_creative_directions(3, f"{FIELDS['product_name']}|{BRIEF['message']}|{BRIEF['headline']}|0")
@@ -2615,7 +2615,7 @@ def test_photo_planner_selects_layout_and_set_independently_and_ground_keeps_pla
     assert plan["type_layout"] in ai.requests[1] and plan["open_field"] in ai.requests[1]
     prompt = poster_ad.plate_request(revised, rule)
     assert plan["scene_layout"] in prompt and light["scene_layout"] not in prompt
-    assert plan["open_field"] in prompt and light["open_field"] in prompt
+    assert light["open_field"] in prompt and "Red foreground" not in prompt and "headline" not in prompt
     assert all(s not in prompt for s in (*TEXTS, plan["type_layout"], "#123456"))
     assert "50/50" not in prompt and "70–92%" not in ai.requests[0]
 

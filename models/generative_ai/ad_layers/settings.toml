@@ -208,18 +208,17 @@ prompt = "Show the same scene from a low, eye-level camera angle at table height
 label = "로우 앵글 (올려다보기)"
 prompt = "Show the same scene from a very low camera angle at table height, looking slightly up at the product, with the table surface barely visible."
 
-# 포스터 경로(poster_ad.py). 언어모델이 상품군에 맞는 실제 상업 포스터 콘셉트를 짜고,
-# Qwen이 글자 없는 깨끗한 실사 장면(plate)을 먼저 만든 뒤, 바탕 위에 정확한 한글 밑그림을 올려
-# 제목·제품명·가격 전체를 디자인 레터링으로 스타일링하고 투명 글자 층(text_layer)으로 합성합니다.
+# poster_ad.py는 촬영 장면과 제목만 각각 이미지 모델에 요청합니다.
+# 상품명과 가격은 원문으로 조판하고, 합성본과 작은 화면에서 검수합니다.
 [poster]
-replan = true           # 부분 수정 실패 시 상품과 문구는 고정한 채 다른 구도로 한 번 재검수
+replan = true           # 부분 수정 실패 시 한 번 재기획. 확정 문구는 유지하고 자동 제목만 교정 가능
 concepts = 3            # 상품마다 디자인이 다른 시안 수
 tries = 3               # 밑그림 레터링 재시도 횟수
 max_shift_noise = 110   # (레거시 extract_text_layer용) 글자 밖 배경 차이(p92) 상한
 min_box_coverage = 0.35 # (레거시 extract_text_layer용) 밑그림 글자 최소 커버리지
 max_border_noise = 28.0 # 고대비 흑/백 제목 캔버스 테두리 p99 상한 (외곽 바탕 변색/오염 차단; 내부 그림 환각은 별도 검수)
 min_headline_px_ratio = 0.004 # 배치 전 원시 추출 제목 전경 픽셀 최소 비율 (빈 출력 차단; 최종 배치 크기는 별도 기록)
-# 글자 검수 전용 모델. 기획에 쓰는 gpt-6-luna는 틀린 글자("달기", "겹의")를 뜻에 맞게 고쳐 읽어 통과시켰습니다(12/7, 4장 중 4장).
+# 자동 원고 편집과 대조, 촬영과 글자 배치 판단, 한글 판독 및 검수에 사용합니다.
 check_model = "gpt-6.1-terra"
 syllable_prompt = """Read the isolated Korean syllables individually, left to right then top to bottom.
 They are random. Do not infer words. Return JSON {"lettering":["one character per entry"]}."""
@@ -295,10 +294,11 @@ JSON만 반환한다. finding은 ready 또는 rewrite, evidence는 제목의 핵
 따로 인쇄되므로 상품명을 복제하지 않는다.
 """
 ground_prompt = """Prepare one image edit of photograph 1. Decide a physical set and an ink per headline line together.
-Read the actual product, chosen layout, type_layout and open_field first. Preserve where the subject,
-heading and offer meet. Keep this particular opening and its direction rather than moving it to the top.
-Keep the source face, camera
-elevation and gravity when a new viewpoint would invent hidden parts. Preserve what holds the item in use.
+This is a colour pass. The position, scale and viewpoint in scene_layout and the shape,
+direction and extent of the reserved space in open_field are already decided. Keep both exactly.
+Translate them into physical terms an image editor can see, omitting any intended use of that space,
+earlier colours or materials, type references and design notes. Preserve every real support and connection
+needed for the product to rest or function in this position. Avoid inventing a hidden side.
 
 Use the light and materials in set_direction as inspiration, adapting them to the product.
 Choose inks from the real swatches of the item, avoiding incidental shadows, vessels and glare.
@@ -315,10 +315,9 @@ Omit all references to the rejected material and shadows. For a missing support 
 Return JSON. inks is an array of one or two exact swatch keys. The other fields are five non-repeating
 short English sentences for a photo editor. Within each give one visible instruction, plain colours,
 no codes, abstract adjectives, layout names, advertising, typography, letters, or text boxes.
-scene_layout: viewpoint, complete product with necessary supports, its scale and position
-open_field: colour and tone only if there is an existing open_field and no revision. Otherwise
-include its precise side, shape and extent.
-backdrop: surface material and colour only
+scene_layout: original viewpoint, position and scale, complete product and essential supports only
+open_field: the planned shape, location and extent with its NEW material and tone. Never say why it is clear.
+backdrop: the new colour and material of the rest of the set, without changing the framing
 art_direction: path, scale, colour and medium of one gesture behind the product
 accents: direction of light and shadow
 Brief follows.
@@ -644,8 +643,9 @@ English phrases, one instruction per field, no campaign slogans or extra text. E
 - layout_slot, set_slot, style_slot: integers from the options above
 - style: object with type_voice, color_strategy, support_treatment by exact name, each distinct across concepts
 - big_idea: which real edge or feature leads to which word and where the product name and price belong
-- scene_layout: camera, position and scale of the complete real product and its supports
-- open_field: position, extent and shape of the clear surface left beside it for the lettering and offer
+- scene_layout: viewpoint, position and scale of the complete product with essential supports.
+  Keep materials, colour and lighting in the other fields
+- open_field: shape, position and extent of the quiet area only. Omit its colour and intended use
 - backdrop: material and colour derived from the product
 - art_direction: a single gesture in printed pigment or light, its path, scale and point of occlusion by the subject
 - accents: direction and quality of light
@@ -739,9 +739,10 @@ replace_surface_prompt = """Use only unbranded, undecorated materials for the en
 all supporting surfaces with smooth plain uninterrupted unprinted versions. Omit incidental props.
 All edges, rims and bases must be clean with a seamless finish. Preserve the merchandise and the
 markings on its genuine packaging exactly. This takes precedence over any conflicting set styling."""
+# QwenImageModel.edit은 true_cfg_scale=1입니다. 사진과 제목에 맞는 금지 사항을 각 편집 요청에 직접 넣습니다.
 plate_prompt = """Reframe the product in this photo. {scene_layout}
-Leave this area clear: {open_field}
-Replace the old setting with {backdrop}
+Keep this area unobstructed. {open_field}
+Replace the previous setting. {backdrop}
 {art_direction}
 {accents}
 Keep the exact item count, every complete item, shape, texture, colour, packaging and existing label.
@@ -811,14 +812,4 @@ headline_block_prompt = """Redraw only the Korean lettering, using the supplied 
 Change the letter construction and spacing. Draw complete solid strokes with distinct terminals,
 open counters, clear short vowel bars, double consonants and punctuation. Leave space at each edge.
 Keep the background pure {bg_name}. No extra marks, outlines, shadows, texture, symbols or relief."""
-restyle_prompt = """Refine and elevate ONLY the Korean lettering (and any 2D graphic badges if present) IN PLACE on this photograph into razor-sharp, publishable Korean commercial 2D poster typography:
-- Headline craft: {headline_style}
-- Product name craft: {product_style}
-- Price callout craft: {price_style}
-CRITICAL IN-PLACE CRAFT RULES:
-1. LOCK EXACT POSITION, SIZE & LAYOUT: Keep every line of lettering (and any existing pill/ribbon/outline badge) at its exact current position, scale, and line break — NEVER move, enlarge, shrink, re-wrap, or delete any text or badge.
-2. BESPOKE 2D TYPOGRAPHIC FINISH IN PLACE: Upgrade the letterforms in place into genuine brand-agency 2D display craft matching each role's description (custom brush/calligraphic flow, crisp editorial serif terminals, refined modern grotesk weight contrast, or bold pop curves with crisp 2D outline), using clean flat matte ink or smooth subtle 2D gradient. Keep any graphic badges strictly FLAT MATTE 2D vector style (never glossy or beveled 3D buttons).
-3. ZERO 3D SLOP & ZERO STRAY ARTIFACTS: STRICTLY FORBID 3D extrusion, plastic/metallic bevels, glossy inflated shading, heavy blurry WordArt drop shadows, gold coins, or stray speckles/dust.
-4. EXACT KOREAN SPELLING: Preserve every single Korean character and digit with 100% exact spelling and strokes — do NOT alter, drop, duplicate, or add any character, digit, English word, logo, or watermark. Exact lettering to appear once each: {lines}.
-5. DO NOT ALTER THE PHOTOGRAPH AT ALL: Keep every pixel of the background, lighting, shadows, surfaces, and hero product 100% identical to the input image. Full-bleed poster."""
 check_prompt = """Transcribe every piece of lettering drawn in this poster, character by character, exactly as it is drawn. Do not correct spelling and do not guess what was intended: a malformed or wrong Korean syllable or missing digit must be copied as it actually looks. Ignore lettering printed on the product's own label or packaging. Return JSON {"lettering": ["...", "..."]} in reading order, one entry per line."""
