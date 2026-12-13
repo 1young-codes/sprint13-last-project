@@ -3029,3 +3029,81 @@ def test_reshooting_from_original_keeps_previous_surface_cleanup():
     assert issue["fix"] in last and last.endswith(settings["poster"]["replace_surface_prompt"])
     assert "SOMETHING" not in last and last == model.prompts[-1]
     assert history[-1]["review"]["finding"] == "ready" and not ai.answers
+
+
+def test_moved_ink_reads_the_new_ground_for_each_line_without_repainting_the_glyphs():
+    palette = {"ink": "#300F11", "paper": "#FFF0E8", "accent": "#8B1D2B"}
+    plate = Image.new("RGB", (110, 92), "#4F211E")
+    plate.paste("#FFE9DF", (0, 46, 110, 92))
+    layer = Image.new("RGBA", plate.size)
+    layer.paste(palette["paper"], (8, 10, 100, 29))
+    layer.paste(palette["paper"], (10, 62, 92, 81))
+    before = layer.tobytes()
+    moved, inks = poster_ad._moved_ink(layer, plate, [palette["paper"]], palette, [{}, {}], None)
+    assert inks == [palette["paper"], palette["ink"]]
+    assert layer.tobytes() == before and moved.getchannel("A").tobytes() == layer.getchannel("A").tobytes()
+    assert moved.getpixel((35, 72))[:3] == (48, 15, 17)
+    # 곡선 조판 뒤 두 색의 획이 같은 높이에도 나타납니다.
+    swatches = [palette["accent"], palette["paper"]]
+    two = Image.new("RGBA", layer.size)
+    two.paste(swatches[0], (0, 0, 25, 40))
+    two.paste(swatches[1], (70, 0, 101, 40))
+    two.putpixel((102, 25), (255, 239, 230, 58))
+    plate.paste("white", (0, 0, 48, 92))
+    fixed, inks = poster_ad._moved_ink(two, plate, swatches, palette, [{}, {}], "arch")
+    assert fixed.tobytes() == two.tobytes() and inks == swatches
+    plate.paste("white", (48, 0, 110, 92))
+    updated, inks = poster_ad._moved_ink(two, plate, swatches, palette, [{}, {}], "arch")
+    assert inks == [palette["accent"], palette["ink"]]
+    assert updated.getpixel((102, 25)) == (48, 15, 17, 58)
+
+
+def test_pigment_cannot_blend_through_the_background_when_switching_from_light_to_dark():
+    from models.generative_ai.ad_layers.poster_tones import tone_options
+
+    surface = Image.new("RGB", (100, 100), "#AAAAAA")
+    title = Image.new("RGBA", surface.size)
+    title.paste("#FFFFFF", (10, 10, 40, 50))
+    subject = np.zeros((100, 100), bool)
+    subject[60:85, 60:85] = True
+    options = {key: ink for key, _, ink in tone_options(
+        surface, title, subject, {"ink": "#000000", "paper": "#FFFFFF"})}
+    assert options["base"] is title
+    assert options["pigment"].getpixel((25, 30)) == (0, 0, 0, 255)
+
+
+@pytest.mark.parametrize("below", [False, True])
+def test_open_title_spares_the_steep_side_of_the_product_and_rereads_the_new_ink(tmp_path, below):
+    from scipy.ndimage import distance_transform_edt
+    from models.generative_ai.ad_layers.poster_depth import choose_cover, spread_options, _stroke_radius
+
+    plate = Image.new("RGB", (320, 320), "#FFF3EE")
+    plate.paste("#3C1421", (0, 160, 320, 320) if below else (0, 0, 320, 160))
+    subject = np.zeros((320, 320), dtype=bool)
+    subject[32:275, 149:180] = True
+    subject[88:275, 139:191] = True
+    if below:
+        subject = subject[::-1]
+    title = Image.new("RGBA", plate.size)
+    y = 38 if below else 260
+    for x in (12, 37, 62, 87):
+        for row in (y, y+15):
+            title.paste("#301010", (x, row, x+17, row+6))
+    rect = title.getbbox()
+    placement = {"placed_xyxy": list(rect), "inks": ["#301010"]}
+    bare = Image.new("RGBA", plate.size)
+    [(name, proposal, box, contact)] = spread_options(title, bare, subject, placement, opposite=True)
+    radius = _stroke_radius(np.asarray(title.crop(rect).getchannel("A")) > 127)
+    stroke = np.asarray(proposal.getchannel("A")) > 127
+    assert name == "across" and not contact
+    assert distance_transform_edt(~subject)[stroke].min() >= round(np.sqrt(radius * (rect[3] - rect[1])) * (box[2] - box[0]) / (rect[2] - rect[0]))
+    palette = {"ink": "#301010", "paper": "#FFF3EE"}
+    ai = FakeAI({"pick": name, "reason": "옆면과 획 사이에 여백이 있다."}, {"lettering": ["봄"]})
+    result, info, record = choose_cover(
+        ai, plate, title, bare, subject, placement, "봄", load_settings()["poster"], tmp_path,
+        0, poster_ad.read_lettering, poster_ad.squeeze, layered=False,
+        reink=lambda scene, layer, inks: poster_ad._moved_ink(layer, scene, inks, palette, [{}], None))
+    assert info["inks"] == [palette["paper"]] and placement["inks"] == [palette["ink"]]
+    assert record["pick"] == name and np.all(np.asarray(result)[stroke, :3] == (255, 243, 238))
+    preview = Image.open(tmp_path / record["files"][name])
+    assert preview.tobytes() == Image.alpha_composite(plate.convert("RGBA"), result).convert("RGB").tobytes()

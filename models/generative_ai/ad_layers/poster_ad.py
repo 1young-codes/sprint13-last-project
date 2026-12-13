@@ -1412,7 +1412,7 @@ def _ink_headline(layer, plate, boxes, palette, rhythm=None):
     if not rows.size or not boxes:
         return layer, []
     zones = [np.ones(mask.shape, dtype=bool)]
-    if len(boxes) == 2 and boxes[0].get("color") != boxes[1].get("color"):
+    if len(boxes) == 2:
         # 굽은 제목은 수평 절단선 대신 기준선을 따라 두 줄 사이의 빈 공간을 찾습니다.
         yy, xx = np.nonzero(np.asarray(alpha) > 8)
         x = (np.arange(layer.width) - xx.min()) / max(1, np.ptp(xx))
@@ -1439,7 +1439,29 @@ def _ink_headline(layer, plate, boxes, palette, rhythm=None):
         result.paste(color, (0, 0, *layer.size), Image.fromarray(zone))
         inks.append(color)
     result.putalpha(alpha)
-    return result, inks
+    return result, list(dict.fromkeys(inks))
+
+
+def _moved_ink(layer, plate, inks, palette, boxes, rhythm):
+    """위치를 바꾼 글줄의 실제 배경에서 다시 배색합니다. 기존 두 색은 곡선 조판 뒤에도 구분합니다."""
+    from .poster_tones import ink_groups
+
+    if not inks:
+        return layer, inks
+    if len(inks) == 1:
+        rows = [{"color": inks[0]} for _ in boxes]
+        return _ink_headline(layer, plate, rows, {**palette, "current": inks[0]}, rhythm)
+    data = np.array(layer)
+    y, x, solid, _, group = ink_groups(data[:, :, 3], data[:, :, :3], inks)
+    background = np.asarray(plate.convert("L"))[y, x]
+    chosen = list(inks)
+    for i in np.unique(group[solid]):
+        part = group == i
+        color = _palette_ink({**palette, "current": inks[i]}, inks[i], background[solid & part])
+        if color != inks[i]:
+            data[y[part], x[part], :3] = _hex_to_rgba(color)[:3]
+            chosen[i] = color
+    return Image.fromarray(data), list(dict.fromkeys(chosen))
 
 
 def _balance_ink(plate, layer, info):
@@ -3134,6 +3156,9 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
     source_plate, source_mask = plate, plate_subject_mask
     price_options = {}
 
+    def reink(scene, layer, inks):
+        return _moved_ink(layer, scene, inks, palette, headline_boxes, concept.get("baseline"))
+
     def draw_support(items, *, preserve=()):
         updated = _ink_support(plate, items, palette)
         items = [old if old["role"] in preserve else new for old, new in zip(items, updated)]
@@ -3402,7 +3427,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
 
             placed_headline, placement_info, entry["cover"] = choose_cover(
                 ai, plate, placed_headline, support_layer, plate_subject_mask, placement_info,
-                texts[0], rule, folder, used_seed, read_lettering, squeeze, layered=depth_behind_subject,
+                texts[0], rule, folder, used_seed, read_lettering, squeeze, layered=depth_behind_subject, reink=reink,
                 raw_alpha=None if split_polarity else raw_alpha,
                 reread=_reread_typeset if repair_font and comparison.get("pick") != "mixed" else None)
             if entry["cover"]["pick"] != "base":
@@ -3598,7 +3623,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 revised, entry["contour"] = choose_contour(
                     ai, plate, placed_headline, plate_subject_mask, placement_info, concept, texts,
                     rule, final, review, folder, used_seed, plan=plan_guide_boxes, draw=draw_support,
-                    read=read_lettering, normalize=squeeze,
+                    read=read_lettering, normalize=squeeze, reink=None if "before_edge" in entry else reink,
                     raw_alpha=None if split_polarity or "before_edge" in entry else raw_alpha)
                 if revised is None:
                     decision = entry["contour"]

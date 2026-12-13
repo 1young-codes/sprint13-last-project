@@ -225,7 +225,7 @@ def _comparison_order(previews):
 
 
 def choose_contour(ai, plate, title, subject, placement, concept, texts, rule, previous, review,
-                   folder: Path, seed, *, plan, draw, read, normalize, raw_alpha=None):
+                   folder: Path, seed, *, plan, draw, read, normalize, raw_alpha=None, reink=None):
     """원안과 연결성이 개선된 조판을 비교합니다. 판독과 전체 재검수 이전에는 채택하지 않습니다."""
     from ..photo_retouch.interpret import parse_json
     from .studio import phone_preview
@@ -241,12 +241,17 @@ def choose_contour(ai, plate, title, subject, placement, concept, texts, rule, p
     request = rule["contour_layout_prompt"] + review["observation"]
     sales = {}
     choices = {"base": previous}
-    for name, scene, layer, info in options:
+    for i, (name, scene, layer, info) in enumerate(options):
+        if reink:
+            layer, info["inks"] = reink(scene, layer, placement.get("inks"))
+            options[i] = name, scene, layer, info
         # 측면으로 옮긴 제목에는 위아래 시안의 판매 정보가 맞지 않아, 실제 위치에서 다시 조판합니다.
         group = "side" if name == "side" else "curve"
         if group not in sales:
             layout = request if group == "side" else request + "\n" + review.get("fix", "")
             context = sales_context(concept, layer, layout)
+            if info.get("inks"):
+                context["planned_inks"] = info["inks"]
             fixed = Image.alpha_composite(scene.convert("RGBA"), layer).convert("RGB")
             proposed = plan(ai, fixed, context, texts, rule, previous=previous)
             labels = [b for b in proposed if b["role"] in ("price", "product") and not b.get("fallback")]

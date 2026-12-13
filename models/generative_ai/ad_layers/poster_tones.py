@@ -30,6 +30,16 @@ def _light_field(plate, subject, ink, wash):
     return Image.fromarray(np.uint8(np.clip(np.rint(adjusted), 0, 255)))
 
 
+def ink_groups(opacity, colours, inks):
+    # 축소 과정에서 생긴 가장자리 중간색은 원래 안료에 묶되 알파는 유지합니다.
+    ys, xs = np.nonzero(opacity)
+    samples = colours[ys, xs].astype(np.float32)
+    solid = opacity[ys, xs] > 127
+    swatches = np.stack([_colour(v) for v in inks])
+    group = np.argmin(((samples[:, None] - swatches) ** 2).sum(axis=2), axis=1)
+    return ys, xs, solid, swatches, group
+
+
 def tone_options(plate, title, subject, palette):
     """한글의 자형과 상품은 고정하고, 현재 색·상품 안료의 명암·배경광을 비교합니다."""
     yield "base", plate, title
@@ -49,21 +59,17 @@ def tone_options(plate, title, subject, palette):
     weights = np.array([0.299, 0.587, 0.114])
     pixels = colours[ink]
     background = luminance[ink]
-    # 축소 과정에서 생긴 가장자리 중간색은 원래 안료에 묶되 알파는 유지합니다.
-    ys, xs = np.nonzero(opacity)
-    samples = colours[ys, xs].astype(np.float32)
-    solid = opacity[ys, xs] > 127
-    swatches = np.stack([_colour(v) for v in dict.fromkeys(palette.values())])
-    group = np.argmin(((samples[:, None] - swatches) ** 2).sum(axis=2), axis=1)
+    ys, xs, solid, swatches, group = ink_groups(opacity, colours, dict.fromkeys(palette.values()))
     for idx in np.unique(group[solid]):
         colour = swatches[idx]
         line = group[solid] == idx
         luminance_here = np.median(background[line])
         target = max((light, dark), key=lambda c: abs(c @ weights - luminance_here))
         original = colour @ weights
-        distance = abs(original - luminance_here)
-        possible = abs(target @ weights - luminance_here)
-        blend = max(0, 1 - distance / max(1, possible))
+        # 밝고 어두운 방향이 반대일 때 중간색을 섞으면 획이 바탕색에 묻힙니다.
+        goal = target @ weights - luminance_here
+        distance = (original - luminance_here) * np.sign(goal)
+        blend = np.clip(1 - distance / max(1, abs(goal)), 0, 1)
         chosen = colour + blend * (target - colour)
         selected = group == idx
         if blend:

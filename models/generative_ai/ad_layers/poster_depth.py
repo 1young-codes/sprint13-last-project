@@ -266,9 +266,10 @@ def spread_options(title, support, subject, placement, plate=None, *, opposite=F
     # 실제 활자 아랫선과 피사체 윗선을 비교해 확대 가능한 폭을 먼저 탐색합니다.
     lower = crop.height - 1 - lettering[::-1].argmax(axis=0)
     columns = lettering.any(axis=0)
-    treatments = (("across", 3), ("outer", 3)) if opposite else (("spread", 3), ("weave", -1))
+    spacing = np.sqrt(radius * crop.height)
+    treatments = (("across", spacing), ("outer", spacing)) if opposite else (("spread", spacing), ("weave", -radius))
     enlarged = None
-    for name, spacing in treatments:
+    for name, clearance_px in treatments:
         field = surface
         # 반대편으로 옮긴 글자가 받침에 걸리면 그 자리에 보이는 바탕으로도 한 번 맞춰 봅니다.
         if name == "outer":
@@ -278,8 +279,8 @@ def spread_options(title, support, subject, placement, plate=None, *, opposite=F
             if not (field & (np.asarray(enlarged.getchannel("A")) > 127)).any():
                 continue
         front = field if above else field[::-1]
-        limits = front.argmax(axis=0)
-        valid = front.any(axis=0)
+        distance = distance_transform_edt(~front) if clearance_px > 0 else None
+        last_pad = None
         for w in range(width - margin * 2, crop.width, -radius):
             scale = w / crop.width
             h = round(crop.height * scale)
@@ -287,19 +288,25 @@ def spread_options(title, support, subject, placement, plate=None, *, opposite=F
                 continue
             x = anchor(w)
             sample = ((np.arange(w) + 0.5) / scale).astype(int)
+            pad = round(scale * clearance_px)
+            if pad != last_pad:
+                # 옆으로 가까이 온 획도 띄웁니다. 의도적으로 뒤에 거는 후보는 원래 윤곽을 씁니다.
+                boundary = front if distance is None else distance <= pad
+                limits = boundary.argmax(axis=0)
+                valid = boundary.any(axis=0)
+                last_pad = pad
             shared = valid[x:x+w] & columns[sample]
             if not shared.any():
                 continue
-            pad = round(radius * scale * spacing)
             gap = limits[x:x+w] - lower[sample] * scale
-            if gap[shared].min() - pad < margin:
+            if gap[shared].min() - min(pad, 0) < margin:
                 continue
             form = sample_ink.resize((w, h), Image.Resampling.LANCZOS)
             mark = np.asarray(form.getchannel("A")) > 127
-            bound = _contact_offset(mark if above else mark[::-1], front, x)
+            bound = _contact_offset(mark if above else mark[::-1], boundary, x)
             if bound is None:
                 continue
-            offset = bound - pad
+            offset = bound - (1 if pad > 0 else pad)
             y = offset if above else height - offset - h
             if min(y, height - y - h) < margin:
                 continue
@@ -328,7 +335,6 @@ def spread_options(title, support, subject, placement, plate=None, *, opposite=F
     room = distance_transform_edt(~edge)
     if clearance is not None:
         np.minimum(room, clearance, out=room)
-    spacing = np.sqrt(radius * crop.height)
     iy, ix = np.nonzero(ink)
     space = room[y1:y2, x1:x2]
     can_reduce = (space.shape == ink.shape and space[ink].min() < spacing
@@ -373,7 +379,7 @@ def title_sample(image, support, rect, contact):
 
 
 def choose_cover(ai, plate, title, support, subject, placement, headline, rule, folder: Path, seed,
-                 read_lettering, squeeze, *, layered=True, raw_alpha=None, reread=None):
+                 read_lettering, squeeze, *, layered=True, raw_alpha=None, reread=None, reink=None):
     """가림 없는 원안과 실물 크기 비교. 합성 후 무힌트 판독이 틀리면 원안을 유지합니다."""
     from ..photo_retouch.interpret import parse_json
     from .studio import phone_preview
@@ -391,7 +397,11 @@ def choose_cover(ai, plate, title, support, subject, placement, headline, rule, 
     choices = {"base": compose(title)}
     prior = placement["placed_xyxy"]
     proofs = [_proof(choices["base"], placement.get("contact_xyxy") or prior, prior[3] - prior[1])]
-    for label, layer, rect, contact in options:
+    inks = {}
+    for i, (label, layer, rect, contact) in enumerate(options):
+        if reink:
+            layer, inks[label] = reink(plate, layer, placement.get("inks"))
+            options[i] = label, layer, rect, contact
         choices[label] = compose(layer)
         proofs.append(_proof(choices[label], contact or rect, rect[3] - rect[1]))
     record = {"pick": "base", "files": {}}
@@ -429,6 +439,8 @@ def choose_cover(ai, plate, title, support, subject, placement, headline, rule, 
         result = {**placement, "depth_behind_applied": record["mode"] == "lettering",
                   "graphic_behind_applied": label == "swash", "placed_xyxy": list(rect),
                   "before_cover_xyxy": prior, "contact_xyxy": list(contact) if contact else None}
+        if inks.get(label):
+            result["inks"] = inks[label]
         if result.get("scale"):
             result["scale"] *= (rect[2] - rect[0]) / (prior[2] - prior[0])
         return layer, result, record
