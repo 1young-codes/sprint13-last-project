@@ -64,11 +64,21 @@ def replace_line(typeset, geometry, index, glyphs):
     return result
 
 
-def compare_lettering(ai, guide, typed, mixed, preview, rule, folder, seed, line):
+def compare_lettering(ai, guide, first, second, preview, rule, folder, seed, line=None):
     """판독 정답이나 서체 설명 없이 실제 원고와 두 가지 조판을 대조합니다."""
-    record = {"pick": "typeset", "verified_line": line + 1, "files": {}}
+    if line is None:
+        names = ("generated", "typeset")
+        choices = {"first": names[0], "second": names[1], "tie": names[0]}
+        prompt = rule["title_options_prompt"]
+    else:
+        names = ("typeset", "mixed")
+        choices = {key: key for key in names}
+        prompt = rule["lettering_options_prompt"]
+    record = {"pick": names[0], "files": {}}
+    if line is not None:
+        record["verified_line"] = line + 1
     images = [guide]
-    for name, raw in (("typeset", typed), ("mixed", mixed)):
+    for name, raw in zip(names, (first, second)):
         sample = phone_preview([preview(raw)])
         for k, im in ((name, raw), (name + "_preview", sample)):
             path = folder / f"lettering_s{seed}_{k}.png"
@@ -77,12 +87,16 @@ def compare_lettering(ai, guide, typed, mixed, preview, rule, folder, seed, line
         images.extend([raw, sample])
     try:
         answer = parse_json(ai.ask("poster_lettering_options", [to_float(im) for im in images],
-                                   rule["lettering_options_prompt"], model=rule["check_model"]))
+                                   prompt, model=rule["check_model"]))
     except ValueError:
         answer = None
-    if (isinstance(answer, dict) and answer.get("pick") in ("typeset", "mixed")
+    if (isinstance(answer, dict) and isinstance(answer.get("pick"), str) and answer["pick"] in choices
             and isinstance(answer.get("reason"), str) and answer["reason"].strip()):
-        record.update(pick=answer["pick"], reason=answer["reason"].strip())
+        record["reason"] = answer["reason"].strip()
+        if line is not None or answer.get("risk") == "":
+            record["pick"] = choices[answer["pick"]]
+        elif isinstance(answer.get("risk"), str):
+            record["risk"] = answer["risk"]
     else:
-        record["reason"] = "비교 응답이 불명확해 검증된 폰트의 복구안부터 다시 검수"
+        record["reason"] = "비교 응답이 불명확해 첫 시안부터 다시 검수"
     return record

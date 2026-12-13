@@ -3048,48 +3048,62 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
         return Image.alpha_composite(plate.convert("RGBA"), Image.alpha_composite(title, label)).convert("RGB")
 
     def draw_title(guide, prompt, lines, black):
-        if repair_font:
-            if palette:
-                lines = [{**b, "color": "#000000"} for b in lines]
+        nonlocal repair_font
+        from .poster_lettering import compare_lettering, replace_line
+
+        generated = None
+        font = repair_font
+        if not font:
+            generated = model.edit(guide, prompt + headline_feedback, used_seed, steps, size=size).resize(size)
+            if not (palette and len(lines) == 2 and focus in (1, 2)):
+                return generated
+            font = DISPLAY_FONTS.get(axes.get("type_voice"), "pretendard_bold")
+        if palette:
+            lines = [{**b, "color": "#000000"} for b in lines]
+            if len(lines) == 2 and focus in (1, 2):
+                # 강조할 말과 도입부의 크기와 필체를 구분합니다.
+                lead = lines[1 if focus == 1 else 0]
+                lead["_line_font"] = _blueprint_font_for_voice(axes.get("type_voice"))
+                lead["_line_scale"] = 0.72
+        title, geometry = render_headline_blueprint(lines, size, black, target_aspect=_aspect_for(lines),
+                                                     blueprint_font=font)
+        if palette and font in ("black_han_sans", "do_hyeon"):
+            title = _round_terminals(title)
+            if font == "black_han_sans":
+                # 매우 굵은 서체는 가는 도입부를 제외하고 외곽을 한 단계 덜어 냅니다.
+                bounds = geometry["line_bounds"]
+                top, end = bounds[0][0], bounds[-1][1]
                 if len(lines) == 2 and focus in (1, 2):
-                    # 오자를 복구해도 주제어와 도입부의 크기와 필체를 구분합니다.
-                    lead = lines[1 if focus == 1 else 0]
-                    lead["_line_font"] = _blueprint_font_for_voice(axes.get("type_voice"))
-                    lead["_line_scale"] = 0.72
-            title, geometry = render_headline_blueprint(lines, size, black, target_aspect=_aspect_for(lines),
-                                                         blueprint_font=repair_font)
-            if palette and repair_font in ("black_han_sans", "do_hyeon"):
-                title = _round_terminals(title)
-                if repair_font == "black_han_sans":
-                    # 매우 굵은 서체는 가는 도입부를 제외하고 외곽을 한 단계 덜어 냅니다.
-                    bounds = geometry["line_bounds"]
-                    top, end = bounds[0][0], bounds[-1][1]
-                    if len(lines) == 2 and focus in (1, 2):
-                        top, end = bounds[focus - 1]
-                    area = (0, top, title.width, end)
-                    title.paste(title.crop(area).filter(ImageFilter.MaxFilter(3)), area)
-            if not palette:
-                return title
-            rhythm = concept.get("baseline", "straight")
-            typed = _shape_wordmark(title, rhythm, shifts=title_shifts)
-            if intact is None:
-                return typed
-            from .poster_lettering import compare_lettering, replace_line
-
-            index, glyphs = intact
-            alternate = replace_line(title, geometry, index, glyphs)
-            if alternate is None or alternate.tobytes() == title.tobytes():
-                return typed
-            shifts = []
-            mixed = _shape_wordmark(alternate, rhythm, shifts=shifts)
+                    top, end = bounds[focus - 1]
+                area = (0, top, title.width, end)
+                title.paste(title.crop(area).filter(ImageFilter.MaxFilter(3)), area)
+        if not palette:
+            return title
+        rhythm = concept.get("baseline", "straight")
+        typed = _shape_wordmark(title, rhythm, shifts=title_shifts)
+        if generated is not None:
+            # 원안과 강약을 살린 조판을 같은 크기의 포스터에서 비교한 뒤 채택안의 문자를 검증합니다.
             comparison.update(compare_lettering(
-                ai, guide, typed, mixed, preview_title, rule, folder, used_seed, index))
-            if comparison["pick"] == "mixed":
-                title_shifts[:] = shifts
-                return mixed
+                ai, guide, generated, typed, preview_title, rule, folder, used_seed))
+            if comparison["pick"] == "generated":
+                title_shifts.clear()
+                return generated
+            repair_font = font
             return typed
-        return model.edit(guide, prompt + headline_feedback, used_seed, steps, size=size).resize(size)
-
+        if intact is None:
+            return typed
+        index, glyphs = intact
+        alternate = replace_line(title, geometry, index, glyphs)
+        if alternate is None or alternate.tobytes() == title.tobytes():
+            return typed
+        shifts = []
+        mixed = _shape_wordmark(alternate, rhythm, shifts=shifts)
+        comparison.update(compare_lettering(
+            ai, guide, typed, mixed, preview_title, rule, folder, used_seed, index))
+        if comparison["pick"] == "mixed":
+            title_shifts[:] = shifts
+            return mixed
+        return typed
     for attempt in range(rule["tries"] + 1):
         # 오자를 모두 고친 뒤에야 자형 검수를 받은 경우 기존 배경 위에서 제안된 글꼴을 한 번 비교합니다.
         if attempt == rule["tries"] and not (palette and _pending_title_repair(attempts)):
@@ -3604,10 +3618,12 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 "blueprint_geom": ggeom,
                 "headline_prompt": g_prompt,
             })
+    last_options = attempts[-1].get("lettering_options", {}) if attempts else {}
     (folder / "poster.json").write_text(json.dumps(
         {**plate_meta,
          "headline_prompt": headline_prompt,
-         "headline_render_mode": ("mixed_repair" if attempts and attempts[-1].get("lettering_options", {}).get("pick") == "mixed"
+         "headline_render_mode": ("typeset_design" if last_options.get("pick") == "typeset" and "generated" in last_options["files"]
+                                  else "mixed_repair" if last_options.get("pick") == "mixed"
                                   else "typeset_repair" if repair_font else "qwen_highcontrast_block"),
          "support_render_mode": "pil_raster_2d", "bg_mode": "pure_black" if bg_is_black else "pure_white",
          "blueprint_geom": blueprint_geom, "split_polarity_groups": split_polarity_groups,

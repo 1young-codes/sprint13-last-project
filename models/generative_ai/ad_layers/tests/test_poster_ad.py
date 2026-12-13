@@ -2498,3 +2498,44 @@ def test_photo_repair_preserves_art_intent_and_stores_rejected_photography(tmp_p
     assert concept["big_idea"] == "Facets and reflections"
     assert attempts[1]["repair"] == "photo" and plate.tobytes() == repaired.tobytes()
     assert Image.open(tmp_path / attempts[0]["candidate_file"]).tobytes() == wrong.tobytes()
+
+
+@pytest.mark.parametrize("choice,risk,expected", [
+    ("first", "", "generated"), ("tie", "", "generated"), ("second", "", "typeset"),
+    ("second", "받침이 잘 안 보인다", "generated"), ("second", None, "generated"), ([], "", "generated"),
+])
+def test_compare_original_and_emphasized_title_keeps_artwork_if_uncertain(tmp_path, choice, risk, expected):
+    from models.generative_ai.ad_layers.poster_lettering import compare_lettering
+
+    guide, first, second = [Image.new("RGB", (128, 128), c) for c in ("white", "red", "blue")]
+    ai = FakeAI({"pick": choice, "reason": "강조한 말과 행간을 대조했다.", "risk": risk})
+    result = compare_lettering(ai, guide, first, second, lambda raw: raw,
+                               load_settings()["poster"], tmp_path, 1)
+    assert result["pick"] == expected and "verified_line" not in result
+    assert len(ai.calls[0][1]) == 5 and TEXTS[0] not in ai.requests[0]
+    assert Image.open(tmp_path / result["files"]["generated"]).tobytes() == first.tobytes()
+    assert Image.open(tmp_path / result["files"]["typeset"]).tobytes() == second.tobytes()
+
+
+def test_first_design_compares_both_titles_and_rechecks_the_selected_pixels(tmp_path, monkeypatch):
+    photo = Image.new("RGB", (384, 384), "#552132")
+    masks = iter([np.ones((384, 384), dtype=bool), None])
+    monkeypatch.setattr(poster_ad, "_compute_subject_mask", lambda *args: next(masks))
+    concept = dict(CONCEPT, emphasis_line=2, baseline="arch", creative_axes={"type_voice": "plump_rounded_pop"})
+    original = Image.new("RGB", photo.size, "white")
+    ImageDraw.Draw(original).rectangle((44, 111, 340, 244), fill="black")
+    model = FakeModel([photo, original])
+    ai = FakeAI({}, {"lettering": []}, READY, {},
+                {"pick": "second", "risk": "", "reason": "둘째 줄에서 곡선을 따라 딸기가 강조된다."},
+                {"lettering": TEXTS[:1]}, {"lettering": TEXTS}, READY, READY, READY)
+    assert poster_ad.make_poster(model, ai, photo, concept, TEXTS, photo.size, load_settings(), tmp_path,
+                                 mask_model=object())
+    meta = json.loads((tmp_path / "poster.json").read_text(encoding="utf8"))
+    chosen = meta["attempts"][0]
+    assert len(model.seeds) == 2 and meta["headline_render_mode"] == "typeset_design"
+    saved = chosen["lettering_options"]["files"]
+    assert Image.open(tmp_path / saved["generated"]).tobytes() == original.tobytes()
+    assert (tmp_path / chosen["raw_file"]).read_bytes() == (tmp_path / saved["typeset"]).read_bytes()
+    assert [step for step, _ in ai.calls[-6:]] == [
+        "poster_lettering_options", "poster_lettering", "poster_lettering", "poster_review", "poster_phone", "poster_art"]
+    assert np.array_equal(ai.calls[-5][1][0], poster_ad.to_float(Image.open(tmp_path / saved["typeset"])))

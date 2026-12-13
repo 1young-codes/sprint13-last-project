@@ -792,6 +792,22 @@ Return JSON {{"items": [...]}} with one entry per line (NEVER use `\n` in `text`
 - accent_color: optional harmonious hex colour for product divider or price 원 unit (only when fitting the concept)
 - font: one of "gasoek_one", "do_hyeon", "black_han_sans", "gowun_batang", "nanum_myeongjo", "noto_serif_kr", "noto_sans_kr", "pretendard_bold", "pretendard_light"
 """
+title_options_prompt = """광고 디자인의 최종 표제를 고릅니다. 이미지 1은 중립적인 철자 표본입니다.
+이미지 2·3은 첫 번째 시안의 글자와 포스터, 이미지 4·5는 다른 시안의 글자와 포스터입니다.
+어느 쪽이 원안인지 알 수 없습니다. 두 안에서 각각 처음 읽히는 말과 강조한 부분을 적고 원본과
+비교해 잘못된 자모나 구두점을 찾아보세요. 같은 서체를 조금 굵게 하거나 기울인 것, 단순 외곽선,
+채색만으로는 표제 디자인이 완성되지 않습니다. 글자의 생김새와 강약, 행 간의 비례와 간격이 상품에
+어떤 표정을 주고 광고 주제와 어떻게 만나는지 보세요. 글자 자체의 변화, 핵심 문구의 힘, 사진과의
+관계, 실제로 읽히는 정도를 종합해서 가장 설득력 있는 한 쪽을 고르세요. 과장된 휨이나 장식에 가산점을
+주지 마세요. 원안과 수정안의 순서를 추측하지 마세요.
+제공한 작은 포스터에 실제로 보이는 문제만 평가하세요. 더 작게 줄였을 때 생길 수 있는 상황을
+추측하지 마세요. 판독에 문제가 있다면 어느 음절에서 어떤 획이 붙거나 사라졌는지 짚으세요.
+구별되는 글자의 개성 있는 자모 모양은 유지하세요. 추가한 굵기나 기울기가 가독성을 해치면 다른
+시안을 우선합니다. 이미 개성 있는 형태와 분명한 호흡이 살아 있으면 단지 두 줄의 크기가 다르다는
+이유로 바꾸지 마세요. 두 안의 장점을 직접 대조해 한 시안이 분명히 우수할 때만 선택하세요.
+우열이 불확실하면 tie를 고릅니다.
+JSON {"pick":"first 또는 second 또는 tie","reason":"두 시안의 실제 글자와 분위기를 비교한 근거",
+"risk":"선택한 시안에서 실제로 읽기 힘든 자모나 구두점과 위치. 온전히 읽히면 빈 문자열"}만 반환합니다."""
 lettering_options_prompt = """Compare Korean display lettering. Image 1 is the neutral spelling guide.
 Images 2 and 3 are the first proposal (typeset) and its actual poster at phone size. Images 4 and
 5 are the second proposal (mixed) and its poster. Compare final consonants, open counters and short
