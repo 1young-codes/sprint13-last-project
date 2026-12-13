@@ -562,6 +562,15 @@ that cut through its form. Opposite corners can pair beautifully across one base
 or a colour transition. A compact label can strengthen hierarchy. Request changes only for a
 visible problem on the winning poster itself. Winning a comparison alone is not permission to ship.
 """
+moved_layout_prompt = """These are alternate typesettings of the SAME complete poster. Compare the two roles of
+the type together. Which words actually lead the reading, and which physical feature of the
+merchandise leads the eye to the exact offer? Compare the last characters of the headline
+where they pass the edge of the subject, a shadow, or a material change. Follow each stroke
+to its tip. Compare these same letters on the other backgrounds before judging.
+When the name and price are separated, point out what visibly ties them together, such as
+a shared line, contour or axis. When they are together, look for a corresponding relationship
+to the title or merchandise. Avoid leaving three disconnected corners or crowding one edge.
+Keep an expressive arrangement if the printed details and the main object remain clear."""
 layout_comparison_prompt = """You are selecting a Korean commercial poster to actually run.
 You see the complete designs in random order at phone scale. Judge each without assuming the first
 is a preferred design. Read the sales message with the photo. Compare actual differences in typography,

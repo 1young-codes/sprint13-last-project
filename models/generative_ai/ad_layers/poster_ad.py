@@ -3047,6 +3047,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
                 artifacts.append(attempt[key]["candidate_file"])
         artifacts.extend(attempt.get("tones", {}).get("files", {}).values())
         artifacts.extend(attempt.get("layout_comparison", {}).get("files", {}).values())
+        artifacts.extend(attempt.get("moved_layout", {}).get("files", {}).values())
         artifacts.extend(attempt.get("lettering_options", {}).get("files", {}).values())
         for options in attempt.get("sales_surfaces", []):
             artifacts.extend(options["files"].values())
@@ -3488,7 +3489,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                     placement_info["inks"] = ["#%02X%02X%02X" % tuple(c) for c in np.unique(colours, axis=0)]
         if palette and plate_subject_mask is not None:
             from .poster_depth import choose_cover
-            from .poster_layout import choose_layout
+            from .poster_layout import choose_layout, compare_title_move
 
             # 옮길 판매 정보가 제목의 여백을 막지 않도록 먼저 실제 자리를 정합니다.
             initial = (adj_support_boxes, support_layer, support_masks)
@@ -3497,6 +3498,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 plan=plan_guide_boxes, draw=draw_support)
             entry["layout_comparison"] = layout_vote
             adj_support_boxes, support_layer, support_masks = selected
+            prior_title = placed_headline, placement_info
             placed_headline, placement_info, entry["cover"] = choose_cover(
                 ai, plate, placed_headline, support_layer, plate_subject_mask, placement_info,
                 texts[0], rule, folder, used_seed, read_lettering, squeeze, layered=depth_behind_subject, reink=reink,
@@ -3513,6 +3515,15 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                     misreads.append(wrong)
                     attempts.append(entry)
                     continue
+            if cover["pick"] != "base" and len(layout_vote.get("boxes", {})) > 1:
+                (title_choice, selected), linked = compare_title_move(
+                    ai, plate, prior_title, (placed_headline, placement_info), selected, layout_vote, rule,
+                    folder, used_seed, render=render_guide_layer)
+                placed_headline, placement_info = title_choice
+                entry["moved_layout"] = linked
+                if linked["pick"] == "base":
+                    cover.update(pick="base", discarded="판매 정보와 함께 검토한 뒤 원래 제목 유지")
+                    cover.pop("mode", None)
             changed_title = cover["pick"] != "base"
             if changed_title:
                 pxy = placement_info["placed_xyxy"]
@@ -3625,10 +3636,13 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                               "observation": review["observation"] + " " + surface_record["reason"],
                               "fix": review["fix"] + " Also resolve: " + surface_record["reason"]}
             if revision == 0 and review["finding"] == "ready":
-                pending = entry.get("layout_comparison", {}).get("issue", review)
-                if (entry.get("cover", {}).get("pick", "base") == "base"
-                        or pending["finding"] != "headline"):
-                    review = pending
+                linked = entry.get("moved_layout", {})
+                if linked.get("issue"):
+                    review = linked["issue"]
+                elif linked.get("pick", "base") in ("base", "moved"):
+                    pending = entry.get("layout_comparison", {}).get("issue", review)
+                    if entry.get("cover", {}).get("pick", "base") == "base" or pending["finding"] != "headline":
+                        review = pending
             cleared = None
             if palette and review["finding"] in ("ready", "composition", "headline"):
                 art = _review_art(ai, photo, final, rule)

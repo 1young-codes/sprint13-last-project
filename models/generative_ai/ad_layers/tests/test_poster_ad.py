@@ -3428,3 +3428,31 @@ def test_ink_proof_follows_the_printed_slope_when_lines_have_no_blank_row():
     alpha.paste((0, 0, 0, 255), (30, 15, 35, 105))
     assert not proof_lines(alpha)
     assert poster_ad._isolated_letters(alpha, lines) is None
+
+
+@pytest.mark.parametrize("pick", [1, 2, 3, None])
+def test_recompare_offer_after_title_move_restores_matching_shapes_and_masks(tmp_path, pick):
+    from models.generative_ai.ad_layers.poster_layout import compare_title_move
+    from models.generative_ai.ad_layers.studio import phone_preview
+
+    plate = Image.new("RGB", (280, 280), "white")
+    shapes = []
+    for top in (20, 190):
+        layer = Image.new("RGBA", plate.size)
+        layer.paste("#335577", (20, top, 190, top + 48))
+        shapes.append((layer, {"placed_xyxy": list(layer.getbbox())}))
+    left = [{"role": "price", "text": TEXTS[2], "box": [0.1, 0.4, 0.5, 0.5]}]
+    right = [{**left[0], "box": [0.55, 0.4, 0.95, 0.5]}]
+    selected = (left, *poster_ad.render_guide_layer(plate, left))
+    layout = {"pick": "alternative", "boxes": {"base": right, "alternative": left}}
+    ai = FakeAI({"pick": pick, "reason": "옮긴 가격과 제목의 간격을 비교했다."})
+    (title, offer), vote = compare_title_move(ai, plate, *shapes, selected, layout, load_settings()["poster"],
+                                              tmp_path, 6, render=poster_ad.render_guide_layer)
+    assert set(vote["order"]) == {"base", "moved", "moved_base"}
+    assert vote["pick"] == (vote["order"][pick - 1] if pick else "base")
+    assert title is shapes[int(vote["pick"] != "base")]
+    assert offer[0] is (right if vote["pick"] == "moved_base" else left)
+    drawn, masks = poster_ad.render_guide_layer(plate, offer[0])
+    assert np.array_equal(offer[2], masks)
+    result = Image.alpha_composite(plate.convert("RGBA"), Image.alpha_composite(title[0], drawn)).convert("RGB")
+    assert np.array_equal(Image.open(tmp_path / vote["files"][vote["pick"]]), phone_preview([result]))

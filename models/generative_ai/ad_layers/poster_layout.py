@@ -114,3 +114,19 @@ def compare_layouts(ai, images, labels, rule, folder, prefix, *, fixed=None):
         record["issue"] = {"finding": finding, "observation": record["reason"],
                            "fix": result["fix"].strip(), "keep": keep.strip()}
     return record
+
+
+def compare_title_move(ai, plate, original, moved, selected, layout, rule, folder, seed, *, render):
+    """제목을 옮기면 이전에 제외한 판매 정보 배치도 새 제목과 조합해 비교합니다."""
+    pairs = {"base": (original, selected), "moved": (moved, selected)}
+    for name, boxes in layout["boxes"].items():
+        if name != layout["pick"]:
+            pairs[f"moved_{name}"] = (moved, (boxes, *render(plate, boxes)))
+    images = {}
+    for name, ((title, _), (_, support, _)) in pairs.items():
+        lettering = Image.alpha_composite(title, support)
+        images[name] = Image.alpha_composite(plate.convert("RGBA"), lettering).convert("RGB")
+    prompt = rule["moved_layout_prompt"] + "\n" + rule["layout_comparison_prompt"]
+    vote = compare_layouts(ai, images, selected[0], {**rule, "layout_comparison_prompt": prompt},
+                           folder, f"moved_s{seed}")
+    return pairs[vote["pick"]], vote
