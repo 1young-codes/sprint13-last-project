@@ -66,3 +66,49 @@ def test_recorder_compares_each_branch_with_its_own_previous_step():
     ratios = recorder.remove()
     assert ratios["cond"] == [1.0, 2.0]
     assert ratios["uncond"] == [1.0, 2.0]
+
+
+def test_calibration_then_cache_keeps_prompt_lengths_separate(monkeypatch):
+    from types import SimpleNamespace
+    from diffusers.hooks._helpers import TransformerBlockMetadata, TransformerBlockRegistry
+    from models.generative_ai.fast_image_generation import moss_image_model as moss
+
+    class Block(nn.Module):
+        def forward(self, x):
+            self.calls = getattr(self, "calls", 0) + 1
+            return x + 1
+
+    class Transformer(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.layers = nn.ModuleList([Block(), Block(), Block()])
+
+        def forward(self, x):
+            for layer in self.layers:
+                x = layer(x)
+            return x
+
+    class Pipeline:
+        transformer = Transformer()
+
+        def __call__(self, prompt_embeds, negative_prompt_embeds, num_inference_steps, **kwargs):
+            for _ in range(num_inference_steps):
+                for tokens in (prompt_embeds, negative_prompt_embeds):
+                    torch.testing.assert_close(self.transformer(tokens), tokens + 3)
+            return SimpleNamespace(images=[None])
+
+    monkeypatch.setattr(moss, "DEVICE", "cpu")
+    TransformerBlockRegistry.register(model_class=Block, metadata=TransformerBlockMetadata(
+        return_hidden_states_index=0, hidden_states_argument_name="x"))
+    model = moss.MossImageModel.__new__(moss.MossImageModel)
+    model.pipe = Pipeline()
+    model.calibration = []
+    args = (torch.zeros(5, 4), torch.ones(2, 4), 32, 32, 42, 30, 3.0)
+    model.generate(*args)
+    model.ratios = model.calibration[0]
+    model.calibration = None
+    middle = model.pipe.transformer.layers[1]
+    for _ in range(2):
+        middle.calls = 0
+        model.generate(*args)
+        assert 0 < middle.calls < 60
