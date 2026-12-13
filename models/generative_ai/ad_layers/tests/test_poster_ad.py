@@ -3317,3 +3317,65 @@ def test_failed_preview_only_reuses_verified_draft_for_the_same_photo_and_copy(t
     meta.write_text("{", encoding="utf-8")
     assert poster_ad.failed_preview(tmp_path, record) == last
     assert last.read_bytes() == b"new plate" and not (tmp_path / "ad.png").exists()
+
+
+@pytest.mark.parametrize("edge", ["top", "bottom", "left", "right"])
+def test_original_print_fades_into_one_edge_without_drawing_product_pixels(edge):
+    from models.generative_ai.ad_layers.poster_graphic import _print_field
+
+    source = Image.new("RGB", (80, 60), "#CC5522")
+    choice = {"edge": edge, "paper": "base", "center": [0.5, 0.5],
+              "clean": 0.2, "span": 0.3, "curve": 0.02, "slant": -0.04}
+    image = _print_field(source, (52, 37), {"base": "#221911"}, choice)
+    assert image.size == (52, 37)
+    pixels = np.asarray(image)
+    values = pixels[:, 24] if edge in ("top", "bottom") else pixels[12]
+    if edge in ("right", "bottom"):
+        values = values[::-1]
+    assert tuple(values[0]) == (34, 25, 17)
+    assert tuple(values[-1]) == source.getpixel((0, 0))
+    assert len(np.unique(values[:, 0])) > 2
+    assert (np.diff(values[:, 0].astype(int)) >= 0).all()
+
+
+@pytest.mark.parametrize("failure", [None, "no_design", "invalid", "lettering", "photo", "first_pass"])
+def test_original_print_is_only_a_replanned_photo_candidate(tmp_path, failure):
+    source = Image.new("RGB", (80, 60), "#CC5522")
+    wrong = Image.new("RGB", (60, 60), "#256659")
+    issue = {**READY, "finding": "photo", "fix": "Do not show a new item."}
+    concept = {"product_palette": {"base": "#221911"}, "planned_inks": ["#854236"],
+               "open_field": "old paper", "type_layout": "old caption"}
+    if failure != "first_pass":
+        concept["previous_layout"] = "prior plan"
+    plan = {"edge": "left", "paper": "base", "center": [0.5, 0.5],
+            "clean": 0.2, "span": 0.3, "curve": 0.02, "slant": -0.04,
+            "type_layout": "Fit the slope", "idea": "실제 사진 결을 따라 흐르는 글줄"}
+    if failure == "no_design":
+        plan = {}
+    if failure == "invalid":
+        plan["span"] = float("nan")
+    settings = load_settings()
+    model = FakeModel([wrong] * 3)
+    ai = FakeAI(*([{"lettering": []}, issue] * 3), plan,
+                {"lettering": ["extra"] if failure == "lettering" else []},
+                issue if failure == "photo" else READY)
+    photo, history = poster_ad.make_plate(model, ai, source, concept, wrong.size, settings, TEXTS,
+                                          folder=tmp_path)
+    assert len(model.seeds) == 3
+    if failure in ("invalid", "no_design", "first_pass"):
+        assert len(history) == 3 and history[-1]["review"] == issue
+        assert photo.tobytes() == wrong.tobytes()
+        assert ai.calls[-1][0] == ("plate_review" if failure == "first_pass" else "poster_detail_print")
+        return
+    assert history[-1]["repair"] == "print_original"
+    assert history[-1]["source"] == "original"
+    assert Image.open(tmp_path / history[-2]["candidate_file"]).tobytes() == wrong.tobytes()
+    assert photo.getpixel((59, 34)) == source.getpixel((0, 0))
+    assert concept["type_layout"] == plan["type_layout"] and "planned_inks" not in concept
+    if failure == "lettering":
+        assert "review" not in history[-1] and history[-1]["lettering"] == ["extra"]
+        return
+    assert ai.calls[-1][0] == "plate_review"
+    assert settings["poster"]["print_review"] in ai.requests[-1]
+    assert np.array_equal(ai.calls[-1][1][0], poster_ad.to_float(source))
+    assert history[-1]["review"]["finding"] == ("photo" if failure else "ready")

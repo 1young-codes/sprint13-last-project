@@ -79,6 +79,58 @@ def apply_layers(plate, subject, palette, layers):
     return scene if scene.tobytes() != plate.tobytes() else None
 
 
+def _print_field(photo, size, palette, plan):
+    """한쪽으로 이어지는 지면을 만듭니다. 원본에 없던 상품 부분을 그리지 않습니다."""
+    from PIL import ImageOps
+
+    edge, key = plan.get("edge"), plan.get("paper")
+    if edge not in ("left", "right", "top", "bottom") or not isinstance(key, str) or key not in palette:
+        raise ValueError("지면 방향이나 바탕색을 확인할 수 없습니다")
+    center = _numbers(plan.get("center"), 2, 0, 1)
+    clean, span = _numbers([plan.get("clean"), plan.get("span")], 2, 0, 1)
+    curve, slant = _numbers([plan.get("curve"), plan.get("slant")], 2, -1, 1)
+    if not span or clean + span > 1:
+        raise ValueError("색이 이어지는 공간이 없습니다")
+    w, h = size
+    y, x = np.ogrid[0:1:complex(h), 0:1:complex(w)]
+    vertical = edge in ("left", "right")
+    distance, t = (x, y) if vertical else (y, x)
+    if edge in ("right", "bottom"):
+        distance = 1 - distance
+    start = clean + 4 * t * (1 - t) * curve + slant * (t - 0.5)
+    # 무지 영역만 제외하고 원본을 맞추어 사진의 실제 화각을 최대한 남깁니다.
+    inset = round(max(0, float(start.min())) * (w if vertical else h))
+    left = inset if edge == "left" else 0
+    top = inset if edge == "top" else 0
+    rect = (left, top, w - inset if edge == "right" else w, h - inset if edge == "bottom" else h)
+    alpha = np.clip((distance - start) / span, 0, 1)
+    if not (alpha == 1).any() or inset >= (w if vertical else h):
+        raise ValueError("원본이 그대로 드러나는 부분이 없습니다")
+    alpha = alpha * alpha * (3 - 2 * alpha)
+    image = Image.new("RGB", size, palette[key])
+    crop = ImageOps.fit(photo, (rect[2] - left, rect[3] - top), Image.Resampling.LANCZOS,
+                        centering=tuple(center))
+    image.paste(crop, rect, Image.fromarray(np.uint8(np.rint(255 * alpha))).crop(rect))
+    return image
+
+
+def original_print(ai, photo, rejected, texts, palette, issue, rule):
+    """다시 찍어도 상품이 달라진 경우 원본을 그대로 살릴 수 있는 한 가지 방안을 받습니다."""
+    from ..photo_retouch.interpret import parse_json
+
+    data = {"texts": texts, "palette": palette, "issue": issue["observation"]}
+    prompt = rule["detail_print_prompt"] + json.dumps(data, ensure_ascii=False)
+    try:
+        plan = parse_json(ai.ask("poster_detail_print", [to_float(photo), to_float(rejected)], prompt,
+                                 model=rule["check_model"]))
+        if (not isinstance(plan, dict)
+                or not all(isinstance(plan.get(k), str) and plan[k].strip() for k in ("type_layout", "idea"))):
+            return None
+        return _print_field(photo, rejected.size, palette, plan), plan
+    except ValueError:
+        return None
+
+
 def propose(ai, plate, previous, subject, concept, rule):
     from ..photo_retouch.interpret import parse_json
     from .studio import phone_preview

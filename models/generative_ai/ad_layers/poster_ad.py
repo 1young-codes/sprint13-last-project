@@ -2614,6 +2614,30 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
                    "art_direction": rule["restore_subject_prompt"]}
         prompt = plate_request(revised, rule)
         repair = "photo"
+    # 재기획까지 마친 뒤에도 상품이 달라지면, 마지막으로 원본을 보존한 인쇄면을 검수합니다.
+    problem = attempts[-1].get("review", {})
+    palette = concept.get("product_palette")
+    if problem.get("finding") == "photo" and palette and concept.get("previous_layout"):
+        from .poster_graphic import original_print
+
+        draft = original_print(ai, photo, plate, texts, palette, problem, rule)
+        if draft:
+            scene, design = draft
+            surface = palette[design["paper"]]
+            concept.update(big_idea=design["idea"], type_layout=design["type_layout"],
+                           scene_layout=f"Original detail fading into {surface} on the {design['edge']}.",
+                           open_field=f"{surface} at the {design['edge']} edge.", art_direction=design["idea"])
+            concept.pop("planned_inks", None)
+            proof = {"source": "original", "repair": "print_original", "design": design,
+                     "prompt": rule["detail_print_prompt"], "lettering": read_lettering(ai, scene, rule)}
+            if proof["lettering"] == []:
+                check = {**rule, "plate_review_prompt": rule["plate_review_prompt"] + "\n" + rule["print_review"]}
+                proof["review"] = review_visual(ai, photo, scene, concept, texts, check, stage="plate")
+            if folder is not None:
+                entry["candidate_file"] = f"rejected_plate_s{entry['seed']}.png"
+                plate.save(folder / entry["candidate_file"])
+            attempts.append(proof)
+            plate = scene
     return plate, attempts
 
 
