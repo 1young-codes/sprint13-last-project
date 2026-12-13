@@ -2728,8 +2728,12 @@ def test_spread_compares_a_centered_title_with_the_actual_free_space(bottom):
     for (x1, y1, x2, y2), _ in choices.values():
         assert x2 - x1 > layer.getbbox()[2] - layer.getbbox()[0]
         assert x1 < 150 < x2 and (y1 + y2 > 300) == bottom
+    (name, moved, bounds, point), = spread_options(layer, blank, surface, info, opposite=True)
+    assert name == "across" and point is None and (bounds[1] + bounds[3] > 300) != bottom
+    assert not (surface & (np.asarray(moved.getchannel("A")) > 127)).any()
     covered = Image.new("RGBA", size, "red")
     assert not list(spread_options(layer, covered, surface, info))
+    assert not list(spread_options(layer, covered, surface, info, opposite=True))
 
 
 @pytest.mark.parametrize("align", ["left", "center", "right"])
@@ -2759,3 +2763,49 @@ def test_open_field_can_ease_a_tangent_without_changing_alignment_or_an_intended
     assert not fields(dict(info, contact_xyxy=[50, y, 70, y+4]))
     support.paste("black", (0, 0, *size))
     assert not fields(info)
+
+
+def test_across_uses_full_size_glyphs_and_rereads_before_changing_sides(tmp_path):
+    from models.generative_ai.ad_layers.poster_depth import choose_cover
+
+    plate = Image.new("RGB", (320, 320), "white")
+    mask = np.zeros((320, 320), dtype=bool)
+    mask[150:235, 75:287] = True
+    raw = Image.new("RGBA", (270, 45))
+    for x in range(0, 270, 45):
+        raw.paste("black", (x, 0, x+32, 45))
+        raw.paste((0, 0, 0, 0), (x + 9, 8, x + 13, 38))
+    title = Image.new("RGBA", plate.size)
+    title.alpha_composite(raw.resize((90, 15)), (28, 247))
+    placement = {"placed_xyxy": [28, 247, 118, 262], "inks": ["#552233"],
+                 "source_crop_xyxy": [0, 0, *raw.size]}
+    for reading, retry in (("가나다", None), ("가다라", None), ("가다라", "가다라"), ("가다라", "가나다")):
+        ai = FakeAI({"pick": "across", "reason": "아래에서 밀리던 제목을 큰 여백에 배치했다."},
+                    {"lettering": [reading]})
+        if retry:
+            ai.answers.append({"lettering": [retry]})
+        result, info, record = choose_cover(
+            ai, plate, title, Image.new("RGBA", plate.size), mask, placement, "가나다", load_settings()["poster"],
+            tmp_path, 0, poster_ad.read_lettering, poster_ad.squeeze, layered=False, raw_alpha=raw,
+            reread=poster_ad._reread_typeset if retry else None)
+        assert not ai.answers
+        if retry:
+            assert record["rereads"] == [{"stage": "cover", "first": [reading], "detail": [retry]}]
+        if (retry or reading) != "가나다":
+            assert result is title and record["pick"] == "base"
+            continue
+        assert record["pick"] == "across" and record["mode"] == "open"
+        x, y, right, bottom = info["placed_xyxy"]
+        assert bottom < 150 and not info["depth_behind_applied"]
+        assert ai.calls[-1][1][0].shape[0] > bottom - y
+        expected = raw.resize((right-x, bottom-y), Image.Resampling.LANCZOS).getchannel("A")
+        assert result.crop((x, y, right, bottom)).getchannel("A").tobytes() == expected.tobytes()
+        assert result.getpixel((x+3, y+6))[:3] == (85, 34, 51)
+
+    support = Image.new("RGBA", plate.size)
+    support.paste("black", (right - 2, y - 8, right + 4, y - 2))
+    ai = FakeAI({"pick": "across", "reason": "제목과 별개인 상품명"}, {"lettering": ["가나다"]})
+    _, info, _ = choose_cover(ai, plate, title, support, mask, placement, "가나다", load_settings()["poster"],
+                              tmp_path, 1, poster_ad.read_lettering, poster_ad.squeeze, layered=False, raw_alpha=raw)
+    left, top, right, bottom = info["placed_xyxy"]
+    assert ai.calls[-1][1][0].shape[:2] == (bottom - top, right - left)

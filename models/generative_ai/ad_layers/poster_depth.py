@@ -219,7 +219,7 @@ def _field_edge(plate, title, surface, radius):
     return surface | (tone > np.median(tone[behind]))
 
 
-def spread_options(title, support, subject, placement, plate=None):
+def spread_options(title, support, subject, placement, plate=None, *, opposite=False, source=None):
     """상품 윤곽과 주변 여백에 맞춰 제목을 키우거나 간격을 벌린 후보를 만듭니다."""
     from scipy.ndimage import distance_transform_edt
 
@@ -238,10 +238,11 @@ def spread_options(title, support, subject, placement, plate=None):
         return
     width, height = title.size
     left = x2 < cx
-    above = y1 + y2 < 2 * cy
+    above = (y1 + y2 < 2 * cy) != opposite
     radius = _stroke_radius(ink)
     outer = min(x1, width - x2) if centered else (x1 if left else width - x2)
-    margin = max(radius, min(outer, crop.height // 2))
+    margin = max(radius, min(outer, (width * crop.height // crop.width if opposite else crop.height) // 2))
+    sample_ink = source if source is not None and source.width > crop.width else crop
 
     def anchor(w):
         if centered:
@@ -257,7 +258,8 @@ def spread_options(title, support, subject, placement, plate=None):
     columns = lettering.any(axis=0)
     limits = front.argmax(axis=0)
     valid = front.any(axis=0)
-    for name, spacing in (("spread", 3), ("weave", -1)):
+    treatments = (("across", 3),) if opposite else (("spread", 3), ("weave", -1))
+    for name, spacing in treatments:
         for w in range(width - margin * 2, crop.width, -radius):
             scale = w / crop.width
             h = round(crop.height * scale)
@@ -272,7 +274,7 @@ def spread_options(title, support, subject, placement, plate=None):
             gap = limits[x:x+w] - lower[sample] * scale
             if gap[shared].min() - pad < margin:
                 continue
-            form = crop.resize((w, h), Image.Resampling.LANCZOS)
+            form = sample_ink.resize((w, h), Image.Resampling.LANCZOS)
             mark = np.asarray(form.getchannel("A")) > 127
             bound = _contact_offset(mark if above else mark[::-1], front, x)
             if bound is None:
@@ -329,7 +331,7 @@ def spread_options(title, support, subject, placement, plate=None):
         if room[ys, xs].min() < spacing * scale:
             continue
         layer = Image.new("RGBA", title.size)
-        layer.alpha_composite(crop.resize((w, h), Image.Resampling.LANCZOS), (x, y))
+        layer.alpha_composite(sample_ink.resize((w, h), Image.Resampling.LANCZOS), (x, y))
         yield "field", layer, (x, y, x+w, y+h), None
         break
 
@@ -342,7 +344,7 @@ def _proof(image, contact, line_height):
 
 
 def choose_cover(ai, plate, title, support, subject, placement, headline, rule, folder: Path, seed,
-                 read_lettering, squeeze, *, layered=True):
+                 read_lettering, squeeze, *, layered=True, raw_alpha=None, reread=None):
     """가림 없는 원안과 실물 크기 비교. 합성 후 무힌트 판독이 틀리면 원안을 유지합니다."""
     from ..photo_retouch.interpret import parse_json
     from .studio import phone_preview
@@ -352,7 +354,15 @@ def choose_cover(ai, plate, title, support, subject, placement, headline, rule, 
         return Image.alpha_composite(plate.convert("RGBA"), text).convert("RGB")
 
     options = list(cover_options(title, subject, placement)) if layered else []
-    options.extend(spread_options(title, support, subject, placement, plate))
+    # 작은 단색 제목을 키울 때는 축소본을 다시 확대하지 않고 판독한 원본 획을 씁니다.
+    source = None
+    inks = placement.get("inks") or []
+    if raw_alpha is not None and len(inks) == 1 and placement.get("source_crop_xyxy"):
+        alpha = raw_alpha.getchannel("A").crop(placement["source_crop_xyxy"])
+        source = Image.new("RGBA", alpha.size, inks[0])
+        source.putalpha(alpha)
+    options.extend(spread_options(title, support, subject, placement, plate, source=source))
+    options.extend(spread_options(title, support, subject, placement, opposite=True, source=source))
     if not options:
         return title, placement, {"pick": "base", "reason": "제목과 상품이 만나는 위치가 없음"}
     choices = {"base": compose(title)}
@@ -381,13 +391,22 @@ def choose_cover(ai, plate, title, support, subject, placement, headline, rule, 
         if verdict.get("pick") != label:
             continue
         # 실제로 상품이 앞을 가린 합성본을 읽습니다. 원래 제목 정보는 판독자에게 주지 않습니다.
-        seen = read_lettering(ai, choices[label].crop(rect), rule)
+        # 가리지 않은 글자는 첫·끝 획까지 읽히도록 주위 배경도 남깁니다.
+        margin = 0 if contact else max(1, (rect[3] - rect[1]) // 4)
+        if margin and _proof(support, rect, margin).getbbox():
+            margin = 0
+        sample = _proof(choices[label], rect, margin)
+        seen = read_lettering(ai, sample, rule)
         record.update(proposed=label, lettering=seen)
+        if reread and not contact and seen and squeeze("".join(seen)) != squeeze(headline):
+            seen = reread(ai, choices[label], layer, [headline], rule, seen, record, "cover")
+            if seen:
+                record["lettering"] = seen
         if not seen or squeeze("".join(seen)) != squeeze(headline):
             record["discarded"] = "가림 뒤 제목 판독 불일치"
             break
         record["pick"] = label
-        record["mode"] = {"swash": "flourish", "spread": "open", "field": "open"}.get(label, "lettering")
+        record["mode"] = {"swash": "flourish", "spread": "open", "field": "open", "across": "open"}.get(label, "lettering")
         result = {**placement, "depth_behind_applied": record["mode"] == "lettering",
                   "graphic_behind_applied": label == "swash", "placed_xyxy": list(rect),
                   "before_cover_xyxy": prior, "contact_xyxy": list(contact) if contact else None}

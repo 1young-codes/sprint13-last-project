@@ -3378,7 +3378,9 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
 
             placed_headline, placement_info, entry["cover"] = choose_cover(
                 ai, plate, placed_headline, support_layer, plate_subject_mask, placement_info,
-                texts[0], rule, folder, used_seed, read_lettering, squeeze, layered=depth_behind_subject)
+                texts[0], rule, folder, used_seed, read_lettering, squeeze, layered=depth_behind_subject,
+                raw_alpha=None if split_polarity else raw_alpha,
+                reread=_reread_typeset if repair_font and comparison.get("pick") != "mixed" else None)
             if entry["cover"]["pick"] != "base":
                 pxy = placement_info["placed_xyxy"]
                 last_placement = entry["placement_1to1"] = placement_info
