@@ -2291,7 +2291,9 @@ def _review_art(ai, photo, poster, rule):
         data = parse_json(ai.ask("poster_art", previews, rule["art_review_prompt"], model=rule["check_model"]))
     except ValueError:
         data = {}
-    if (isinstance(data, dict) and data.get("finding") in ("ready", "ground", "composition", "headline", "copy", "hold", *SUPPORT_REPAIRS)
+    if (isinstance(data, dict)
+            and data.get("finding") in ("ready", "ground", "composition", "headline", "copy", "hold",
+                                        *HEADLINE_EDGES, *SUPPORT_REPAIRS)
             and isinstance(data.get("observation"), str) and data["observation"].strip()):
         issue = data["finding"] != "ready"
         if not issue or (isinstance(data.get("fix"), str) and data["fix"].strip()):

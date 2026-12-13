@@ -1965,7 +1965,8 @@ def test_mixed_lettering_is_only_retained_after_visible_comparison(tmp_path, cho
     assert all((tmp_path / name).exists() for name in result["files"].values())
 
 
-@pytest.mark.parametrize("finding", ["ready", "ground", "composition", "headline", "copy", "support", "product", "price", "hold", "other"])
+@pytest.mark.parametrize("finding", ["ready", "ground", "composition", "headline", "copy", "support", "product", "price",
+                                     "light_edge", "dark_edge", "hold", "other"])
 def test_independent_art_review_sees_only_the_real_source_and_final_preview(finding):
     result = {"finding": finding, "observation": "기존 바닥의 일부가 새 바탕에 남는다."}
     if finding != "ready":
@@ -2177,7 +2178,7 @@ def _composition_vote(number, usable=True):
 @pytest.mark.parametrize("approval,route", [
     (True, "reframe"), (False, "reframe"), (True, "edge"), (True, "contour"), (False, "contour"), (True, "sales_first"),
     (True, "spacing"), (False, "spacing"), (True, "graphic"),
-    (True, "source"), (False, "source"),
+    (True, "source"), (False, "source"), (True, "art_edge"),
     (True, "arrangement"), (False, "arrangement"), (False, "unreadable"),
     (True, "retain"), (False, "retain"), (False, "incomplete"), (False, "primary"), (False, "copy"),
 ])
@@ -2273,7 +2274,11 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
         monkeypatch.setattr(poster_contour, "_comparison_order", list)
         subject[:125] = False
         issue.update(finding="light_edge" if route == "edge" else "composition", fix="Follow the silhouette")
-        if route == "edge":
+        if route == "art_edge":
+            issue.update(finding="dark_edge", fix="Move the last character off the shadow.")
+            responses[:0] = [READY, READY]
+            route = "contour"
+        elif route == "edge":
             route = "contour"
         elif route in ("contour", "primary", "arrangement", "unreadable"):
             responses.insert(1, READY)
