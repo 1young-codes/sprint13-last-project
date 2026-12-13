@@ -1500,8 +1500,9 @@ def _balance_ink(plate, layer, info):
 
 
 def _choose_price(ai, plate, boxes, palette, rule):
-    """같은 가격의 서체와 바탕을 실제 판매 정보 옆에서 비교합니다."""
+    """제목까지 인쇄한 전체 화면과 판매 정보 확대본에서 숫자의 무게와 판독성을 비교합니다."""
     from ..photo_retouch.interpret import parse_json
+    from .studio import phone_preview
 
     price = next((b for b in boxes if b["role"] == "price"), None)
     if not price:
@@ -1514,6 +1515,16 @@ def _choose_price(ai, plate, boxes, palette, rule):
     other = price.get("alternate_font")
     if isinstance(other, str) and other in GUIDE_FONTS and other != price.get("font"):
         options["figures"] = {**price, "font": other}
+    product = next((b for b in boxes if b["role"] == "product"), None)
+    if product and isinstance(product.get("font"), str) and product["font"] in GUIDE_FONTS:
+        x1, y1, x2, y2 = map(float, price["box"])
+        _, a, _, b = map(float, product["box"])
+        line = (b - a) / len(product.get("product_lines") or [product["text"]])
+        h = min(y2 - y1, line)
+        option = {**price, "font": product["font"], "box": [x1, y1, x2, y1 + h],
+                  "unit_style": "aligned", "badge": "none"}
+        if h > 0 and option != price:
+            options["paired"] = _ink_support(plate, [option], palette)[0]
     if len(options) == 1:
         return boxes
     previews = []
@@ -1525,8 +1536,14 @@ def _choose_price(ai, plate, boxes, palette, rule):
         x1, y1, x2, y2 = bounds
         pad = round(plate.height * 0.03)
         preview = Image.alpha_composite(plate.convert("RGBA"), label).convert("RGB")
-        previews.append(preview.crop((max(x1-pad, 0), max(y1-pad, 0),
-                                      min(x2+pad, plate.width), min(y2+pad, plate.height))))
+        thumb = phone_preview([preview])
+        detail = preview.crop((max(x1 - pad, 0), max(y1 - pad, 0),
+                               min(x2 + pad, plate.width), min(y2 + pad, plate.height)))
+        detail.thumbnail((thumb.width, thumb.height), Image.Resampling.LANCZOS)
+        proof = Image.new("RGB", (thumb.width, thumb.height + 8 + detail.height), "#222222")
+        proof.paste(thumb)
+        proof.paste(detail, ((thumb.width - detail.width)//2, thumb.height + 8))
+        previews.append(proof)
     prompt = rule["price_colour_prompt"] + ", ".join(options)
     try:
         decision = parse_json(ai.ask("poster_price_colour", [to_float(im) for im in previews],
@@ -3154,7 +3171,6 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
     repair_font = None
 
     source_plate, source_mask = plate, plate_subject_mask
-    price_options = {}
 
     def reink(scene, layer, inks):
         return _moved_ink(layer, scene, inks, palette, headline_boxes, concept.get("baseline"))
@@ -3162,15 +3178,16 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
     def draw_support(items, *, preserve=()):
         updated = _ink_support(plate, items, palette)
         items = [old if old["role"] in preserve else new for old, new in zip(items, updated)]
-        if palette and "price" not in preserve:
-            price = next((b for b in items if b["role"] == "price"), None)
-            if price:
-                key = json.dumps(items, sort_keys=True)
-                if key not in price_options:
-                    price_options[key] = _choose_price(ai, plate, items, palette, rule)
-                items = price_options[key]
-        layer, masks = render_guide_layer(plate, items)
-        return items, layer, masks
+        return items, *render_guide_layer(plate, items)
+
+    def finish_price(items, layer, masks):
+        if not palette:
+            return items, layer, masks
+        fixed = Image.alpha_composite(plate.convert("RGBA"), placed_headline).convert("RGB")
+        selected = _choose_price(ai, fixed, items, palette, rule)
+        if selected is items:
+            return items, layer, masks
+        return selected, *render_guide_layer(plate, selected)
 
     title_shifts = []
 
@@ -3252,7 +3269,6 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 repair_font = (DISPLAY_FONTS.get(axes.get("type_voice"), "pretendard_bold")
                                if not repair_font else "noto_sans_kr")
         plate, plate_subject_mask = source_plate, source_mask
-        price_options.clear()
         used_seed = base_seed + attempt
         title_shifts.clear()
         comparison = {}
@@ -3446,8 +3462,8 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 ai, plate, placed_headline, initial, support_boxes, concept, texts, rule, folder, used_seed,
                 plan=plan_guide_boxes, draw=draw_support)
             entry["layout_comparison"] = comparison
-            if comparison["pick"] != "base":
-                adj_support_boxes, support_layer, support_masks = selected
+            adj_support_boxes, support_layer, support_masks = finish_price(*selected)
+            if comparison["pick"] != "base" or adj_support_boxes is not selected[0]:
                 last_overlap_unresolved = _has_support_overlap(adj_support_boxes, placement_info.get("placed_xyxy"), size)
                 last_subject_nudge = []
                 text_layer = Image.alpha_composite(placed_headline, support_layer)
@@ -3633,7 +3649,8 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                     break
                 plate, placed_headline, placement_info, adj_support_boxes, support_layer, support_masks = revised
                 headline_plate = plate
-                price_options.clear()
+                adj_support_boxes, support_layer, support_masks = finish_price(
+                    adj_support_boxes, support_layer, support_masks)
                 pxy = placement_info["placed_xyxy"]
                 last_placement = entry["placement_1to1"] = placement_info
                 entry["placed_w_ratio"] = round((pxy[2] - pxy[0]) / size[0], 4)
@@ -3661,7 +3678,8 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                         revised, preserve = _revise_support(
                             ai, plate, placed_headline, adj_support_boxes, concept, texts, rule, request, final,
                             prior=prior)
-                        return draw_support(revised, preserve=preserve)
+                        drawn = draw_support(revised, preserve=preserve)
+                        return drawn if "price" in preserve else finish_price(*drawn)
 
                     updated, layer, masks = option(review)
                     if (prior and review["finding"] != "support"
@@ -3687,11 +3705,10 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                         framed = propose_frame(ai, headline_plate, placed_headline, plate_subject_mask,
                                                placement_info, adj_support_boxes, support_masks, targets,
                                                concept, texts, rule, final, plan=plan_guide_boxes)
-                    price_options.clear()
                     if framed is not None:
                         plate, placed_headline, plate_subject_mask, placement_info, frame, proposed = framed
                         entry["reframe"] = frame
-                        updated, layer, masks = draw_support(proposed)
+                        updated, layer, masks = finish_price(*draw_support(proposed))
                         before, suffix = "before_reframe", suffix + "_reframed"
                     else:
                         adjusted, entry["spacing"] = choose_spacing(

@@ -3107,3 +3107,22 @@ def test_open_title_spares_the_steep_side_of_the_product_and_rereads_the_new_ink
     assert record["pick"] == name and np.all(np.asarray(result)[stroke, :3] == (255, 243, 238))
     preview = Image.open(tmp_path / record["files"][name])
     assert preview.tobytes() == Image.alpha_composite(plate.convert("RGBA"), result).convert("RGB").tobytes()
+
+
+def test_price_proof_retains_the_fixed_title_and_checks_name_and_amount_together():
+    fixed = Image.new("RGB", (360, 360), "#551A20")
+    fixed.paste("#FED231", (135, 47, 190, 83))
+    name = {"role": "product", "text": "매트 루즈", "product_lines": ["매트", "루즈"],
+            "color": "#FCF1EF", "box": [0.45, 0.55, 0.95, 0.7], "font": "pretendard_bold"}
+    price = {"role": "price", "text": "32,000원", "box": [0.45, 0.7, 0.95, 0.81],
+             "color": "#FCF1EF", "font": "black_han_sans", "badge": "none"}
+    ai = FakeAI({"pick": "paired", "reason": "제목에 맞춘 숫자 무게"})
+    palette = {"ink": "#551A20", "paper": "#FCF1EF"}
+    original, chosen = poster_ad._choose_price(ai, fixed, [name, price], palette, load_settings()["poster"])
+    assert original is name and chosen["text"] == price["text"]
+    assert chosen["font"] == name["font"] and price["font"] == "black_han_sans"
+    assert chosen["box"] == pytest.approx([0.45, 0.7, 0.95, 0.775])
+    assert len(ai.calls[0][1]) == 3
+    for proof in ai.calls[0][1]:
+        assert proof.shape[0] > proof.shape[1]
+        assert np.allclose(proof[60, 150], poster_ad.to_float(fixed)[60, 150])

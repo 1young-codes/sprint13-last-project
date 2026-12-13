@@ -417,13 +417,17 @@ directions for that exact input. For photo, describe only what the source reveal
 In keep retain a successful angle or placement only when consistent with that source crop. For retouch, locate the
 defect and say what surface should continue there. Mention only visible things in the finished
 photograph. No references to image numbers, the discarded attempt, a design plan or copy."""
-price_colour_prompt = """Compare these prints of the same Korean offer. Read each price digit, separator and 원 as drawn.
-Check the comma's descending tail, open counters and equal spacing in the actual prints. A dot can be
-read as a decimal point. If the figures lose definition on reduction, choose the better-drawn type,
-even if it differs from the product name. Consider the neighbouring name's visual weight and style.
-Use a paper tag only when it resolves a real background problem without shrinking or obscuring type.
-Preserve the original if alternatives introduce new problems or have no clear benefit.
-Return JSON {"pick":"one key from the list","reason":"specific evidence in Korean"}. Images in order: """
+price_colour_prompt = """Each image shows a complete Korean ad at phone size, then detail of the offer below the divider.
+The price is set differently in each. First study each whole ad. Compare the order in which the
+subject, headline and amount catch your eye and the character of their typography. Choose the price
+that completes the intended gesture and visual hierarchy. Strong prices suit price-led campaigns.
+If there is no such promotion, question numbers that look like an unrelated sale notice, that compete
+with the headline or overwhelm the merchandise. Check any smaller option is truly legible, including
+the unit, without referring to the detail. On the detail verify the thousands comma has a tail,
+and the spacing, numerals, name and unit read unambiguously. Use a paper tag only to solve a real
+problem in this image. Prefer the original when tied. Return only JSON {"pick":"one key from the
+list","reason":"compare the strongest alternatives and their price readings in Korean"}.
+Image order: """
 sales_prompt = """Inspect the product name and price as a Korean art director. First two images are
 the current poster and a surface lighting alternative at actual phone size. Each subsequent group of
 three crops shows one local background before lettering, then the SAME area in the current poster
