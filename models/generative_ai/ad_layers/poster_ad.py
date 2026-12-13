@@ -205,6 +205,29 @@ def plan_poster_copy(ai, photo, fields, idea, rule):
     headline = " ".join(required_text(answer, "headline", "문구 교정").split())
     if len(headline) > MAX_HEADLINE_LENGTH:
         raise ValueError("교정한 문구의 길이가 제한을 넘었습니다")
+    variants = answer.get("alternatives")
+    options = [headline]
+    for candidate in variants if isinstance(variants, list) else ():
+        if isinstance(candidate, str):
+            candidate = " ".join(candidate.split())
+            if 0 < len(candidate) <= MAX_HEADLINE_LENGTH and candidate not in options:
+                options.append(candidate)
+    if len(options) > 1:
+        # 선택자에게는 각 초안의 출처나 생성자가 주장한 장점을 넘기지 않습니다.
+        random.Random(_photo_digest(photo)).shuffle(options)
+        choice = {k: data[k] for k in ("product", "owner_idea", "facts")}
+        choice["options"] = {i: line for i, line in enumerate(options, 1)}
+        prompt = rule["copy_selection_prompt"] + json.dumps(choice, ensure_ascii=False)
+        verdict = parse_json(ai.ask("poster_copy_choice", [to_float(photo)], prompt, model=rule["check_model"]))
+        pick = verdict.get("pick")
+        if type(pick) is not int or not 0 <= pick <= len(options):
+            raise ValueError("문구 비교에서 후보 번호를 확인할 수 없습니다")
+        headline = options[pick - 1] if pick else " ".join(required_text(verdict, "corrected", "문구 비교").split())
+        if len(headline) > MAX_HEADLINE_LENGTH:
+            raise ValueError("다시 교정한 문구의 길이가 제한을 넘었습니다")
+        answer = {"reason": required_text(verdict, "reason", "문구 비교"),
+                  "message": required_text(verdict, "message", "문구 비교")}
+        brief["copy_choice"] = {"options": options, "pick": pick, **answer}
     if headline != brief["headline"]:
         brief["copy_revision"] = {"original": brief["headline"], "reason": required_text(answer, "reason", "문구 교정")}
         brief["headline"] = headline

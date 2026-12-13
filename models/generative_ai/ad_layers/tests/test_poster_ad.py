@@ -2157,3 +2157,32 @@ def test_reframe_reenters_full_review_and_saves_reproducible_layers(tmp_path, mo
     background = Image.open(tmp_path / "plate.png").convert("RGBA")
     recovered = Image.alpha_composite(background, Image.open(tmp_path / "text_layer.png")).convert("RGB")
     assert recovered.tobytes() == candidate.tobytes()
+
+
+def test_copy_choice_is_blind_to_source_and_chooses_only_offered_headlines(monkeypatch):
+    from models.generative_ai.ad_layers import creative_brief
+
+    draft = {"headline": "색을 나열한 초안", "message": "기획 의도", "evidence": "모델 추측"}
+    monkeypatch.setattr(creative_brief, "plan_copy", lambda *args: dict(draft))
+    revision = {"headline": "크림 속의 딸기", "reason": "편집자의 사견",
+                "alternatives": ["한 층씩, 빨갛게", "  한 층씩, 빨갛게 ", "글" * 25, None, ""]}
+    decision = {"pick": 2, "message": "케이크 단면을 중심으로", "reason": "층에 시선이 간다",
+                "corrected": "임의의 수정"}
+    ai = FakeAI(revision, decision)
+    photo = Image.new("RGB", (20, 20))
+    data = FIELDS | {"notes": "입력 사실"}
+    result = poster_ad.plan_poster_copy(ai, photo, data, "단면을 강조", load_settings()["poster"])
+    assert len(ai.calls) == 2 and ai.calls[1][0] == "poster_copy_choice"
+    assert len(ai.calls[1][1]) == 1
+    assert all(word not in ai.requests[1] for word in (*draft.values(), revision["reason"]))
+    assert "입력 사실" in ai.requests[1] and "단면을 강조" in ai.requests[1]
+    options = result["copy_choice"]["options"]
+    assert len(options) == 2 and set(options) == {"한 층씩, 빨갛게", revision["headline"]}
+    assert result["headline"] == options[1] and result["message"] == decision["message"]
+    assert result["copy_revision"]["reason"] == decision["reason"]
+    corrected = FakeAI(revision, {**decision, "pick": 0, "corrected": "고친  문장"})
+    assert poster_ad.plan_poster_copy(corrected, photo, data, "", load_settings()["poster"])["headline"] == "고친 문장"
+    for invalid in (True, 3, "1", None):
+        with pytest.raises(ValueError, match="후보 번호"):
+            poster_ad.plan_poster_copy(FakeAI(revision, dict(decision, pick=invalid)), photo, data,
+                                       "", load_settings()["poster"])
