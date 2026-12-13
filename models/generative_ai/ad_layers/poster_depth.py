@@ -28,6 +28,35 @@ def _contact_offset(ink, surface, left):
     return int((top - bottom).min())
 
 
+def share_margin(title, surface, placement, edge):
+    """분리된 글줄을 바깥 여백 쪽으로 옮기는 대안을 만듭니다. 의도한 겹침은 유지합니다."""
+    if any(placement.get(k) for k in ("depth_behind_applied", "graphic_behind_applied", "contact_xyxy")):
+        return None
+    ink = np.asarray(title.getchannel("A")) > 127
+    horizontal = edge in ("left", "right")
+    reverse = edge in ("left", "top")
+    if horizontal:
+        ink, surface = ink.T, surface.T
+    if reverse:
+        ink, surface = ink[::-1], surface[::-1]
+    if not ink.any() or not surface.any():
+        return None
+    start = int(ink.any(axis=1).argmax())
+    contact = _contact_offset(ink, surface, 0)
+    if contact is None or contact <= 0:
+        return None
+    shift = (start - contact) // 2
+    if shift <= 0:
+        return None
+    distance = shift if reverse else -shift
+    offset = (distance, 0) if horizontal else (0, distance)
+    moved = Image.new("RGBA", title.size)
+    moved.paste(title, offset)
+    if not moved.getbbox() or moved.crop(moved.getbbox()).size != title.crop(title.getbbox()).size:
+        return None
+    return moved, {**placement, "placed_xyxy": list(moved.getbbox()), "margin_offset": list(offset)}
+
+
 def _fit_gap(ink, surface, x, y, radius):
     """가까운 글자 사이의 빈 곳을 찾아 사진의 돌출부가 자연스럽게 드나들 여지를 줍니다."""
     width = surface.shape[1]

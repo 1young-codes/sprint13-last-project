@@ -2841,6 +2841,7 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         artifacts.extend(attempt.get("raw_files", []))
         artifacts.extend(attempt.get("cover", {}).get("files", {}).values())
         artifacts.extend(attempt.get("contour", {}).get("files", {}).values())
+        artifacts.extend(attempt.get("spacing", {}).get("files", {}).values())
         for key in ("before_graphic", "graphic"):
             if attempt.get(key, {}).get("candidate_file"):
                 artifacts.append(attempt[key]["candidate_file"])
@@ -3300,8 +3301,8 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
         headline_plate = plate
         repairs = {"product": 0, "price": 0}
         # 한 항목의 시도가 끝나도 뒤늦게 발견된 다른 항목은 자체 수정 기회를 보장합니다.
-        # 기존 부분 조정을 소진하면 상품과 제목을 함께 재구성한 안을 한 번 더 검수합니다.
-        for revision in range(4 + 2 * len(repairs)):
+        # 부분 조정이 소진되면 촬영 여백 변경과 전체 조판 이동을 각각 한 번까지 비교합니다.
+        for revision in range(5 + 2 * len(repairs)):
             cand_name = f"candidate_s{used_seed}{suffix}.png"
             surface_record = None
             if palette and plate_subject_mask is not None:
@@ -3500,32 +3501,45 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                                 updated, layer, masks = joint
                     recompose = layer.tobytes() == support_layer.tobytes()
                 if recompose:
-                    if not palette or plate_subject_mask is None or "reframe" in entry:
+                    if not palette or plate_subject_mask is None or "spacing" in entry:
                         break
-                    from .poster_reframe import propose_frame
+                    from .poster_reframe import choose_spacing, propose_frame
 
-                    framed = propose_frame(ai, headline_plate, placed_headline, plate_subject_mask,
-                                           placement_info, adj_support_boxes, support_masks, targets,
-                                           concept, texts, rule, final, plan=plan_guide_boxes)
-                    if framed is None:
-                        break
-                    plate, placed_headline, plate_subject_mask, placement_info, frame, proposed = framed
-                    entry["reframe"] = frame
-                    headline_plate = plate
+                    framed = None
+                    if "reframe" not in entry:
+                        framed = propose_frame(ai, headline_plate, placed_headline, plate_subject_mask,
+                                               placement_info, adj_support_boxes, support_masks, targets,
+                                               concept, texts, rule, final, plan=plan_guide_boxes)
                     price_options.clear()
-                    updated, layer, masks = draw_support(proposed)
+                    if framed is not None:
+                        plate, placed_headline, plate_subject_mask, placement_info, frame, proposed = framed
+                        entry["reframe"] = frame
+                        updated, layer, masks = draw_support(proposed)
+                        before, suffix = "before_reframe", suffix + "_reframed"
+                    else:
+                        adjusted, entry["spacing"] = choose_spacing(
+                            ai, headline_plate, placed_headline, plate_subject_mask, placement_info, adj_support_boxes,
+                            support_masks, targets, palette, rule, final, folder, used_seed,
+                            render=render_guide_layer, ink=_ink_support)
+                        if adjusted is None:
+                            break
+                        (plate, placed_headline, plate_subject_mask, placement_info, adjustment,
+                         updated, layer, masks) = adjusted
+                        entry["spacing"]["adjustment"] = adjustment
+                        before, suffix = "before_spacing", suffix + "_spaced"
+                    headline_plate = plate
                     pxy = placement_info["placed_xyxy"]
                     last_placement = entry["placement_1to1"] = placement_info
                     entry["placed_w_ratio"] = round((pxy[2] - pxy[0]) / size[0], 4)
                     entry["placed_h_ratio"] = round((pxy[3] - pxy[1]) / size[1], 4)
-                    issue = {"finding": "support", "scope": "reframe", "observation": review["observation"],
+                    issue = {"finding": "support", "scope": before.removeprefix("before_"),
+                             "observation": review["observation"],
                              "fix": "Change the framing and both labels to solve the repeated spacing issue. "
                                     "Preserve the original silhouette, title character and product impact."}
-                    before, suffix = "before_reframe", suffix + "_reframed"
                 else:
                     before, suffix = (("before_refinement", suffix + "_refined") if revision
                                       else ("before_support", "_support"))
-                    if "reframe" not in entry and "contour" not in entry:
+                    if not any(key in entry for key in ("reframe", "contour", "spacing")):
                         support_boxes = updated
                 adj_support_boxes, support_layer, support_masks = updated, layer, masks
                 last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)

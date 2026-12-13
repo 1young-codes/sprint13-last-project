@@ -2114,6 +2114,7 @@ def _composition_vote(number, usable=True):
 
 @pytest.mark.parametrize("approval,route", [
     (True, "reframe"), (False, "reframe"), (True, "contour"), (False, "contour"),
+    (True, "spacing"), (False, "spacing"),
     (True, "retain"), (False, "retain"), (False, "incomplete"), (False, "primary"),
 ])
 def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypatch, approval, route):
@@ -2151,7 +2152,14 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
     issue = {**READY, "finding": "price", "fix": "clear the edge"}
     final = READY if approval else {**READY, "finding": "ground", "fix": "correct the shadow"}
     responses = [issue, {"items": boxes}]
-    if route != "reframe":
+    if route == "spacing":
+        from models.generative_ai.ad_layers import poster_reframe
+
+        monkeypatch.setattr(poster_reframe, "propose_frame", lambda *a, **kw: None)
+        monkeypatch.setattr(poster_layout.random.Random, "shuffle", lambda self, order: None)
+        responses = [issue, {"pick": 2, "reason": "판매 문구의 간격이 좋다.", "finding": "ready",
+                             "product_reading": TEXTS[1], "price_reading": TEXTS[2]}]
+    elif route != "reframe":
         from models.generative_ai.ad_layers import poster_contour
 
         monkeypatch.setattr(poster_contour, "_comparison_order", list)
@@ -2166,7 +2174,7 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
             if route == "incomplete":
                 vote = {"pick": 1, "usable": True, "reason": "원안"}
             responses = [READY, READY, *responses, vote]
-    if route in ("reframe", "contour"):
+    if route in ("reframe", "contour", "spacing"):
         responses.extend([{"lettering": TEXTS}, READY, READY, final])
     ai = FakeAI({"lettering": []}, READY, {"items": boxes}, {"lettering": TEXTS[:1]},
                 {"lettering": TEXTS}, *responses)
@@ -2190,7 +2198,11 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
         "poster_lettering", "poster_review", "poster_phone", "poster_art"]
     assert last[f"before_{route}"]["candidate_file"] == "candidate_s0.png"
     assert last["review"]["finding"] == final["finding"]
-    if route == "reframe":
+    if route == "spacing":
+        assert '"scope": "spacing"' in ai.requests[-3]
+        assert last["spacing"]["verified_reading"]
+        assert last["spacing"]["pick"] == "balanced"
+    elif route == "reframe":
         assert '"scope": "reframe"' in ai.requests[-3]
         assert last["reframe"]["edge"] == "bottom"
         assert Image.open(tmp_path / "subject_mask.png").getbbox() == tuple(last["reframe"]["new_bounds"])

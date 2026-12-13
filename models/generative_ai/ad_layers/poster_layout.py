@@ -55,28 +55,41 @@ def choose_layout(ai, plate, title, initial, planned, concept, texts, rule, fold
         add("planned", planned)
     other = _alternative(ai, fixed.convert("RGB"), current, initial[0], concept, texts, rule, plan)
     add("alternative", other)
-    record = {"pick": "base", "files": {}, "boxes": {}}
-    if len(candidates) == 1:
-        record["reason"] = "추가 조판이 원안과 같거나 판매 정보가 누락되어 원안 검수"
-        return initial, record
+    images = {key: Image.alpha_composite(fixed, layer).convert("RGB")
+              for key, (_, layer, _) in candidates.items()}
+    record = compare_layouts(ai, images, initial[0], rule, folder, f"layout_s{seed}")
+    record["boxes"] = {key: item[0] for key, item in candidates.items()}
+    return candidates[record["pick"]], record
 
-    order = list(candidates)
-    random.Random(hashlib.sha256(current.tobytes()).digest()).shuffle(order)
+
+def compare_layouts(ai, images, labels, rule, folder, prefix):
+    """완성본을 같은 크기와 무작위 순서로 제시하고, 정답을 주지 않은 판매 문구 판독을 기록합니다."""
+    record = {"pick": "base", "files": {}}
+    if len(images) == 1:
+        record["reason"] = "비교 가능한 조판이 없어 원안 검수"
+        return record
+    order = list(images)
+    random.Random(hashlib.sha256(images["base"].tobytes()).digest()).shuffle(order)
     previews = []
     record["order"] = order
     for key in order:
-        boxes, layer, _ = candidates[key]
-        preview = phone_preview([Image.alpha_composite(fixed, layer).convert("RGB")])
-        path = folder / f"layout_s{seed}_{key}.png"
+        preview = phone_preview([images[key]])
+        path = folder / f"{prefix}_{key}.png"
         preview.save(path)
         previews.append(preview)
         record["files"][key] = path.name
-        record["boxes"][key] = boxes
     result = _read_choice(ai, previews, rule)
     if not result:
         record["reason"] = "조판 비교 응답이 불명확해 원안 검수"
-        return initial, record
-    record.update(pick=order[result["pick"] - 1], reason=result["reason"].strip())
+        return record
+    chosen = order[result["pick"] - 1]
+    readings = {role: result.get(f"{role}_reading") for role in ("product", "price")}
+    wanted = {item["role"]: item["text"] for item in labels}
+    verified = readings.keys() == wanted.keys() and all(
+        isinstance(v, str) and v.strip() and "".join(v.split()) == "".join(wanted[k].split())
+        for k, v in readings.items())
+    record.update(pick=chosen, preferred=chosen, reason=result["reason"].strip(), finding=result.get("finding"),
+                  reading=readings, verified_reading=verified)
     finding = result.get("finding")
     if (finding in ("price", "product", "support", "headline", "ground", "hold")
             and isinstance(result.get("fix"), str) and result["fix"].strip()):
@@ -86,4 +99,4 @@ def choose_layout(ai, plate, title, initial, planned, concept, texts, rule, fold
             keep = "Preserve the merchandise, exact copy and unaffected design elements."
         record["issue"] = {"finding": finding, "observation": record["reason"],
                            "fix": result["fix"].strip(), "keep": keep.strip()}
-    return candidates[record["pick"]], record
+    return record
