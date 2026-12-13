@@ -1,0 +1,245 @@
+# Wikimedia Commons 무보정 아이폰 스냅샷 수집·필터링 설정 (CLIP 시각 검증 포함)
+# 목표: MOSS-Image-SFT 범용 실사 스냅샷 LoRA/LoKr 학습용 600장 확보 (태그 오분류·잡사진 차단)
+
+target_count = 600
+max_per_author = 6
+max_long_side = 1600
+save_format = "jpg"          # "jpg" (quality=95, subsampling=0) 또는 "png"
+jpeg_quality = 95
+request_delay_sec = 0.25
+download_workers = 3
+download_max_mb = 18.0
+
+# Wikimedia 검색 시 핵심 제외어 (너무 많으면 CirrusSearch 재현율이 급감하므로 4개만 유지, 나머지는 로컬 EXIF·CLIP이 차단)
+search_exclusions = "-train -railway -car -bus"
+
+# Wikimedia Commons 공식 아이폰 EXIF 카테고리 (iPhone 11 ~ 17 Pro Max + SE 2/3세대)
+iphone_categories = [
+    "Taken_with_iPhone_17_Pro",
+    "Taken_with_iPhone_17_Pro_Max",
+    "Taken_with_iPhone_17",
+    "Taken_with_iPhone_16_Pro",
+    "Taken_with_iPhone_16_Pro_Max",
+    "Taken_with_iPhone_16_Plus",
+    "Taken_with_iPhone_16",
+    "Taken_with_iPhone_15_Pro",
+    "Taken_with_iPhone_15_Pro_Max",
+    "Taken_with_iPhone_15_Plus",
+    "Taken_with_iPhone_15",
+    "Taken_with_iPhone_14_Pro",
+    "Taken_with_iPhone_14_Pro_Max",
+    "Taken_with_iPhone_14_Plus",
+    "Taken_with_iPhone_14",
+    "Taken_with_iPhone_13_Pro",
+    "Taken_with_iPhone_13_Pro_Max",
+    "Taken_with_iPhone_13",
+    "Taken_with_iPhone_12_Pro",
+    "Taken_with_iPhone_12_Pro_Max",
+    "Taken_with_iPhone_12",
+    "Taken_with_iPhone_11_Pro",
+    "Taken_with_iPhone_11_Pro_Max",
+    "Taken_with_iPhone_11",
+    "Taken_with_iPhone_SE_(3rd_generation)",
+    "Taken_with_iPhone_SE_(2nd_generation)",
+]
+
+# 허용 라이선스 (소문자 부분 일치)
+allowed_licenses = [
+    "cc0",
+    "public domain",
+    "cc by 4.0",
+    "cc by 3.0",
+    "cc by 2.0",
+    "cc by-sa 4.0",
+    "cc by-sa 3.0",
+    "cc by-sa 2.0",
+]
+
+# 화면비 목표 비중 (합계 1.0 — 무보정 아이폰 기본 비율 4:3 / 3:4 반영)
+[orientations]
+landscape = 0.57             # width / height > 1.05
+portrait = 0.41              # width / height < 0.95
+square = 0.02                # 0.95 <= width / height <= 1.05
+
+# EXIF & 메타데이터 필터 기준
+[exif]
+require_apple_iphone = true
+min_iphone_generation = 11   # iPhone 11 이상 (12MP Smart HDR 세대)
+strict_ios_software = true   # 순수 iOS 버전(예: 17.5.1) 또는 빈 값만 허용
+reject_front_camera = true   # 전면 셀피 카메라 제외
+reject_portrait_mode = true  # 애플 EXIF CustomRendered 7·8(인물모드 인공 보케) 사전 차단
+min_focal_35mm = 18.0        # 극단적 초광각 왜곡 제외
+max_focal_35mm = 130.0       # 극단적 디지털 망원 뭉개짐 제외
+min_short_side = 1024
+min_aspect_ratio = 0.55
+max_aspect_ratio = 1.85
+
+# 파일명/설명 차단 키워드 (단어 경계 \b 정규식으로 매칭)
+blocked_keywords = [
+    "screenshot", "screen shot", "scanned", "scan", "document", "receipt",
+    "invoice", "diagram", "chart", "bar graph", "line graph", "map of", "floorplan", "blueprint",
+    "plaque", "memorial", "grave", "gravestone", "tombstone", "cemetery",
+    "statue", "monument", "sculpture", "painting", "fresco", "mural", "mosaic",
+    "icon", "logo", "emblem", "coat of arms", "flag of", "postage stamp", "postage",
+    "coin", "banknote", "currency", "book cover", "newspaper", "magazine cover",
+    "poster", "flyer", "brochure", "qr code", "barcode", "signboard", "road sign",
+    "street sign", "traffic sign", "license plate", "number plate", "timetable",
+    "schedule", "info board", "information board", "notice", "collage", "panorama",
+    "selfie", "portrait mode", "bokeh", "timelapse", "360",
+    "stained glass", "church", "cathedral", "chapel", "altar",
+    "museum", "gallery", "exhibit", "exhibition", "artwork", "manuscript",
+    "locomotive", "railway", "railroad", "train", "tram", "subway car", "emu", "tcms",
+    "aircraft", "airplane", "helicopter", "airport", "bus stop", "parking lot",
+    "insect", "caterpillar", "butterfly", "beetle", "spider", "larva", "moth",
+    "herbarium", "specimen", "fossil", "skeleton",
+]
+
+# 광학·화질 필터 기준 (MOSS 학습 면적 1024^2 정규화 이미지에서 측정)
+[optical]
+eval_area_side = 1024
+min_lap_var = 90.0
+max_lap_var = 6500.0
+min_hf_all = 3.8
+min_hf_center = 3.5
+min_hf_bg = 2.6
+max_bokeh_ratio = 2.6
+min_border_std = 14.0
+max_white_border_ratio = 0.45
+max_black_border_ratio = 0.25
+min_mean_luma = 32.0
+max_mean_luma = 232.0
+min_contrast = 28.0
+dhash_max_distance = 6
+
+# CLIP 기반 시각 분류·잡사진 차단 게이트 (모든 이미지를 실제 내용 기준으로 검증·재분류)
+[vision]
+enabled = true
+model_id = "openai/clip-vit-base-patch16"
+min_domain_score = 0.42      # 최상위 도메인 확률 하한
+max_junk_total = 0.30        # 잡사진(차량·열차·화면·옛사진·표지판·곤충) 합산 확률 상한
+
+[vision.domain_prompts]
+food = [
+    "a close-up photograph of food, a cooked dish, noodles, soup, bread, cake, or meal on a plate or bowl",
+    "a real photograph of coffee, tea, a drink in a cup or glass, or fresh fruit and vegetables",
+]
+store_interior = [
+    "an indoor photograph inside a cafe, bakery, restaurant dining room, shop, grocery store, or retail counter with shelves",
+    "an indoor photograph of a kitchen counter, coffee bar, pastry display case, or indoor market stall",
+]
+everyday_products = [
+    "a real photograph of an everyday object, bottle, mug, ceramic bowl, book, bag, shoes, clothing, candle, lamp, watch, or household item",
+    "a close-up snapshot of physical goods, tools, kitchenware, furniture, plants in pots, textiles, or merchandise on a table or shelf",
+]
+people_hands = [
+    "a candid real-life photograph of people, a chef, barista, shop staff, vendor, or friends in an everyday setting",
+    "a real photograph showing human hands cooking, making coffee, holding food, or working",
+]
+street_outdoor = [
+    "an outdoor photograph of a city street, alleyway, shopfront facade, town neighborhood, or park walkway",
+    "an outdoor daytime photograph of buildings, trees, garden, harbor, or coastal village",
+]
+lighting_materials = [
+    "a photograph of a night street, illuminated evening cafe window, neon lights, or warm indoor evening atmosphere",
+    "a photograph highlighting sunlight shadows, glass or metal reflections, wet rainy pavement, or wood and stone textures",
+]
+
+[vision.junk_prompts]
+junk_vehicle = [
+    "a photograph focused on a parked car, SUV, van, truck, bus, train, locomotive, subway car, or airplane",
+]
+junk_screen = [
+    "a photograph of a glowing digital LCD screen, monitor, computer dashboard, control panel, or smartphone screenshot",
+]
+junk_art_vintage = [
+    "a photograph of an old vintage sepia historical photo, a framed painting, stained glass artwork, statue, or museum exhibit",
+]
+junk_sign_doc = [
+    "a close-up photograph of a text sign, informational plaque, poster, printed document, map, or menu board",
+]
+junk_bug_macro = [
+    "a macro close-up photograph of an insect, bug, caterpillar, spider, or botanical seed pod specimen",
+]
+
+# 6개 도메인 비율 및 고정밀 단일어 OR 검색 쿼리 (CLIP 시각 검증 + 동적 라우팅으로 오분류 차단)
+[domains.food]
+weight = 0.22
+queries = [
+    'deepcategory:"Noodles"',
+    'deepcategory:"Beverages"',
+    'deepcategory:"Bread"',
+    'deepcategory:"Desserts"',
+    'deepcategory:"Coffee"',
+    'deepcategory:"Cakes"',
+    'deepcategory:"Salads"',
+    'deepcategory:"Seafood"',
+    'deepcategory:"Soup"',
+    'deepcategory:"Restaurants"',
+    '(food OR meal OR dish OR dinner OR lunch OR breakfast)',
+    '(ramen OR noodles OR soup OR stew OR curry OR pho)',
+    '(bread OR bakery OR pastry OR cake OR croissant OR dessert)',
+    '(coffee OR latte OR espresso OR tea OR matcha OR drink)',
+    '(sushi OR sashimi OR seafood OR fish OR grilled OR steak)',
+]
+
+[domains.store_interior]
+weight = 0.16
+queries = [
+    'deepcategory:"Cafés"',
+    'deepcategory:"Restaurants"',
+    '(cafe OR coffeehouse OR bakery OR patisserie OR bistro)',
+    '(restaurant OR diner OR eatery OR bar OR pub OR lounge)',
+    '(shop OR store OR boutique OR bookstore OR florist)',
+    '(supermarket OR grocery OR market OR stall OR shelves)',
+    '(interior OR counter OR kitchen OR dining OR hall)',
+]
+
+[domains.everyday_products]
+weight = 0.14
+queries = [
+    'deepcategory:"Tableware"',
+    'deepcategory:"Bottles"',
+    'deepcategory:"Glassware"',
+    'deepcategory:"Pottery"',
+    'deepcategory:"Ceramics"',
+    'deepcategory:"Bags"',
+    'deepcategory:"Shoes"',
+    'deepcategory:"Books"',
+    'deepcategory:"Clothing"',
+    'deepcategory:"Furniture"',
+    'deepcategory:"Toys"',
+    '(mug OR cup OR teacup OR bowl OR plate OR ceramic OR pottery)',
+    '(bottle OR wine OR beer OR jar OR glass OR perfume OR soap)',
+    '(candle OR lamp OR towel OR cloth OR fabric OR cushion OR rug)',
+    '(bag OR leather OR wallet OR shoes OR sneakers OR jacket OR hat)',
+]
+
+[domains.people_hands]
+weight = 0.16
+queries = [
+    '(people OR person OR crowd OR shoppers OR customers)',
+    '(chef OR cook OR cooking OR baker OR barista OR waiter)',
+    '(hands OR holding OR working OR making OR pouring)',
+    '(vendor OR seller OR market OR dining OR friends)',
+    '(walking OR pedestrian OR tourist OR family OR portrait)',
+    '(artisan OR craft OR workshop OR studio OR staff)',
+]
+
+[domains.street_outdoor]
+weight = 0.17
+queries = [
+    '(street OR alley OR sidewalk OR pedestrian OR downtown)',
+    '(storefront OR facade OR buildings OR neighborhood OR plaza)',
+    '(park OR garden OR trees OR walkway OR flowers)',
+    '(harbor OR waterfront OR beach OR river OR bridge)',
+]
+
+[domains.lighting_materials]
+weight = 0.15
+queries = [
+    '(night OR evening OR dusk OR twilight OR sunset)',
+    '(neon OR lights OR lantern OR lamp OR glow OR illuminated)',
+    '(window OR sunlight OR shadow OR morning OR reflection)',
+    '(rain OR wet OR puddle OR droplets OR mirror OR glass)',
+    '(wood OR brick OR stone OR steel OR metal OR texture)',
+]
