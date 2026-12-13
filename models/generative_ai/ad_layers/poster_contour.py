@@ -275,18 +275,35 @@ def choose_contour(ai, plate, title, subject, placement, concept, texts, rule, p
         previews[name] = preview
     order = _comparison_order(previews)
     record["order"] = order
-    try:
-        result = parse_json(ai.ask("poster_contour", [to_float(previews[name]) for name in order],
-                                   rule["contour_compare_prompt"], model=rule["check_model"]))
-    except ValueError:
-        result = None
-    if (not isinstance(result, dict) or type(result.get("pick")) is not int
-            or not 1 <= result["pick"] <= len(order) or type(result.get("usable")) is not bool
-            or not all(isinstance(result.get(k), str) and result[k].strip()
-                       for k in ("reason", "relationship", "concern"))):
+
+    def compare(step, names, prompt, *, tie=False):
+        try:
+            result = parse_json(ai.ask(step, [to_float(previews[name]) for name in names],
+                                       prompt, model=rule["check_model"]))
+        except ValueError:
+            return None
+        if (not isinstance(result, dict) or type(result.get("pick")) is not int
+                or not (0 if tie else 1) <= result["pick"] <= len(names)
+                or type(result.get("usable")) is not bool
+                or not all(isinstance(result.get(k), str) and result[k].strip()
+                           for k in ("reason", "relationship", "concern"))):
+            return None
+        return {k: result[k] for k in ("pick", "usable", "relationship", "concern", "reason")}
+
+    result = compare("poster_contour", order, rule["contour_compare_prompt"])
+    if not result:
         record["reason"] = "시안 비교 근거가 불명확함"
         return None, record
     preferred = order[result["pick"] - 1]
+    # 같은 글줄과 판매 정보를 둔 채, 맞닿는 부분의 여백을 분리해서 비교합니다.
+    pair = [name for name in order if name in ("follow", "cross")]
+    if not result["usable"] and preferred in pair and len(pair) == 2:
+        prompt = rule["contour_contact_prompt"].replace("{concern}", result["concern"])
+        check = compare("poster_contact", pair, prompt, tie=True)
+        record["contact_check"] = {"first": result, "order": pair, "decision": check}
+        if check and check["pick"] and check["usable"]:
+            preferred = pair[check["pick"] - 1]
+            result = check
     record.update(preferred=preferred, usable=result["usable"], relationship=result["relationship"],
                   concern=result["concern"], reason=result["reason"])
     for name, scene, layer, info in options:

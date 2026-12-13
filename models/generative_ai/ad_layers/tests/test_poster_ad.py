@@ -3165,3 +3165,27 @@ def test_review_detail_shows_both_ends_and_neighbour_even_when_all_ink_is_dark()
     assert detail.getpixel((149, 109)) == (0, 128, 0)
     assert detail.getpixel((37, 175)) == (255, 0, 0)
     assert poster_ad._reading_detail(plate, final, Image.new("RGBA", plate.size)) is final
+
+
+@pytest.mark.parametrize("pick, usable, chosen", [(2, True, "follow"), (2, False, "cross"),
+                                                    (0, True, "cross"), (True, True, "cross")])
+def test_contact_recheck_compares_only_matching_labels_and_retains_ties(tmp_path, monkeypatch, pick, usable, chosen):
+    from models.generative_ai.ad_layers import poster_contour
+
+    plate, title, subject, placement = _contour_inputs()
+    concept = {"product_palette": poster_ad._product_palette(plate, subject)}
+    previous = Image.alpha_composite(plate.convert("RGBA"), title).convert("RGB")
+    monkeypatch.setattr(poster_contour, "_comparison_order", lambda _: ["sweep", "cross", "base", "follow"])
+    votes = [dict(_composition_vote(2, False), concern="받침이 가깝다."), _composition_vote(pick, usable)]
+    ai = FakeAI(*votes, {"lettering": TEXTS[:1]})
+    result, record = poster_contour.choose_contour(
+        ai, plate, title, subject, placement, concept, TEXTS, load_settings()["poster"], previous,
+        READY, tmp_path, 7, plan=lambda *a, **k: [{"role": "product"}, {"role": "price"}],
+        draw=lambda b: (b, Image.new("RGBA", plate.size), []), read=poster_ad.read_lettering,
+        normalize=poster_ad.squeeze)
+    assert result and record["pick"] == chosen
+    assert record["contact_check"]["order"] == ["cross", "follow"]
+    assert record["contact_check"]["first"] == votes[0]
+    assert ai.calls[1][0] == "poster_contact" and len(ai.calls[1][1]) == 2
+    assert "받침이 가깝다." in ai.requests[1]
+    assert record["usable"] == (chosen == "follow") and not ai.answers

@@ -3655,6 +3655,8 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 entry["placed_h_ratio"] = round((pxy[3] - pxy[1]) / size[1], 4)
                 last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)
                 last_subject_nudge = []
+                if entry["contour"].get("usable") is False:
+                    issue = {**review, "open_question": entry["contour"]["concern"]}
                 before, suffix = "before_contour", suffix + "_contour"
             elif revision and review["finding"] not in SUPPORT_REPAIRS:
                 break
