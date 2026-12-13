@@ -654,7 +654,10 @@ First check the real product against the name. Set source_conflict for a clearly
 or a complete pack whose visible count contradicts the offer. Ignore partial displays, props and
 unverifiable provenance. Still provide all concepts.
 
-Start with one specific visible feature that makes this offer recognisable. Think in silhouettes.
+Read the actual Korean headline aloud. Choose the shortest intact phrase in it that carries
+the specific appeal, as if only that phrase could be read at a distance. The loudest phrase
+could lead, interrupt or finish the line. A short generic ending has no automatic priority.
+Now look for one real feature in this product that can make that phrase memorable. Think in silhouettes.
 Sketch two different ways to put the headline, the real product and the offer together in the square.
 Choose the stronger relationship for this photo and these actual word lengths. Give the most important
 word real space. A long low wordmark, a tall side lockup or an overlap in depth may suit the subject
@@ -673,15 +676,17 @@ English phrases, one instruction per field, no campaign slogans or extra text. E
 - name: short working name
 - layout_slot, set_slot, style_slot: integers from the options above
 - style: object with type_voice, color_strategy, support_treatment by exact name, each distinct across concepts
-- big_idea: which real edge or feature leads to which word and where the product name and price belong
+- focal_phrase: exact Korean substring that carries the appeal
+- big_idea: one visible relationship between this phrase and a real feature, and where the offer belongs
 - scene_layout: viewpoint, position and scale of the complete product with essential supports.
   Keep materials, colour and lighting in the other fields
 - open_field: shape, position and extent of the quiet area only. Omit its colour and intended use
 - backdrop: material and colour derived from the product
 - art_direction: a single gesture in printed pigment or light, its path, scale and point of occlusion by the subject
 - accents: direction and quality of light
-- headline_lines: one or two natural Korean lines. Retain the complete headline and punctuation exactly
-- emphasis_line: 1-based index of the line with the selling point
+- headline_lines: one or two natural Korean lines with the focal phrase kept together.
+  Keep the complete original headline and punctuation in order. Never strand a weak ending
+- emphasis_line: 1-based index of the line containing that phrase. Give that line the stronger role
 - baseline: one of arch, bowl, rise, fall or straight following the chosen gesture
 - letterform: a drawing instruction for solid Korean letter shapes inspired by the selected detail.
   Specify stroke contrast, joins, terminals and rhythm. Keep jamo distinct. Omit ink colours and objects

@@ -2569,12 +2569,18 @@ def test_compare_original_and_emphasized_title_keeps_artwork_if_uncertain(tmp_pa
     assert Image.open(tmp_path / result["files"]["typeset"]).tobytes() == second.tobytes()
 
 
-@pytest.mark.parametrize("lines", [CONCEPT["headline_lines"], TEXTS[:1]])
-def test_first_design_compares_both_titles_and_rechecks_the_selected_pixels(tmp_path, monkeypatch, lines):
+@pytest.mark.parametrize("lines,phrase,emphasis", [
+    (CONCEPT["headline_lines"], None, 2),
+    (CONCEPT["headline_lines"], "커피", 1),
+    (CONCEPT["headline_lines"], "원고에 없는 말", 2),
+    (TEXTS[:1], "딸기", None),
+])
+def test_first_design_compares_both_titles_and_rechecks_the_selected_pixels(
+        tmp_path, monkeypatch, lines, phrase, emphasis):
     photo = Image.new("RGB", (384, 384), "#552132")
     masks = iter([np.ones((384, 384), dtype=bool), None])
     monkeypatch.setattr(poster_ad, "_compute_subject_mask", lambda *args: next(masks))
-    concept = dict(CONCEPT, headline_lines=lines, emphasis_line=2, baseline="arch",
+    concept = dict(CONCEPT, headline_lines=lines, emphasis_line=2, focal_phrase=phrase, baseline="arch",
                    creative_axes={"type_voice": "plump_rounded_pop"})
     original = Image.new("RGB", photo.size, "white")
     ImageDraw.Draw(original).rectangle((44, 111, 340, 244), fill="black")
@@ -2589,7 +2595,9 @@ def test_first_design_compares_both_titles_and_rechecks_the_selected_pixels(tmp_
     assert len(model.seeds) == 2 and meta["headline_render_mode"] == "typeset_design"
     assert meta["headline_input"] == "blank" and model.images[1].getextrema() == ((255, 255),) * 3
     assert "\n".join(f'"{line}"' for line in lines) in model.prompts[1]
-    assert ("line 2" in model.prompts[1]) == (len(lines) == 2)
+    assert json.dumps(lines, ensure_ascii=False) in ai.requests[3]
+    for index in (1, 2):
+        assert (f"Make line {index}" in model.prompts[1]) == (emphasis == index)
     assert "supplied image" not in model.prompts[1] and "champagne" not in model.prompts[1]
     assert Image.open(tmp_path / "guide.png").getextrema()[0][0] == 0
     saved = chosen["lettering_options"]["files"]

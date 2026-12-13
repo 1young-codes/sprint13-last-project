@@ -624,6 +624,8 @@ def _fallback_boxes(concept: dict, texts: list[str]) -> list[dict]:
 
 def _typography_summary(concept: dict) -> str:
     parts = [f"{k}: {concept[k]}" for k in ("headline_style", "product_style", "price_style", "lettering", "art_direction") if concept.get(k)]
+    if concept.get("headline_lines"):
+        parts.append("Preferred line breaks: " + json.dumps(concept["headline_lines"], ensure_ascii=False))
     if concept.get("product_palette"):
         parts.append(f"Use only these product inks for all type, accents and tags: {concept['product_palette']}")
     if concept.get("open_field"):
@@ -3048,6 +3050,12 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
 
     axes = concept.get("creative_axes") if isinstance(concept.get("creative_axes"), dict) else {}
     focus = concept.get("emphasis_line")
+    # 실제 사진 위에서 줄을 다시 나눴다면 강조할 구절이 옮겨 간 줄을 키웁니다.
+    phrase = concept.get("focal_phrase")
+    if isinstance(phrase, str) and squeeze(phrase):
+        matches = [i for i, box in enumerate(headline_boxes, 1) if squeeze(phrase) in squeeze(box["text"])]
+        if len(matches) == 1:
+            focus = matches[0]
     group_specs = []
     for grp_black, grp_boxes in polarity_groups:
         # 원본과 생성본의 글자 구조를 대조할 수 있게 밑그림에는 장식을 넣지 않습니다.
