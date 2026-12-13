@@ -177,6 +177,118 @@ def cover_options(title, subject, placement):
         yield "swash", flourish[0], (x1, y1, x2, y2), flourish[1]
 
 
+def _field_edge(plate, title, surface, radius):
+    """피사체 마스크에 잡히지 않는 받침과 소품을 포함한 바탕의 경계도 조판 기준으로 제안합니다."""
+    pixels = np.asarray(plate.convert("RGB").filter(ImageFilter.GaussianBlur(radius)), dtype=np.float32)
+    behind = (np.asarray(title.getchannel("A")) > 127) & ~surface
+    if not behind.any():
+        return surface
+    reference = np.median(pixels[behind], axis=0)
+    distance = np.linalg.norm(pixels - reference, axis=2)
+    values = Image.fromarray(np.uint8(np.rint(distance / np.sqrt(3))))
+    tone = np.asarray(values.quantize(colors=2).convert("L"))
+    return surface | (tone > np.median(tone[behind]))
+
+
+def spread_options(title, support, subject, placement, plate=None):
+    """옆으로 밀린 제목을 열린 모서리에서 상품 뒤까지 펼쳐 봅니다. 원안은 항상 비교합니다."""
+    from scipy.ndimage import distance_transform_edt
+
+    if subject is None or not placement.get("placed_xyxy"):
+        return
+    mask = Image.fromarray(np.asarray(subject, dtype=bool)).resize(title.size, Image.Resampling.NEAREST)
+    surface = np.asarray(mask)
+    if not surface.any():
+        return
+    x1, y1, x2, y2 = placement["placed_xyxy"]
+    cy, cx = (float(axis.mean()) for axis in np.nonzero(surface))
+    if x1 <= cx <= x2:
+        return
+    crop = title.crop((x1, y1, x2, y2))
+    ink = np.asarray(crop.getchannel("A")) > 127
+    if not ink.any():
+        return
+    width, height = title.size
+    left = x2 < cx
+    above = y1 + y2 < 2 * cy
+    radius = _stroke_radius(ink)
+    margin = max(radius, min(x1 if left else width - x2, crop.height // 2))
+    front = surface if above else surface[::-1]
+    lettering = ink if above else ink[::-1]
+    occupied = np.asarray(support.getchannel("A")) > 0
+    clearance = distance_transform_edt(~occupied) if occupied.any() else None
+    # 실제 활자 아랫선과 피사체 윗선을 비교해 확대 가능한 폭을 먼저 탐색합니다.
+    lower = crop.height - 1 - lettering[::-1].argmax(axis=0)
+    columns = lettering.any(axis=0)
+    limits = front.argmax(axis=0)
+    valid = front.any(axis=0)
+    for name, spacing in (("spread", 3), ("weave", -1)):
+        for w in range(width - margin * 2, crop.width, -radius):
+            scale = w / crop.width
+            h = round(crop.height * scale)
+            if h + margin > height:
+                continue
+            x = margin if left else width - margin - w
+            sample = ((np.arange(w) + 0.5) / scale).astype(int)
+            shared = valid[x:x+w] & columns[sample]
+            if not shared.any():
+                continue
+            pad = round(radius * scale * spacing)
+            gap = limits[x:x+w] - lower[sample] * scale
+            if gap[shared].min() - pad < margin:
+                continue
+            form = crop.resize((w, h), Image.Resampling.LANCZOS)
+            mark = np.asarray(form.getchannel("A")) > 127
+            bound = _contact_offset(mark if above else mark[::-1], front, x)
+            if bound is None:
+                continue
+            offset = bound - pad
+            y = offset if above else height - offset - h
+            if min(y, height - y - h) < margin:
+                continue
+            # 확대안은 기존 판매 정보와 주 획 하나가 들어갈 간격을 두고 그립니다.
+            if clearance is not None and np.any(clearance[y:y+h, x:x+w][mark] < 2 * radius * scale):
+                continue
+            hit = mark & surface[y:y+h, x:x+w]
+            if (name == "weave") != bool(hit.any()):
+                continue
+            contact = None
+            if hit.any():
+                a, b, c, d = Image.fromarray(hit).getbbox()
+                contact = (x+a, y+b, x+c, y+d)
+                alpha = mask.crop((x, y, x+w, y+h)).convert("L").filter(ImageFilter.GaussianBlur(0.6))
+                form.putalpha(ImageChops.multiply(form.getchannel("A"), ImageChops.invert(alpha)))
+            layer = Image.new("RGBA", title.size)
+            layer.alpha_composite(form, (x, y))
+            yield name, layer, (x, y, x+w, y+h), contact
+            break
+
+    if plate is None:
+        return
+    # 용기나 받침이 마스크 밖에 있으면 제목 뒤의 바탕을 기준으로 원래 행 위치에서도 키워 봅니다.
+    edge = _field_edge(plate, title, surface, radius)
+    room = distance_transform_edt(~edge)
+    if clearance is not None:
+        np.minimum(room, clearance, out=room)
+    spacing = np.sqrt(radius * crop.height)
+    iy, ix = np.nonzero(ink)
+    for w in range(width - 2 * margin, crop.width, -radius):
+        scale = w / crop.width
+        h = round(crop.height * scale)
+        if h > height - 2 * margin:
+            continue
+        x = margin if left else width - margin - w
+        y = max(margin, min(height - margin - h, (y1 + y2 - h) // 2))
+        ys = y + ((iy + 0.5) * h / crop.height).astype(int)
+        xs = x + ((ix + 0.5) * scale).astype(int)
+        if room[ys, xs].min() < spacing * scale:
+            continue
+        layer = Image.new("RGBA", title.size)
+        layer.alpha_composite(crop.resize((w, h), Image.Resampling.LANCZOS), (x, y))
+        yield "field", layer, (x, y, x+w, y+h), None
+        break
+
+
 def _proof(image, contact, line_height):
     left, top, right, bottom = contact
     box = (max(0, left-line_height), max(0, top-line_height),
@@ -185,7 +297,7 @@ def _proof(image, contact, line_height):
 
 
 def choose_cover(ai, plate, title, support, subject, placement, headline, rule, folder: Path, seed,
-                 read_lettering, squeeze):
+                 read_lettering, squeeze, *, layered=True):
     """가림 없는 원안과 실물 크기 비교. 합성 후 무힌트 판독이 틀리면 원안을 유지합니다."""
     from ..photo_retouch.interpret import parse_json
     from .studio import phone_preview
@@ -194,14 +306,15 @@ def choose_cover(ai, plate, title, support, subject, placement, headline, rule, 
         text = Image.alpha_composite(layer, support)
         return Image.alpha_composite(plate.convert("RGBA"), text).convert("RGB")
 
-    options = list(cover_options(title, subject, placement))
+    options = list(cover_options(title, subject, placement)) if layered else []
+    options.extend(spread_options(title, support, subject, placement, plate))
     if not options:
         return title, placement, {"pick": "base", "reason": "제목과 상품이 만나는 위치가 없음"}
     choices = {"base": compose(title)}
     proofs = []
     for label, layer, rect, contact in options:
         choices[label] = compose(layer)
-        proofs.append(_proof(choices[label], contact, rect[3] - rect[1]))
+        proofs.append(_proof(choices[label], contact or rect, rect[3] - rect[1]))
     record = {"pick": "base", "files": {}}
     for label, poster in choices.items():
         name = f"cover_s{seed}_{label}.png"
@@ -228,9 +341,12 @@ def choose_cover(ai, plate, title, support, subject, placement, headline, rule, 
             record["discarded"] = "가림 뒤 제목 판독 불일치"
             break
         record["pick"] = label
-        record["mode"] = "flourish" if label == "swash" else "lettering"
-        result = {**placement, "depth_behind_applied": label != "swash",
+        record["mode"] = {"swash": "flourish", "spread": "open", "field": "open"}.get(label, "lettering")
+        prior = placement["placed_xyxy"]
+        result = {**placement, "depth_behind_applied": record["mode"] == "lettering",
                   "graphic_behind_applied": label == "swash", "placed_xyxy": list(rect),
-                  "before_cover_xyxy": placement["placed_xyxy"], "contact_xyxy": list(contact)}
+                  "before_cover_xyxy": prior, "contact_xyxy": list(contact) if contact else None}
+        if result.get("scale"):
+            result["scale"] *= (rect[2] - rect[0]) / (prior[2] - prior[0])
         return layer, result, record
     return title, placement, record

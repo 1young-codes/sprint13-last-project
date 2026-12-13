@@ -1267,6 +1267,36 @@ def _round_terminals(title):
     return Image.fromarray(np.maximum(gray, np.rint(result)).astype(np.uint8)).convert("RGB")
 
 
+def _baseline(value, subject, boxes):
+    """기획의 선택이 모호하면 제목 쪽에서 보이는 상품 가장자리의 흐름을 구합니다."""
+    allowed = ("arch", "bowl", "rise", "fall", "straight")
+    requested = value.strip().lower() if isinstance(value, str) else ""
+    if requested in allowed:
+        return requested
+    options = set(re.findall(r"\b(?:arch|bowl|rise|fall|straight)\b", requested))
+    if len(options) == 1:
+        return options.pop()
+    if subject is None or not boxes or not requested:
+        return "straight"
+    mask = np.asarray(subject, dtype=bool)
+    xs = np.flatnonzero(mask.any(axis=0))
+    if len(xs) < 2:
+        return "straight"
+    h, w = mask.shape
+    x, y = np.mean([[(b["box"][i] + b["box"][i+2]) / 2 for i in (0, 1)] for b in boxes], axis=0)
+    ys, cols = np.nonzero(mask)
+    above = y * h < ys.mean()
+    edge = mask.argmax(axis=0) if above else h - 1 - mask[::-1].argmax(axis=0)
+    # 비대칭으로 놓인 글줄은 가까운 쪽의 윤곽, 정중앙의 글줄은 윤곽 전체를 봅니다.
+    center = cols.mean()
+    if all(b["box"][2] * w < center for b in boxes) or all(b["box"][0] * w > center for b in boxes):
+        side = xs[xs < center] if x * w < center else xs[xs > center]
+        if len(side) > 1:
+            xs = side
+    slope = (xs - xs.mean()) @ (edge[xs] - edge[xs].mean())
+    return "rise" if slope < 0 else "fall" if slope > 0 else "straight"
+
+
 def _shape_wordmark(image, rhythm, *, shifts=None):
     """한글의 획 두께를 유지하면서 상품을 따라 제목의 기준선을 휩니다."""
     if rhythm not in ("arch", "bowl", "rise", "fall"):
@@ -2862,6 +2892,10 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
 
     headline_boxes, support_boxes = _ensure_headline_presence(raw_headline_boxes, support_boxes, plate_subject_mask)
     if palette:
+        baseline = _baseline(concept.get("baseline"), plate_subject_mask, headline_boxes)
+        if baseline != concept.get("baseline"):
+            concept["requested_baseline"] = concept.get("baseline")
+            concept["baseline"] = baseline
         # 자형 생성과 배색을 분리해 흰색이나 검정색 획의 내부가 바탕으로 지워지지 않게 합니다.
         inks = concept.get("planned_inks")
         headline_boxes = [{**b, "outline_color": None, "_bg_is_black": False,
@@ -3196,13 +3230,13 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                     rgba = np.asarray(placed_headline)
                     colours = rgba[rgba[:, :, 3] == 255, :3]
                     placement_info["inks"] = ["#%02X%02X%02X" % tuple(c) for c in np.unique(colours, axis=0)]
-        if depth_behind_subject and palette and plate_subject_mask is not None:
+        if palette and plate_subject_mask is not None:
             from .poster_depth import choose_cover
 
             placed_headline, placement_info, entry["cover"] = choose_cover(
                 ai, plate, placed_headline, support_layer, plate_subject_mask, placement_info,
-                texts[0], rule, folder, used_seed, read_lettering, squeeze)
-            if placement_info.get("depth_behind_applied") or placement_info.get("graphic_behind_applied"):
+                texts[0], rule, folder, used_seed, read_lettering, squeeze, layered=depth_behind_subject)
+            if entry["cover"]["pick"] != "base":
                 pxy = placement_info["placed_xyxy"]
                 last_placement = entry["placement_1to1"] = placement_info
                 entry["placed_w_ratio"] = round((pxy[2] - pxy[0]) / size[0], 4)

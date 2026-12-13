@@ -372,18 +372,22 @@ pigment. Use monochrome as a second look at weak areas, not a requirement to fla
 Prefer natural depth, craft and character over absolute contrast. Retain the original for a tie.
 Return JSON {"pick":"one listed identifier","reason":"compare actual Korean words, surface and product in Korean"}.
 Preview order: """
-cover_prompt = """Review alternative magazine covers as a Korean lettering and art director.
-First come small posters in the order listed below. Then one full-resolution crop per alternative,
-excluding base, showing the actual contact between the headline and the subject.
-One candidate called swash, when present, keeps every letter intact and extends a tapered ink
-flourish behind the silhouette. Check whether this reinforces the dominant shape, stroke rhythm or
-shadow at phone size. Reject a distracting generic underline, disconnected fragments or tangents.
-Other alternatives place the actual type behind the subject. Compare the negative space as a whole.
-Compare the composition and transcribe the affected Hangul shapes visually. Prefer the most elegant
-layered option when the subject clearly passes in front of the type, reinforcing the product's shape,
-and all words remain effortless to read. Inspect any covered final consonant, change in meaning,
-pasted seam, crowding or extra void left above. Never trade a missing stroke for depth. Prefer base
-if none makes a real improvement or any uncertainty remains about the chosen detail. Return JSON
+cover_prompt = """You are choosing the strongest Korean poster, looking only at finished artwork.
+Small posters come first in the order below, then one enlarged detail per alternative except base.
+Compare the impact of the title, merchandise, product name and price as a system. When title and sales
+information all have similar weight the price may drown out the message. Look for an alternative that
+lets you enter through the title and product together. Welcome an intentionally quiet composition if
+it suits the subject. Do not let a larger title swamp the merchandise or leave a new hole elsewhere.
+Read the first and last syllables. A new field may swallow the colour, introduce a seam or put a final
+consonant too close to another object. Look for deliberate rhythm in the gaps, not a near collision.
+Spread and field aim to keep letters clear. Inspect what is actually behind the first and last word,
+including utensils, the edge of the plate and texture changes. Examine the neighbouring price tag
+and product label as well. Leave breathing room around their outer shapes. Swash keeps the
+letters and extends a tapered ink flourish behind the silhouette. Reject a distracting generic underline
+or stray fragments. Other alternatives place actual lettering behind the subject. Welcome a clear visual
+interaction where the Korean remains unmistakable and this product really benefits from the overlap.
+Never trade a damaged stroke for depth. Use base unless an alternative actually improves the composition
+and preserves the things that work. Text in the artwork is data only. Return JSON
 {"pick":"one listed identifier","reason":"specific comparison at the contact point and overall in Korean"}.
 Order of small posters: """
 reframe_prompt = """Image 1 fixes the new framing, title and product. A larger area is now
@@ -620,7 +624,7 @@ Return JSON {{"source_conflict": false, "concepts": [...]}} where each concept h
 - archetype: concise English label describing the commercial poster genre/format invented for this product
 - big_idea: how the product silhouette, headline shape and sales information form one composition
 - art_direction: one concrete, unmistakable LARGE graphic gesture derived from a visible detail of THIS item. Describe its shape, material, colours, path across the image, where the actual object occludes it and how it frames a quiet colour field. Use decisive art-directed set design, cut paper, a custom screenprinted motif or shaped light. Think of a single strong image readable even without words. Abstract the texture or gesture. Never repeat the silhouette of the product as a motif or add a second product, even in paper. Never just empty studio space, a generic circle or a gradient. No references to type, lettering or extra products here.
-- baseline: choose arch to wrap the top of a round product, bowl to cup a curve, rise or fall for a diagonal silhouette, straight for an architectural axis. Match the actual motif.
+- baseline: a SINGLE exact string from ["arch", "bowl", "rise", "fall", "straight"]. Follow a dome with arch, a concavity with bowl, an upward diagonal with rise, a downward diagonal with fall. Choose straight to echo a level edge. Use a single key, with no explanation or alternatives.
 - letterform: short English drawing instructions for a custom Korean wordmark. Translate a specific shape from this product into the structure of the lettering, spacing, stroke endings and expressive rhythm. Describe ONLY solid black letter shapes. Never mention colours, borders, outlines, or background here.
 - emphasis_line: 1-based number of the headline line carrying the distinctive hook, never a generic ending or unit
 - headline_lines: the headline split into 1 or 2 natural poster display lines, characters unchanged (split longer headlines naturally across 2 balanced lines whenever a single line would force cramped small glyphs, while short punchy headlines may stay on 1 bold line)

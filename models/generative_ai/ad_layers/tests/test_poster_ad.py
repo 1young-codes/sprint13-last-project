@@ -2318,3 +2318,91 @@ def test_reframe_calls_real_label_planner_with_inks_and_no_stale_open_field():
     assert [row["text"] for row in result[-1]] == [TEXTS[2], TEXTS[1]]
     assert "an obsolete top margin" not in ai.requests[0]
     assert "#48321E" in ai.requests[0] and "bottom" in ai.requests[0] and len(ai.calls[0][1]) == 2
+
+def test_ambiguous_baseline_follows_the_end_of_the_silhouette_nearest_the_title():
+    subject = np.zeros((50, 80), dtype=bool)
+    x = np.arange(50)
+    subject[:, 15:65] = np.arange(50)[:, None] >= abs(x - 24)
+    left = [{"box": [0, 0, 0.3, 0.1]}]
+    right = [{"box": [0.6, 0, 1, 0.1]}]
+    assert poster_ad._baseline("rise or fall", subject, left) == "rise"
+    assert poster_ad._baseline("rise or fall", subject, right) == "fall"
+    assert poster_ad._baseline("arch", subject, left) == "arch"
+    assert poster_ad._baseline("  Straight ", subject, left) == "straight"
+    assert poster_ad._baseline("bowl to follow the rim", subject, right) == "bowl"
+    assert poster_ad._baseline("unsure", None, left) == "straight"
+    assert poster_ad._baseline(None, subject, right) == "straight"
+
+
+def _offset_ad(above=True, left=True):
+    size = (300, 240)
+    title = Image.new("RGBA", size)
+    draw = ImageDraw.Draw(title)
+    for x in [15, 39, 63, 87]:
+        draw.rectangle((x, 73, x+16, 94), fill="#552233")
+        draw.rectangle((x+4, 77, x+12, 90), fill=(0, 0, 0, 0))
+    mask = Image.new("1", size)
+    ImageDraw.Draw(mask).ellipse((124, 86, 280, 230), fill=1)
+    for flip in ([Image.Transpose.FLIP_LEFT_RIGHT] if not left else []) + (
+            [] if above else [Image.Transpose.FLIP_TOP_BOTTOM]):
+        mask, title = mask.transpose(flip), title.transpose(flip)
+    plate = Image.new("RGB", size, "#F5ECE7")
+    plate.paste("#3D1B18", mask=mask)
+    return plate, title, np.asarray(mask), {"placed_xyxy": list(title.getbbox()), "scale": 0.5}
+
+
+@pytest.mark.parametrize("above,left", [(True, True), (True, False), (False, True), (False, False)])
+def test_rescale_into_a_free_corner_keeps_sales_clear_and_the_actual_strokes_intact(above, left):
+    from models.generative_ai.ad_layers.poster_depth import spread_options
+
+    plate, title, mask, info = _offset_ad(above, left)
+    support = Image.new("RGBA", plate.size)
+    results = list(spread_options(title, support, mask, info))
+    assert {option[0] for option in results} == {"spread", "weave"}
+    for name, layer, box, contact in results:
+        assert bool(contact) == (name == "weave")
+        assert not (mask & (np.asarray(layer.getchannel("A")) > 127)).any()
+        assert (box[0] < title.width - box[2]) == left or box[0] == title.width - box[2]
+        assert (box[1] < title.height - box[3]) == above
+        assert box[2] - box[0] > info["placed_xyxy"][2] - info["placed_xyxy"][0]
+    support.paste("black", (0, 0, *plate.size))
+    assert not list(spread_options(title, support, mask, info))
+    assert not list(spread_options(title, support, None, info))
+
+
+@pytest.mark.parametrize("pick,seen,applied", [
+    ("base", None, False), ("spread", ["가장자리"], True), ("weave", ["가장자리"], True),
+    ("field", ["가장자리"], True),
+    ("weave", ["가정자리"], False), ("spread", None, False), ("unknown", None, False),
+])
+def test_compare_open_and_layered_type_against_the_original(tmp_path, pick, seen, applied):
+    from models.generative_ai.ad_layers.poster_depth import choose_cover
+
+    plate, title, mask, info = _offset_ad()
+    ai = FakeAI({"pick": pick, "reason": "도입부와 판매 정보가 명확히 구분된다."}, {"lettering": seen})
+    result, new, trace = choose_cover(
+        ai, plate, title, Image.new("RGBA", plate.size), mask, info, "가장자리", load_settings()["poster"],
+        tmp_path, 0, poster_ad.read_lettering, poster_ad.squeeze, layered=False)
+    assert {"base", "spread", "weave"} <= trace["files"].keys()
+    assert all("가장자리" not in request for request in ai.requests)
+    if applied:
+        assert new["before_cover_xyxy"] == info["placed_xyxy"] and new["scale"] > info["scale"]
+        assert new["depth_behind_applied"] == bool(new["contact_xyxy"]) == (pick == "weave")
+        assert not new["graphic_behind_applied"] and trace["pick"] == pick
+    else:
+        assert result is title and new is info and trace["pick"] == "base"
+
+def test_open_field_uses_the_visible_backdrop_even_when_the_product_mask_omits_its_support():
+    from models.generative_ai.ad_layers.poster_depth import spread_options
+
+    plate, title, mask, info = _offset_ad()
+    # 판매 상품만 분리되어 그 아래의 검은 받침이 마스크에는 없는 장면입니다.
+    plate.paste("#0A0B0C", (150, 0, *plate.size))
+    before = plate.tobytes()
+    options = {label: (form, rect, contact) for label, form, rect, contact in
+               spread_options(title, Image.new("RGBA", plate.size), mask, info, plate)}
+    form, rect, contact = options["field"]
+    assert contact is None and plate.tobytes() == before
+    assert info["placed_xyxy"][2] < rect[2] < 150
+    assert not np.asarray(form.getchannel("A"))[:, 150:].any()
+    assert options["spread"][1][2] > 150
