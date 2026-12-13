@@ -1682,6 +1682,7 @@ def test_cover_compares_real_contact_and_requires_unprompted_reading(tmp_path, p
     detail = poster_depth._proof(original, info["placed_xyxy"], 28)
     assert np.array_equal(ai.calls[0][1][len(record["files"])], poster_ad.to_float(detail))
     assert all("커피" not in prompt for prompt in ai.requests)
+    assert not record.get("unmasked_mismatch")
     assert placement["depth_behind_applied"] == applied
     if applied:
         assert placement["placed_xyxy"] != info["placed_xyxy"]
@@ -2176,6 +2177,7 @@ def _composition_vote(number, usable=True):
 @pytest.mark.parametrize("approval,route", [
     (True, "reframe"), (False, "reframe"), (True, "edge"), (True, "contour"), (False, "contour"), (True, "sales_first"),
     (True, "spacing"), (False, "spacing"), (True, "graphic"),
+    (True, "source"), (False, "source"),
     (True, "arrangement"), (False, "arrangement"), (False, "unreadable"),
     (True, "retain"), (False, "retain"), (False, "incomplete"), (False, "primary"), (False, "copy"),
 ])
@@ -2215,6 +2217,26 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
     final = READY if approval else {**READY, "finding": "ground", "fix": "correct the shadow"}
     responses = [issue, {"items": boxes}]
     concept = dict(CONCEPT, big_idea="Lift the layers") if route in ("graphic", "copy") else CONCEPT
+    if route == "source":
+        from models.generative_ai.ad_layers import poster_depth
+
+        settings = load_settings()
+        settings["poster"]["tries"] = 1
+        typo = "문맥으로 가려진 오타"
+        conflict = {"pick": "base", "unmasked_mismatch": True, "lettering": [typo]}
+        monkeypatch.setattr(poster_depth, "choose_cover", lambda ai, p, t, s, m, info, *a, **k: (t, info, conflict))
+        ai = FakeAI({"lettering": []}, READY, {"items": boxes}, {"lettering": TEXTS[:1]},
+                    {"lettering": TEXTS[:1] if approval else [typo]})
+        if approval:
+            ai.answers.extend([{"lettering": TEXTS}, READY, READY, READY])
+        assert poster_ad._render_concept(FakeModel([plate, styled]), ai, plate, concept, TEXTS, plate.size,
+                                         settings, tmp_path, mask_model=object()) == approval
+        attempt = json.loads((tmp_path / "poster.json").read_text(encoding="utf-8"))["attempts"][0]
+        assert not ai.answers and typo not in ai.requests[4] and TEXTS[0] not in ai.requests[4]
+        assert attempt["raw_ocr_ok"] == approval and attempt["ocr_checked"] == approval
+        assert bool(attempt.get("lettering_mismatch")) != approval
+        assert attempt["rereads"][0]["stage"] == "source"
+        return
     if route == "graphic":
         from models.generative_ai.ad_layers import poster_depth
 
@@ -2845,6 +2867,7 @@ def test_across_uses_full_size_glyphs_and_rereads_before_changing_sides(tmp_path
         assert not ai.answers
         if retry:
             assert record["rereads"] == [{"stage": "cover", "first": [reading], "detail": [retry]}]
+        assert bool(record.get("unmasked_mismatch")) == (reading != "가나다" and not retry)
         if (retry or reading) != "가나다":
             assert result is title and record["pick"] == "base"
             continue

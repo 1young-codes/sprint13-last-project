@@ -577,7 +577,7 @@ def _check_lettering(ai, poster: Image.Image, texts: list[str], rule: dict, *,
 
 
 def _reread_typeset(ai, image, alpha, expected, rule, seen, entry, stage):
-    """서체 복구본도 판독을 생략하지 않고, 판독이 다르면 확대해 원문 없이 다시 읽습니다."""
+    """판독이 다르면 실제 글자를 확대해 원문과 첫 판독을 알려 주지 않고 다시 읽습니다."""
     bounds = alpha.getbbox()
     if not bounds or not seen:
         return None
@@ -3502,7 +3502,18 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 texts[0], rule, folder, used_seed, read_lettering, squeeze, layered=depth_behind_subject, reink=reink,
                 raw_alpha=None if split_polarity else raw_alpha,
                 reread=_reread_typeset if repair_font and comparison.get("pick") != "mixed" else None)
-            changed_title = entry["cover"]["pick"] != "base"
+            cover = entry["cover"]
+            if not split_polarity and cover.get("unmasked_mismatch"):
+                # 가림이 없는 다른 배치와 원본에서 똑같이 오독된 경우 작은 원안으로 되돌리지 않습니다.
+                seen = cover["lettering"]
+                repeated = _reread_typeset(ai, raw, raw_alpha, ["".join(seen)], rule, seen, entry, "source")
+                if repeated:
+                    wrong = f"(배치와 원본에서 같은 제목 오독: {' / '.join(repeated)})"
+                    entry.update(reason=wrong, raw_ocr_ok=False, lettering_mismatch=True)
+                    misreads.append(wrong)
+                    attempts.append(entry)
+                    continue
+            changed_title = cover["pick"] != "base"
             if changed_title:
                 pxy = placement_info["placed_xyxy"]
                 last_placement = entry["placement_1to1"] = placement_info

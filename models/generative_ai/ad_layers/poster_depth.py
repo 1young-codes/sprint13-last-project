@@ -431,7 +431,9 @@ def choose_cover(ai, plate, title, support, subject, placement, headline, rule, 
             if seen:
                 record["lettering"] = seen
         if not seen or squeeze("".join(seen)) != squeeze(headline):
-            record["discarded"] = "가림 뒤 제목 판독 불일치"
+            record["discarded"] = "가림 뒤 제목 판독 불일치" if contact else "재배치한 제목 판독 불일치"
+            if not contact and seen and not reread:
+                record["unmasked_mismatch"] = True
             break
         record["pick"] = label
         record["mode"] = {"swash": "flourish", "spread": "open", "field": "open", "across": "open",
