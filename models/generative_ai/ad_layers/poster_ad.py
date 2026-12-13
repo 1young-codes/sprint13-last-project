@@ -3508,8 +3508,10 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 art = _review_art(ai, photo, final, rule)
                 entry.setdefault("art_reviews", []).append({"file": cand_name, **art})
                 # 문구 자체나 장면에 문제가 있으면 같은 말을 다시 배치하기 전에 원인을 해결합니다.
-                if art["finding"] in ("copy", "hold", "ground") or (
-                        review["finding"] == "ready" and art["finding"] != "ready"):
+                # 전체 배치가 어색해도 판매 정보에 원인이 보이면 먼저 그 부분만 고쳐 다시 봅니다.
+                if (art["finding"] in ("copy", "hold", "ground")
+                        or (review["finding"] == "composition" and art["finding"] in SUPPORT_REPAIRS)
+                        or (review["finding"] == "ready" and art["finding"] != "ready")):
                     if art["finding"] == "composition":
                         cleared = review
                     review = art

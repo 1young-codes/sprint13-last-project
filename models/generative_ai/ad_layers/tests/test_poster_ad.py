@@ -2166,7 +2166,7 @@ def _composition_vote(number, usable=True):
 
 
 @pytest.mark.parametrize("approval,route", [
-    (True, "reframe"), (False, "reframe"), (True, "contour"), (False, "contour"),
+    (True, "reframe"), (False, "reframe"), (True, "contour"), (False, "contour"), (True, "sales_first"),
     (True, "spacing"), (False, "spacing"), (True, "graphic"),
     (True, "retain"), (False, "retain"), (False, "incomplete"), (False, "primary"), (False, "copy"),
 ])
@@ -2208,6 +2208,9 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
     concept = dict(CONCEPT, big_idea="Lift the layers") if route in ("graphic", "copy") else CONCEPT
     if route == "graphic":
         responses = [READY, READY, READY, {"observation": "현재 여백이 충분하다.", "layers": []}]
+    elif route == "sales_first":
+        responses.insert(0, dict(issue, finding="composition", fix="Bring the title and offer together."))
+        route = "reframe"
     elif route == "spacing":
         from models.generative_ai.ad_layers import poster_reframe
 
