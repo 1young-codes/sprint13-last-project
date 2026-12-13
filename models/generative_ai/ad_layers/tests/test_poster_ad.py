@@ -2216,6 +2216,24 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
     responses = [issue, {"items": boxes}]
     concept = dict(CONCEPT, big_idea="Lift the layers") if route in ("graphic", "copy") else CONCEPT
     if route == "graphic":
+        from models.generative_ai.ad_layers import poster_depth
+
+        selected_offer = None
+
+        def select_offer(ai, image, headline, initial, *a, **k):
+            nonlocal selected_offer
+            selected_offer = initial[1].copy()
+            return (initial[0], selected_offer, initial[2]), {
+                "pick": "alternative", "issue": {**issue, "finding": "headline"}}
+
+        def place_title(ai, image, headline, support, subject, placement, *a, **k):
+            assert selected_offer is not None and support is selected_offer
+            enlarged = Image.new("RGBA", headline.size)
+            enlarged.alpha_composite(headline.crop(headline.getbbox()).resize((194, 36)), (12, 18))
+            return enlarged, dict(placement, placed_xyxy=list(enlarged.getbbox())), {"pick": "spread"}
+
+        monkeypatch.setattr(poster_layout, "choose_layout", select_offer)
+        monkeypatch.setattr(poster_depth, "choose_cover", place_title)
         responses = [READY, READY, READY, {"observation": "현재 여백이 충분하다.", "layers": []}]
     elif route == "sales_first":
         responses.insert(0, dict(issue, finding="composition", fix="Bring the title and offer together."))
@@ -2257,8 +2275,9 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
                 responses.append({"behind": "true"})
     if route in ("reframe", "contour", "spacing", "arrangement"):
         responses.extend([{"lettering": TEXTS}, READY, READY, final])
+    cover_vote = [] if route == "graphic" else [{"pick": "base", "reason": "현재 글자 크기 유지"}]
     ai = FakeAI({"lettering": []}, READY, {"items": boxes}, {"lettering": TEXTS[:1]},
-                {"pick": "base", "reason": "현재 글자 크기 유지"}, {"lettering": TEXTS}, *responses)
+                *cover_vote, {"lettering": TEXTS}, *responses)
     ok = poster_ad._render_concept(FakeModel([plate, styled]), ai, plate, concept, TEXTS, plate.size,
                                    load_settings(), tmp_path, mask_model=object())
     assert ok == approval and (tmp_path / "ad.png").exists() == approval
@@ -2268,6 +2287,9 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
     if route == "graphic":
         assert [name for name, _ in ai.calls[-2:]] == ["poster_art", "poster_graphic"]
         assert concept["big_idea"] in ai.requests[-1] and last["graphic"]["pick"] == "base"
+        assert last["placement_1to1"]["placed_xyxy"] == [12, 18, 206, 54]
+        assert last["layout_comparison"]["issue"]["finding"] == "headline"
+        assert last["review"]["finding"] == "ready"
         assert Image.open(tmp_path / "ad.png").tobytes() == Image.open(tmp_path / last["candidate_file"]).tobytes()
         return
     if route == "copy":

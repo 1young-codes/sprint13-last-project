@@ -3448,32 +3448,31 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                     placement_info["inks"] = ["#%02X%02X%02X" % tuple(c) for c in np.unique(colours, axis=0)]
         if palette and plate_subject_mask is not None:
             from .poster_depth import choose_cover
+            from .poster_layout import choose_layout
 
+            # 옮길 판매 정보가 제목의 여백을 막지 않도록 먼저 실제 자리를 정합니다.
+            initial = (adj_support_boxes, support_layer, support_masks)
+            selected, layout_vote = choose_layout(
+                ai, plate, placed_headline, initial, support_boxes, concept, texts, rule, folder, used_seed,
+                plan=plan_guide_boxes, draw=draw_support)
+            entry["layout_comparison"] = layout_vote
+            adj_support_boxes, support_layer, support_masks = selected
             placed_headline, placement_info, entry["cover"] = choose_cover(
                 ai, plate, placed_headline, support_layer, plate_subject_mask, placement_info,
                 texts[0], rule, folder, used_seed, read_lettering, squeeze, layered=depth_behind_subject, reink=reink,
                 raw_alpha=None if split_polarity else raw_alpha,
                 reread=_reread_typeset if repair_font and comparison.get("pick") != "mixed" else None)
-            if entry["cover"]["pick"] != "base":
+            changed_title = entry["cover"]["pick"] != "base"
+            if changed_title:
                 pxy = placement_info["placed_xyxy"]
                 last_placement = entry["placement_1to1"] = placement_info
                 entry["placed_w_ratio"] = round((pxy[2] - pxy[0]) / size[0], 4)
                 entry["placed_h_ratio"] = round((pxy[3] - pxy[1]) / size[1], 4)
-                last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)
-                text_layer = Image.alpha_composite(placed_headline, support_layer)
-                final = Image.alpha_composite(plate.convert("RGBA"), text_layer).convert("RGB")
-        if palette and plate_subject_mask is not None:
-            from .poster_layout import choose_layout
-
-            initial = (adj_support_boxes, support_layer, support_masks)
-            selected, comparison = choose_layout(
-                ai, plate, placed_headline, initial, support_boxes, concept, texts, rule, folder, used_seed,
-                plan=plan_guide_boxes, draw=draw_support)
-            entry["layout_comparison"] = comparison
             adj_support_boxes, support_layer, support_masks = finish_price(*selected)
-            if comparison["pick"] != "base" or adj_support_boxes is not selected[0]:
+            if changed_title or layout_vote["pick"] != "base" or adj_support_boxes is not selected[0]:
                 last_overlap_unresolved = _has_support_overlap(adj_support_boxes, placement_info.get("placed_xyxy"), size)
-                last_subject_nudge = []
+                if adj_support_boxes is not initial[0]:
+                    last_subject_nudge = []
                 text_layer = Image.alpha_composite(placed_headline, support_layer)
                 final = Image.alpha_composite(plate.convert("RGBA"), text_layer).convert("RGB")
         # 실제 배치된 제목 픽셀과 바로 뒤 plate 픽셀 간의 실측 밝기 대비 기록
@@ -3575,7 +3574,10 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                               "observation": review["observation"] + " " + surface_record["reason"],
                               "fix": review["fix"] + " Also resolve: " + surface_record["reason"]}
             if revision == 0 and review["finding"] == "ready":
-                review = entry.get("layout_comparison", {}).get("issue", review)
+                pending = entry.get("layout_comparison", {}).get("issue", review)
+                if (entry.get("cover", {}).get("pick", "base") == "base"
+                        or pending["finding"] != "headline"):
+                    review = pending
             cleared = None
             if palette and review["finding"] in ("ready", "composition", "headline"):
                 art = _review_art(ai, photo, final, rule)
