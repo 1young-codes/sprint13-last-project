@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image, ImageColor, ImageFilter, ImageChops
 
 from .layers import to_float
-from .poster_depth import _stroke_radius
+from .poster_depth import _stroke_radius, share_margin
 
 
 def _curve(profile, valid):
@@ -54,9 +54,10 @@ def _fit(crop, ink, surface, radius, *, cross):
         if not shared.any():
             return None
         gap = cap[xs] - offset - bottom[idx] * scale
-        pad = -radius / 2 if cross else radius * 2
+        space = np.sqrt(radius * crop.height) * scale
+        pad = -radius * scale if cross else space
         top = int(np.floor(gap[shared].min() - pad))
-        if top >= radius * 2 and top + height <= h:
+        if top >= space and top + height <= h:
             return left, top, width, height, u, offset, old, scale
     return None
 
@@ -139,6 +140,10 @@ def contour_options(plate, title, subject, placement, palette):
             if cross:
                 yield "cross", plate, lettering, info
             else:
+                opened = share_margin(lettering, surface, info, "bottom")
+                if opened:
+                    lettering, info = opened
+                    curve += info["margin_offset"][1]
                 yield "follow", plate, lettering, info
                 surface_plate = _extend(plate, surface, lettering, curve, radius, palette)
                 if surface_plate.tobytes() != plate.tobytes():
@@ -166,7 +171,8 @@ def choose_contour(ai, plate, title, subject, placement, concept, texts, rule, p
         record["reason"] = "제목과 상품의 윤곽을 맞출 자리 없음"
         return None, record
     ref = options[0]
-    context = {"product_palette": palette, "type_layout": rule["contour_layout_prompt"] + review["observation"]}
+    request = rule["contour_layout_prompt"] + review["observation"] + "\n" + review.get("fix", "")
+    context = {"product_palette": palette, "type_layout": request}
     fixed = Image.alpha_composite(ref[1].convert("RGBA"), ref[2]).convert("RGB")
     proposed = plan(ai, fixed, context, texts, rule, previous=previous)
     labels = [b for b in proposed if b["role"] in ("price", "product") and not b.get("fallback")]

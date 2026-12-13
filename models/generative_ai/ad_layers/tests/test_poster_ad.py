@@ -2332,6 +2332,7 @@ def test_contour_requires_a_visual_win_and_a_fresh_reading(tmp_path, selection, 
     def plan(ai, fixed, context, texts, rule, **kwargs):
         assert kwargs["previous"] is previous and texts == TEXTS
         assert fixed.tobytes() != previous.tobytes()
+        assert "Follow the lower rim." in context["type_layout"]
         return [{"role": "product"}, {"role": "price"}]
 
     from models.generative_ai.ad_layers.poster_contour import _comparison_order
@@ -2341,7 +2342,8 @@ def test_contour_requires_a_visual_win_and_a_fresh_reading(tmp_path, selection, 
     ai = FakeAI(_composition_vote(order.index(selection) + 1 if selection in order else True))
     result, record = choose_contour(
         ai, plate, title, subject, placement, concept, TEXTS, load_settings()["poster"],
-        previous, READY, tmp_path, 0, plan=plan, draw=lambda b: (b, Image.new("RGBA", plate.size), []),
+        previous, dict(READY, fix="Follow the lower rim."), tmp_path, 0,
+        plan=plan, draw=lambda b: (b, Image.new("RGBA", plate.size), []),
         read=read, normalize=poster_ad.squeeze)
     assert (result is not None) == used
     assert (record["pick"] != "base") == used

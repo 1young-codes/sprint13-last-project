@@ -3437,10 +3437,14 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                         repair_font = "nanum_myeongjo" if repair_font == "nanum_brush" else "nanum_brush"
                 else:
                     repair_font = None
+                if entry.get("contour", {}).get("pick", "base") != "base" and not (
+                        "reframe" in entry or "spacing" in entry):
+                    support_boxes = adj_support_boxes
                 headline_feedback = _repair_request(review)
                 break
             if review["finding"] == "composition":
-                if not palette or plate_subject_mask is None or any("contour" in a for a in [entry, *attempts]):
+                # 글꼴을 다시 그리면 획의 크기와 간격도 달라집니다. 새 제목마다 구도 수정을 한 번 허용합니다.
+                if not palette or plate_subject_mask is None or "contour" in entry:
                     break
                 from .poster_contour import choose_contour
 
