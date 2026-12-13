@@ -465,6 +465,13 @@ buttons and isolated price stickers. Consider the tone of the headline alongside
 Keep every price digit and unit at a comfortable reading size. Supply just product and price,
 omit the headline. No move_only. Data about the other version follows:
 """
+layout_reference_prompt = """The last image is a reference showing what lies under the sales copy, outside the numbered choices.
+Compare the candidate you prefer with that view. What becomes clearer or harder to see?
+Check whether the name and price genuinely frame the product or just look pasted on two patches
+that cut through its form. Opposite corners can pair beautifully across one baseline, shared space
+or a colour transition. A compact label can strengthen hierarchy. Request changes only for a
+visible problem on the winning poster itself. Winning a comparison alone is not permission to ship.
+"""
 layout_comparison_prompt = """You are selecting a Korean commercial poster to actually run.
 You see the complete designs in random order at phone scale. Judge each without assuming the first
 is a preferred design. Read the sales message with the photo. Compare actual differences in typography,

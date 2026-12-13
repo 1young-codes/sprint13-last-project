@@ -32,10 +32,14 @@ def _alternative(ai, fixed, current, title, boxes, concept, texts, rule, plan):
     return [by_role[item["role"]] for item in boxes]
 
 
-def _read_choice(ai, previews, rule):
+def _read_choice(ai, previews, rule, fixed):
+    sheet = list(previews)
+    prompt = rule["layout_comparison_prompt"]
+    if fixed is not None:
+        sheet.append(phone_preview([fixed.convert("RGB")]))
+        prompt = rule["layout_reference_prompt"] + prompt
     try:
-        response = parse_json(ai.ask("poster_lockup", [to_float(im) for im in previews],
-                                     rule["layout_comparison_prompt"], model=rule["check_model"]))
+        response = parse_json(ai.ask("poster_lockup", [to_float(im) for im in sheet], prompt, model=rule["check_model"]))
     except ValueError:
         return None
     if not isinstance(response, dict) or type(response.get("pick")) is not int:
@@ -67,12 +71,12 @@ def choose_layout(ai, plate, title, initial, planned, concept, texts, rule, fold
     add("alternative", other)
     images = {key: Image.alpha_composite(fixed, layer).convert("RGB")
               for key, (_, layer, _) in candidates.items()}
-    record = compare_layouts(ai, images, initial[0], rule, folder, f"layout_s{seed}")
+    record = compare_layouts(ai, images, initial[0], rule, folder, f"layout_s{seed}", fixed=fixed)
     record["boxes"] = {key: item[0] for key, item in candidates.items()}
     return candidates[record["pick"]], record
 
 
-def compare_layouts(ai, images, labels, rule, folder, prefix):
+def compare_layouts(ai, images, labels, rule, folder, prefix, *, fixed=None):
     """완성본을 같은 크기와 무작위 순서로 제시하고, 정답을 주지 않은 판매 문구 판독을 기록합니다."""
     record = {"pick": "base", "files": {}}
     if len(images) == 1:
@@ -88,7 +92,7 @@ def compare_layouts(ai, images, labels, rule, folder, prefix):
         preview.save(path)
         previews.append(preview)
         record["files"][key] = path.name
-    result = _read_choice(ai, previews, rule)
+    result = _read_choice(ai, previews, rule, fixed)
     if not result:
         record["reason"] = "조판 비교 응답이 불명확해 원안 검수"
         return record

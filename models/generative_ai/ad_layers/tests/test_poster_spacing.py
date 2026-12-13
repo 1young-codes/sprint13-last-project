@@ -86,7 +86,8 @@ def test_spacing_selection_requires_readable_copy_and_an_independent_choice(tmp_
     args = _example()
     previous = args[0].copy()
 
-    def vote(ai, views, rule):
+    def vote(ai, views, rule, fixed):
+        assert fixed is None  # 촬영 구도까지 서로 다른 경우 공통 바탕이 없습니다.
         if verdict == "malformed":
             return None
         red = [np.count_nonzero((np.asarray(v)[:, :, :3] == (255, 0, 0)).all(axis=2)) for v in views]

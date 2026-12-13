@@ -1861,7 +1861,11 @@ def test_layout_compares_planned_and_repositioned_support_without_assuming_a_win
                                    load_settings()["poster"], tmp_path, 1, plan=plan, draw=draw)
     assert set(record["order"]) == {"base", "planned", "alternative"}
     assert all((tmp_path / path).is_file() for path in record["files"].values())
-    assert len(ai.calls) == 1 and len(ai.calls[0][1]) == 3
+    assert len(ai.calls) == 1 and len(ai.calls[0][1]) == 4
+    from models.generative_ai.ad_layers.studio import phone_preview
+    unlabelled = Image.alpha_composite(plate.convert("RGBA"), title).convert("RGB")
+    assert np.array_equal(ai.calls[0][1][-1], poster_ad.to_float(phone_preview([unlabelled])))
+    assert "last image is a reference" in ai.requests[0]
     if type(pick) is int and 1 <= pick <= 3:
         assert record["pick"] == record["order"][pick - 1] and record["issue"]["finding"] == "price"
     else:
