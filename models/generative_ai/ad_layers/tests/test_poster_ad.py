@@ -2146,7 +2146,7 @@ def _composition_vote(number, usable=True):
 
 @pytest.mark.parametrize("approval,route", [
     (True, "reframe"), (False, "reframe"), (True, "contour"), (False, "contour"),
-    (True, "spacing"), (False, "spacing"),
+    (True, "spacing"), (False, "spacing"), (True, "graphic"),
     (True, "retain"), (False, "retain"), (False, "incomplete"), (False, "primary"), (False, "copy"),
 ])
 def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypatch, approval, route):
@@ -2184,7 +2184,10 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
     issue = {**READY, "finding": "price", "fix": "clear the edge"}
     final = READY if approval else {**READY, "finding": "ground", "fix": "correct the shadow"}
     responses = [issue, {"items": boxes}]
-    if route == "spacing":
+    concept = dict(CONCEPT, big_idea="Lift the layers") if route in ("graphic", "copy") else CONCEPT
+    if route == "graphic":
+        responses = [READY, READY, READY, {"observation": "현재 여백이 충분하다.", "layers": []}]
+    elif route == "spacing":
         from models.generative_ai.ad_layers import poster_reframe
 
         monkeypatch.setattr(poster_reframe, "propose_frame", lambda *a, **kw: None)
@@ -2214,12 +2217,17 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
         responses.extend([{"lettering": TEXTS}, READY, READY, final])
     ai = FakeAI({"lettering": []}, READY, {"items": boxes}, {"lettering": TEXTS[:1]},
                 {"pick": "base", "reason": "현재 글자 크기 유지"}, {"lettering": TEXTS}, *responses)
-    ok = poster_ad._render_concept(FakeModel([plate, styled]), ai, plate, CONCEPT, TEXTS, plate.size,
+    ok = poster_ad._render_concept(FakeModel([plate, styled]), ai, plate, concept, TEXTS, plate.size,
                                    load_settings(), tmp_path, mask_model=object())
     assert ok == approval and (tmp_path / "ad.png").exists() == approval
     assert not ai.answers
     data = json.loads((tmp_path / "poster.json").read_text(encoding="utf-8"))
     last = data["attempts"][-1]
+    if route == "graphic":
+        assert [name for name, _ in ai.calls[-2:]] == ["poster_art", "poster_graphic"]
+        assert concept["big_idea"] in ai.requests[-1] and last["graphic"]["pick"] == "base"
+        assert Image.open(tmp_path / "ad.png").tobytes() == Image.open(tmp_path / last["candidate_file"]).tobytes()
+        return
     if route == "copy":
         assert last["review"]["finding"] == "copy" and ai.calls[-1][0] == "poster_art"
         assert "contour" not in last

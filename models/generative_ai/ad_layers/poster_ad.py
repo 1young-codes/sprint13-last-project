@@ -3482,11 +3482,11 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                     if art["finding"] == "composition":
                         cleared = review
                     review = art
-            # 촬영 보정으로 사라진 연출과 분리된 구도만 보완합니다. 재검수에 실패해도 원안은 바뀌지 않습니다.
+            # 글자가 읽히는 안도 기획한 색면과 비교합니다. 비교와 재검수를 모두 통과할 때만 교체합니다.
             restored = any(a.get("repair") for a in plate_attempts)
             if (palette and plate_subject_mask is not None and "graphic" not in entry
                     and review["finding"] in ("ready", "composition")
-                    and (restored or (review["finding"] == "composition" and concept.get("big_idea")))):
+                    and (restored or concept.get("big_idea"))):
                 from .poster_graphic import choose_graphic
 
                 def validate_scene(scene, candidate):
