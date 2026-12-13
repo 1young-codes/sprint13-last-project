@@ -2965,3 +2965,52 @@ def test_opposite_margin_compares_unmasked_prop_without_losing_the_open_title(bo
     assert actual["outer"].any() and not (actual["outer"] & on_board).any()
     support.paste("black", (0, 0, *support.size))
     assert not options()
+
+
+@pytest.mark.parametrize("right", [False, True])
+def test_side_title_preserves_size_and_gets_its_own_offer_and_reading(tmp_path, right):
+    from models.generative_ai.ad_layers.poster_contour import choose_contour, contour_options, _comparison_order
+    from models.generative_ai.ad_layers.studio import phone_preview
+
+    plate = Image.new("RGB", (360, 360), "white")
+    mask = np.zeros((360, 360), dtype=bool)
+    mask[55:331, 205:326] = True
+    mask[74:112, 159:218] = True
+    if right:
+        mask = mask[:, ::-1]
+    plate.paste("#CD4933", mask=Image.fromarray(mask))
+    title = Image.new("RGBA", plate.size)
+    for y in (14, 31):
+        for x in (30, 60, 90):
+            title.paste("#552010", (x, y, x + 22, y + 8))
+    info = {"placed_xyxy": list(title.getbbox())}
+    palette = poster_ad._product_palette(plate, mask)
+    options = {name: layer for name, _, layer, _ in contour_options(plate, title, mask, info, palette)}
+    side = options["side"]
+    x1, y1, x2, y2 = side.getbbox()
+    assert x2 - x1 >= 82 and y1 <= np.nonzero(mask)[0].mean() <= y2
+    subject_x = np.nonzero(mask[int(np.nonzero(mask)[0].mean())])[0]
+    assert x1 > subject_x.max() if right else x2 < subject_x.min()
+    assert not (mask & (np.asarray(side.getchannel("A")) > 127)).any()
+    clipped = dict(info, depth_behind_applied=True)
+    assert "side" not in {v[0] for v in contour_options(plate, title, mask, clipped, palette)}
+    previous = Image.alpha_composite(plate.convert("RGBA"), title).convert("RGB")
+    order = _comparison_order(dict.fromkeys(["base", *options], phone_preview([previous])))
+    fixed_side = Image.alpha_composite(plate.convert("RGBA"), side).convert("RGB")
+    plans = []
+
+    def arrange(ai, fixed, context, *args, **kwargs):
+        here = fixed.tobytes() == fixed_side.tobytes()
+        assert ("Follow the lower rim." in context["type_layout"]) == (not here)
+        plans.append(here)
+        return [{"role": role, "side": here} for role in ("product", "price")]
+
+    ai = FakeAI(_composition_vote(order.index("side") + 1), {"lettering": TEXTS[:1]})
+    result, record = choose_contour(
+        ai, plate, title, mask, info, {"product_palette": palette}, TEXTS, load_settings()["poster"],
+        previous, dict(READY, fix="Follow the lower rim."), tmp_path, 0, plan=arrange,
+        draw=lambda b: (b, Image.new("RGBA", plate.size), []),
+        read=poster_ad.read_lettering, normalize=poster_ad.squeeze)
+    assert plans == [False, True] and not ai.answers
+    assert record["pick"] == "side" and result[0] is plate and result[1].tobytes() == side.tobytes()
+    assert all(box["side"] for box in result[3]) and result[3] == record["side_boxes"]

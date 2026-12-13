@@ -122,6 +122,51 @@ def _extend(plate, surface, title, curve, radius, palette, direction):
     return Image.fromarray(np.uint8(np.clip(np.rint(pixels + (wash-pixels) * strength[:, :, None]), 0, 255)))
 
 
+def _flank_title(crop, ink, surface, radius, source):
+    """옆의 빈자리로 옮길 때는 글줄의 크기를 지키면서 실제 획과 상품 사이에 여백을 남깁니다."""
+    from scipy.ndimage import distance_transform_edt
+
+    h, w = surface.shape
+    cy = int(np.nonzero(surface)[0].mean())
+    distance = distance_transform_edt(~surface)
+    margin = np.sqrt(radius * crop.height)
+    edges = []
+    for side, shape in ((surface, ink), (surface[:, ::-1], ink[:, ::-1])):
+        cap = np.where(side.any(axis=1), side.argmax(axis=1), w)
+        ends = crop.width - shape[:, ::-1].argmax(axis=1)
+        edges.append((cap, ends))
+    occupied = ink.any(axis=1)
+    # 좌우 중 더 넓게 열리는 쪽을 찾습니다. 제목의 세로 구간 안에 상품의 중심이 오게 합니다.
+    for width in range(w, crop.width - 1, -radius):
+        scale = width / crop.width
+        height = round(crop.height * scale)
+        gap = round(margin * scale)
+        if min(w - width, h - height) < 2 * gap:
+            continue
+        tops = np.arange(max(gap, cy - height), min(h - gap - height, cy) + 1, radius)
+        sample = ((np.arange(height) + 0.5) / scale).astype(int).clip(0, crop.height - 1)
+        rows = np.flatnonzero(occupied[sample])
+        if not tops.size or not rows.size:
+            continue
+        for right, (cap, ends) in enumerate(edges):
+            room = (cap[tops[:, None] + rows] - np.rint(ends[sample[rows]] * scale)).min(axis=1)
+            fits = np.flatnonzero(room >= 2 * gap)
+            if not fits.size:
+                continue
+            index = fits[np.argmin(abs(tops[fits] + height / 2 - cy))]
+            left = min(round(room[index] / 2), w - width - gap)
+            if right:
+                left = w - left - width
+            base = source if source is not None and source.width > crop.width else crop
+            layer = Image.new("RGBA", (w, h))
+            layer.alpha_composite(base.resize((width, height), Image.Resampling.LANCZOS), (left, int(tops[index])))
+            strokes = np.asarray(layer.getchannel("A")) > 127
+            if strokes.any() and not (distance[strokes] < gap).any():
+                return layer, {"placed_xyxy": list(layer.getbbox()), "contour_scale": scale,
+                               "depth_behind_applied": False, "contact_xyxy": None}
+    return None
+
+
 def contour_options(plate, title, subject, placement, palette, *, source=None):
     if subject is None or not placement.get("placed_xyxy") or not palette.get("accent"):
         return
@@ -132,14 +177,18 @@ def contour_options(plate, title, subject, placement, palette, *, source=None):
     x1, y1, x2, y2 = placement["placed_xyxy"]
     below = (y1 + y2) / 2 > np.nonzero(surface)[0].mean()
     crop = title.crop((x1, y1, x2, y2))
-    if below:
-        crop = crop.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
-        if source is not None:
-            source = source.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
     ink = np.asarray(crop.getchannel("A")) > 127
     if not ink.any():
         return
     radius = _stroke_radius(ink)
+    # 가려진 글자를 다른 자리로 옮길 때 잘린 획 조각이 드러나지 않게 합니다.
+    clipped = placement.get("depth_behind_applied") or placement.get("graphic_behind_applied")
+    flank = None if clipped else _flank_title(crop, ink, surface, radius, source)
+    if below:
+        ink = ink[::-1]
+        crop = crop.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+        if source is not None:
+            source = source.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
     edge = surface[::-1] if below else surface
     for cross in (False, True):
         result = _contour_title(crop, ink, edge, radius, cross=cross, source=source)
@@ -163,6 +212,8 @@ def contour_options(plate, title, subject, placement, palette, *, source=None):
                 surface_plate = _extend(plate, surface, lettering, curve, radius, palette, -1 if below else 1)
                 if surface_plate.tobytes() != plate.tobytes():
                     yield "sweep", surface_plate, lettering, info
+    if flank:
+        yield "side", plate, flank[0], flank[1]
 
 
 def _comparison_order(previews):
@@ -187,21 +238,29 @@ def choose_contour(ai, plate, title, subject, placement, concept, texts, rule, p
     if not options:
         record["reason"] = "제목과 상품의 윤곽을 맞출 자리 없음"
         return None, record
-    ref = options[0]
-    request = rule["contour_layout_prompt"] + review["observation"] + "\n" + review.get("fix", "")
-    context = sales_context(concept, ref[2], request)
-    fixed = Image.alpha_composite(ref[1].convert("RGBA"), ref[2]).convert("RGB")
-    proposed = plan(ai, fixed, context, texts, rule, previous=previous)
-    labels = [b for b in proposed if b["role"] in ("price", "product") and not b.get("fallback")]
-    if len(labels) != 2 or {b["role"] for b in labels} != {"price", "product"}:
-        record["reason"] = "새 조판에서 판매 정보를 받지 못함"
-        return None, record
-    boxes, support, masks = draw(labels)
+    request = rule["contour_layout_prompt"] + review["observation"]
+    sales = {}
     choices = {"base": previous}
     for name, scene, layer, info in options:
+        # 측면으로 옮긴 제목에는 위아래 시안의 판매 정보가 맞지 않아, 실제 위치에서 다시 조판합니다.
+        group = "side" if name == "side" else "curve"
+        if group not in sales:
+            layout = request if group == "side" else request + "\n" + review.get("fix", "")
+            context = sales_context(concept, layer, layout)
+            fixed = Image.alpha_composite(scene.convert("RGBA"), layer).convert("RGB")
+            proposed = plan(ai, fixed, context, texts, rule, previous=previous)
+            labels = [b for b in proposed if b["role"] in ("price", "product") and not b.get("fallback")]
+            complete = len(labels) == 2 and {b["role"] for b in labels} == {"price", "product"}
+            sales[group] = draw(labels) if complete else None
+        if sales[group] is None:
+            continue
+        boxes, support, masks = sales[group]
+        record["side_boxes" if group == "side" else "support_boxes"] = boxes
         actual = Image.alpha_composite(layer, support)
         choices[name] = Image.alpha_composite(scene.convert("RGBA"), actual).convert("RGB")
-    record["support_boxes"] = boxes
+    if len(choices) == 1:
+        record["reason"] = "새 조판에서 판매 정보를 받지 못함"
+        return None, record
     previews = {}
     for name, image in choices.items():
         preview = phone_preview([image])
@@ -228,6 +287,7 @@ def choose_contour(ai, plate, title, subject, placement, concept, texts, rule, p
     for name, scene, layer, info in options:
         if preferred != name:
             continue
+        boxes, support, masks = sales["side" if name == "side" else "curve"]
         sample = title_sample(choices[name], support, info["placed_xyxy"], info["contact_xyxy"])
         seen = read(ai, sample, rule)
         record.update(proposed=name, lettering=seen)
