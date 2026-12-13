@@ -2444,3 +2444,21 @@ def test_open_field_uses_the_visible_backdrop_even_when_the_product_mask_omits_i
     assert info["placed_xyxy"][2] < rect[2] < 150
     assert not np.asarray(form.getchannel("A"))[:, 150:].any()
     assert options["spread"][1][2] > 150
+
+def test_photo_repair_preserves_art_intent_and_stores_rejected_photography(tmp_path):
+    original = Image.new("RGB", (80, 60), "#6554A1")
+    wrong = Image.new("RGB", (70, 70), "#BE5062")
+    repaired = Image.new("RGB", wrong.size, "#9E6621")
+    issue = {**READY, "finding": "photo", "fix": "Remove the extra product"}
+    concept = {"art_direction": "Faceted light echoes the box", "big_idea": "Facets and reflections"}
+    ai = FakeAI({"lettering": []}, issue, {"lettering": []}, READY)
+    model = FakeModel([wrong, repaired])
+    settings = load_settings()
+    plate, attempts = poster_ad.make_plate(model, ai, original, concept, wrong.size, settings, TEXTS,
+                                            folder=tmp_path)
+    assert concept["art_direction"] in model.prompts[0]
+    assert concept["art_direction"] not in model.prompts[1]
+    assert settings["poster"]["restore_subject_prompt"] in model.prompts[1]
+    assert concept["big_idea"] == "Facets and reflections"
+    assert attempts[1]["repair"] == "photo" and plate.tobytes() == repaired.tobytes()
+    assert Image.open(tmp_path / attempts[0]["candidate_file"]).tobytes() == wrong.tobytes()

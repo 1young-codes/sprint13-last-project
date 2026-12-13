@@ -2169,6 +2169,24 @@ def _review_art(ai, photo, poster, rule):
     return {"finding": "error", "observation": "원본과 게시용 축소본의 독립 검수 응답을 확인하지 못했습니다"}
 
 
+def _review_graphic(ai, photo, scene, poster, title, masks, concept, texts, rule, *,
+                    previous, issue, proof, lettering_rule):
+    """배경을 바꾼 시안의 글자, 상품과 조판을 이전 승인과 독립적으로 대조합니다."""
+    wrong, seen = _check_lettering(ai, poster, texts, lettering_rule)
+    if wrong is not None or not seen:
+        return {"misread": wrong, "seen": seen}
+    reference = previous if issue.get("finding") != "ready" else None
+    checks = {"lettering": seen}
+    checks["poster"] = review_visual(ai, photo, poster, concept, texts, rule, stage="poster",
+                                     previous=reference, issue=issue, proof=proof,
+                                     closeup=_reading_detail(scene, poster, title, masks))
+    if checks["poster"]["finding"] == "ready":
+        checks["phone"] = _review_phone(ai, poster, rule)
+        if checks["phone"]["finding"] == "ready":
+            checks["art"] = _review_art(ai, photo, poster, rule)
+    return checks
+
+
 def _review_phone(ai, poster, rule):
     """확대 이미지와 정답 문구 없이 판매 정보가 실제 화면에서 읽히는지 확인합니다."""
     from ..photo_retouch.interpret import parse_json
@@ -2434,6 +2452,9 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
         source, repair = photo, None
         review = review_visual(ai, photo, plate, concept, texts, rule, stage="plate")
         entry["review"] = review
+        if folder is not None and review["finding"] in ("photo", "ground") and attempt < 2:
+            entry["candidate_file"] = f"rejected_plate_s{entry['seed']}.png"
+            plate.save(folder / entry["candidate_file"])
         if review["finding"] == "ground" and attempt < 2 and concept.get("product_palette"):
             revised = _plan_ground(ai, photo, concept, concept["product_palette"], rule,
                                    previous=plate, feedback=review)
@@ -2445,16 +2466,14 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
             continue
         if review["finding"] != "photo" or attempt == 2:
             break
-        # 지적한 소품을 다시 넣으라는 상충 지시가 남지 않도록 연출도 교체합니다.
-        revised = {**concept,
-                   "art_direction": ("A broad abstract paper sweep with a tapered edge following the product. "
-                                     "Keep the open area evenly lit with a single light or dark tone."),
-                   "accents": "Preserve the existing physical arrangement. No new props."}
+        # 수량과 실물 복구가 우선일 때는 사진 생성에서 소품과 모방 형태를 빼고 연출 의도는 보존합니다.
+        # 복구된 상품은 이후 다시 그리지 않고 검증된 마스크 뒤에만 배경을 디자인합니다.
+        revised = {**concept, "art_direction": rule["restore_subject_prompt"],
+                   "accents": "Keep the real contact light and shadow of this item. No new props."}
         if attempt:
-            revised.update(backdrop="Preserve the original vessels. Use broad consistent studio lighting.",
-                           scene_layout="Keep all original items as one group, framed with space around it.")
-        concept.update(revised)
-        prompt = plate_request(concept, rule) + _repair_request(review)
+            revised.update(backdrop="Preserve the original vessels and the open field lighting.",
+                           scene_layout="Keep every original item together with visible edges as in the source.")
+        prompt = plate_request(revised, rule) + _repair_request(review)
         repair = "photo"
     return plate, attempts
 
@@ -2816,6 +2835,9 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
         artifacts.extend(attempt.get("raw_files", []))
         artifacts.extend(attempt.get("cover", {}).get("files", {}).values())
         artifacts.extend(attempt.get("contour", {}).get("files", {}).values())
+        for key in ("before_graphic", "graphic"):
+            if attempt.get(key, {}).get("candidate_file"):
+                artifacts.append(attempt[key]["candidate_file"])
         artifacts.extend(attempt.get("tones", {}).get("files", {}).values())
         artifacts.extend(attempt.get("layout_comparison", {}).get("files", {}).values())
         artifacts.extend(attempt.get("lettering_options", {}).get("files", {}).values())
@@ -3363,6 +3385,31 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                     if art["finding"] == "composition":
                         cleared = review
                     review = art
+            # 촬영 보정으로 사라진 연출과 분리된 구도만 보완합니다. 재검수에 실패해도 원안은 바뀌지 않습니다.
+            restored = any(a.get("repair") for a in plate_attempts)
+            if (palette and plate_subject_mask is not None and "graphic" not in entry
+                    and review["finding"] in ("ready", "composition")
+                    and (restored or (review["finding"] == "composition" and concept.get("big_idea")))):
+                from .poster_graphic import choose_graphic
+
+                def validate_scene(scene, candidate):
+                    return _review_graphic(
+                        ai, photo, scene, candidate, placed_headline, support_masks, concept, texts, rule,
+                        previous=final, issue=review, proof=proof, lettering_rule=final_rule)
+
+                graphic_name = f"candidate_s{used_seed}{suffix}_graphic.png"
+                changed, entry["graphic"] = choose_graphic(
+                    ai, photo, plate, final, text_layer, plate_subject_mask, concept, rule, folder,
+                    graphic_name, validate=validate_scene)
+                if changed:
+                    entry["before_graphic"] = {"candidate_file": cand_name, "review": review}
+                    plate, final = changed
+                    checks = entry["graphic"]["checks"]
+                    review = checks["poster"]
+                    entry.update(candidate_file=graphic_name, ocr_lettering=checks["lettering"])
+                    entry.setdefault("phone_reviews", []).append({"file": graphic_name, **checks["phone"]})
+                    entry.setdefault("art_reviews", []).append({"file": graphic_name, **checks["art"]})
+                    placement_info.pop("actual_placed_contrast_gap", None)
             entry["review"] = review
             if review["finding"] == "ready":
                 entry["status"] = "ok"
