@@ -3148,3 +3148,20 @@ def test_second_copy_edit_is_proved_blind_and_cannot_cycle():
         plan(dict(second, corrected=draft["headline"]))
     with pytest.raises(ValueError):
         plan(second, dict(second, corrected="또 다른 문구"))
+
+
+def test_review_detail_shows_both_ends_and_neighbour_even_when_all_ink_is_dark():
+    plate = Image.new("RGB", (300, 240), "white")
+    plate.paste("green", (174, 129, 181, 147))
+    layer = Image.new("RGBA", plate.size)
+    layer.paste("black", (113, 89, 135, 129))
+    layer.paste("black", (225, 89, 239, 129))
+    final = Image.alpha_composite(plate.convert("RGBA"), layer).convert("RGB")
+    mask = np.zeros((240, 300), bool)
+    mask[184:202, 35:52] = True
+    final.paste("red", (35, 184, 52, 202))
+    detail = poster_ad._reading_detail(plate, final, layer, [mask])
+    assert detail.getpixel((40, 40)) == detail.getpixel((258, 40)) == (0, 0, 0)
+    assert detail.getpixel((149, 109)) == (0, 128, 0)
+    assert detail.getpixel((37, 175)) == (255, 0, 0)
+    assert poster_ad._reading_detail(plate, final, Image.new("RGBA", plate.size)) is final

@@ -1563,24 +1563,18 @@ def _choose_price(ai, plate, boxes, palette, rule):
 
 
 def _reading_detail(plate, final, layer, support_masks=()):
-    """전체 검수와 함께 볼 획 주변을 찾습니다. 대비 값은 확대 위치를 고르는 데만 씁니다."""
-    from scipy.ndimage import uniform_filter
-
-    delta = np.abs(np.asarray(final.convert("L"), dtype=np.float32) - np.asarray(plate.convert("L")))
-    weight = np.asarray(layer.getchannel("A")) > 180
-    side = max(1, round(min(plate.size) * 0.08))
-    weak = uniform_filter(np.maximum(100 - delta, 0) * weight, side)
-    y, x = np.unravel_index(weak.argmax(), weak.shape)
-    width, height = min(plate.width, 5 * side), min(plate.height, 3 * side)
-    left = min(plate.width - width, max(0, x - width // 2))
-    top = min(plate.height - height, max(0, y - height // 2))
-    details = [final.crop((left, top, left + width, top + height))]
-    for mask in support_masks:
-        bounds = Image.fromarray(mask).getbbox()
-        if bounds:
-            x1, y1, x2, y2 = bounds
-            details.append(final.crop((max(0, x1-12), max(0, y1-12),
-                                       min(plate.width, x2+12), min(plate.height, y2+12))))
+    """제목 전체와 인접한 상품 경계, 판매 문구를 실제로 인쇄된 위치에서 확대합니다."""
+    details = []
+    for index, mask in enumerate([layer.getchannel("A"), *map(Image.fromarray, support_masks)]):
+        bounds = mask.getbbox()
+        if not bounds:
+            continue
+        x1, y1, x2, y2 = bounds
+        margin = 12 if index else max(1, (y2 - y1) // 4)
+        details.append(final.crop((max(0, x1 - margin), max(0, y1 - margin),
+                                   min(plate.width, x2 + margin), min(plate.height, y2 + margin))))
+    if not details:
+        return final
     strip = Image.new("RGB", (max(im.width for im in details), sum(im.height+8 for im in details)), "#888888")
     offset = 0
     for im in details:
