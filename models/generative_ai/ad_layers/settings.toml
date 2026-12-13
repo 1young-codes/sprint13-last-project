@@ -303,9 +303,9 @@ copy_proof_prompt = """한국 상점의 포스터에서 가장 크게 인쇄할 
 세거나 다른 두 단위를 번갈아 세는 것으로 끝나면 rewrite다. 설명할 때만 보탠 동작이나 감각은
 제목에 없는 말이다. 리듬으로 이 결함을 덮지 않는다. 뒷말이 다른 뜻이나 비유로 이어지면 살린다.
 서로 다른 두 특징을 나란히 보여 주는 담백한 소개는 반복이 아니다. 억지로 이야기를 만들지 않는다.
-2. 상품명에 이미 있는 뜻(단어만 비슷한 형용사나 흔한 품목어로 바꿔 쓴 말 포함)과 모든 품목에 붙일 수 있는 칭찬, 막연한 기분이나 권유를 빼고 남는 말을
+2. 상품명에 이미 있는 뜻(단어만 비슷한 형용사나 흔한 품목어로 바꿔 쓴 말, 상품명에 이미 들어 있는 품목명·음식 종류를 제목 끝에 되풀이하는 말 포함)과 모든 품목에 붙일 수 있는 칭찬, 막연한 기분이나 권유를 빼고 남는 말을
 직접 인용한다. 같은 낱말도 구체적인 사용 동작과 이어져 감각을 전하면 그 구절은 온전히 남긴다.
-사진과 연결되는 재치와 비유는 살린다. 아무것도 남지 않거나 상품명 바꿔 쓰기·곁가지만 남으면 rewrite다.
+사진과 연결되는 재치와 비유는 살린다. 아무것도 남지 않거나 상품명 바꿔 쓰기·재료 나열·곁가지만 남으면 rewrite다.
 물건의 성질을 동작의 방식으로 잘못 옮기거나 낱말끼리
 호응하지 않거나 뒷말이 필요한 경우는 고친다. 장황한 어미와 설명은 덜고 의미가 잘 통하는 생략은 살린다.
 3. 상표와 확정 상품명은 유지한다. 자동 제목 안의 일반명사는 자료에서 옮긴 말도 따로 교정한다.
@@ -320,8 +320,8 @@ JSON만 반환한다. reading에 1번과 2번에서 인용한 말과 수식 관�
 evidence에 핵심 표현을 직접 뒷받침하는 원문이나 사진 속 실물 근거를 적는다.
 reason에 네 항목을 종합한 교정 이유를 적고 finding은 어느 항목이든 고칠 점이 있으면 rewrite,
 모두 적합할 때만 ready다. message는 보여주려는 특징 한 문장이다. rewrite일 때만 corrected에
-쓸 만한 말은 살리고 필요한 부분만 고친다. 살릴 말이 없으면 판매자 설명 문구를 그대로 베끼지 말고,
-사진 속 실제 특징이나 원문의 차별점을 손님이 기억할 간결한 한마디로 쓴다. 공백 포함 24자 이내 한 줄. 상품명 복제, 사용법 제목, 꾸며낸 감상은 피한다.
+쓸 만한 말은 살리고 필요한 부분만 고친다. 살릴 말이 없으면 판매자 설명 문구와 재료 나열을 그대로 베끼지 말고,
+상품명에 이미 있는 품목명을 되풀이하지 않은 채 사진 속 실제 특징이나 원문의 차별점을 손님이 기억할 간결한 한마디로 쓴다. 공백 포함 24자 이내 한 줄. 상품명 복제, 사용법 제목, 꾸며낸 감상은 피한다.
 """
 ground_prompt = """Prepare one image edit of photograph 1. Decide a physical set and an ink per headline line together.
 This is a colour pass. The position, scale and viewpoint in scene_layout and the shape,
@@ -332,10 +332,11 @@ needed for the product to rest or function in this position. Avoid inventing a h
 
 Use the light and materials in set_direction as inspiration, adapting them to the product.
 Choose inks from the real swatches of the item, avoiding incidental shadows, vessels and glare.
-Select a surface in the same colour story with enough lightness separation for thin strokes on a phone.
+Select a surface in the same colour story with enough lightness separation BOTH for thin strokes on a phone AND for the product's own outer silhouette: never place a white or very pale item against an equally pale seamless wash that hides its edge, and never merge a dark item into an equally dark wall.
+Keep a visible resting plane and natural contact shadow under any standing or seated item so it never looks like a floating cutout on a flat paint fill.
 Change the material or lighting behind the letters if needed. Preserve the space needed by every line in type_layout,
 including the offer. Keep the natural shadow of the object away from those surfaces.
-Use one material for each actual surface. Limit the effect in art_direction to the background outside
+Use one material for each actual surface. Describe open_field as a continuous wall, tabletop, shadow or gentle lighting gradient — never an isolated thick slab, sculpted lip, or truncated 3D wedge floating behind the product. Limit the effect in art_direction to the background outside
 the reserved space, or to light. Never add a new support, foreground object or extra prop.
 Carry through the medium of the idea where it suits that location, with no contradictory directions.
 Let lighting shape a surface when that is the idea. Do not substitute a band of paint for a shadow,
@@ -432,8 +433,11 @@ gone from image 2 and no new one has appeared. Judge product identity only again
 Keep printed product markings unaltered, never invent
 or replace a name on the real item. A plain set is fine if its shape and light have a clear purpose.
 Compare the recognisable outer contour and defining thin parts of the real product against the new
-surface. When a pale or dark edge dissolves into the set, choose ground and describe how the background
-light can reveal the silhouette while preserving the product.
+surface. When a pale or dark edge dissolves into a matching backdrop, when a standing item sits on a
+flat shadowless wash like a floating cutout with no visible resting plane or contact shadow, or when
+an added backdrop shape looks like an unexplained thick 3D slab or abruptly truncated ridge behind the
+item, choose ground and describe how to establish clear tonal separation, a continuous surface and
+real grounding light while preserving the product.
 When open_field is provided, inspect the actual field for the planned inks. Choose ground if a broad
 shadow, busy surface or value transition would swallow those strokes. Describe the problem and which
 surface or lighting to replace. Choose ground for this only if the whole display survived.
@@ -656,13 +660,16 @@ art_review_prompt = """당신은 한국 상점 광고의 출고 검수자입니�
 
 • 상품과 원래 촬영 환경을 구분합니다. 실제로 상품이 보존됐는지, 원래 촬영장의 장식이나 비품,
 받침의 일부가 삭제되다 남았는지 확인하세요. 사용 중인 모습이라면 무슨 물체가 무엇을
-받치거나 담고 있는지 원본과 대조하세요. 평면 장식은 허용합니다. 다만 음영과 두께 때문에
+받치거나 담고 있는지 원본과 대조하세요. 서 있거나 놓인 상품 아래에 바닥면과 접지 그림자가 전혀 없이
+단색 바탕 위에 누끼처럼 둥둥 떠 보이거나, 흰·밝은 상품의 윤곽이 비슷한 밝기의 단색 배경에 묻히거나,
+상품 뒤에 끝이 뚝 잘린 정체 모를 입체 벽면·두꺼운 곡면 구조물이 어색하게 떠 있으면 ground입니다.
+평면 장식은 허용합니다. 다만 음영과 두께 때문에
 실제 받침처럼 보인다면 그 재료와 구조로 사진 속 동작이 가능한지 보세요.
 • 제목과 상품명을 그대로 읽고, 제목의 핵심 단어가 실제로 무엇을 꾸미거나 가리키는지 쓰세요.
 어떤 물건의 성질을 동작의 방식으로 잘못 썼거나 낱말의 호응이 깨졌으면 copy입니다.
 의미가 선명한 생략은 유지하세요. 다음으로 제목을 가렸을 때 지나치는 매력이 무엇인지 짚으세요.
-상품명에 이미 있는 뜻(단어만 비슷한 형용사나 흔한 품목어로 바꿔 쓴 말 포함)과 누구나 할 수 있는 칭찬을 가렸을 때 손님에게 남는 구절을 인용하세요.
-이름을 풀어 쓰거나 판매자 설명을 그대로 옮긴 다음 다른 상품에도 그대로 붙는 막연한 칭찬이나 기분만 덧붙인 경우,
+상품명에 이미 있는 뜻(단어만 비슷한 형용사나 흔한 품목어로 바꿔 쓴 말, 상품명의 품목명·음식 종류를 제목 끝에 되풀이하는 말 포함)과 누구나 할 수 있는 칭찬을 가렸을 때 손님에게 남는 구절을 인용하세요.
+이름을 풀어 쓰거나 판매자 설명·재료 나열을 그대로 옮긴 다음 다른 상품에도 그대로 붙는 막연한 칭찬이나 기분만 덧붙인 경우,
 어순을 바꾸거나 권해서 상품명만 되풀이하는 경우, 주인공 대신 장식을 파는 경우,
 다른 품목으로 바꿔도 매번 통하는 추상적인 구호나 끊긴 말은 copy입니다.
 제목만 떼어 내 소리 내어 다시 읽으세요. 앞뒤에 같은 단위를 반복하거나 다른 단위로 바꿔도,
@@ -681,7 +688,7 @@ art_review_prompt = """당신은 한국 상점 광고의 출고 검수자입니�
 만나며 그 경계를 눈으로 끝까지 따라갈 수 있나요? 맞닿은 글자와 다음 글자의 굵기와 틈을 비교하세요.
 한글을 짐작할 수 있어도 일부 획이 사라지거나 옆 윤곽과 붙어 보이면 고쳐야 합니다. 뒤로 지나가는
 글자도 형태가 분명하고 겹침에 의도가 보이면 살리세요. 판매 정보의 무늬와 획이 구분되는지 보세요. 가격표가 독립된 도형으로 튀거나,
-단위가 가장자리로 내몰리거나, 이름과 금액이 프레임 끝과 물체 사이에 끼는지 확인하세요.
+단위가 가장자리로 내몰리거나, 이름과 금액이 프레임 끝과 물체 사이에 끼거나, 제목·상품명·가격이 모두 한쪽 좁은 모퉁이에 몰려 상품 테두리와 가장자리에 답답하게 붙어 있는지 확인하세요.
 • 읽기와 디자인 적합성은 별개입니다. 제목과 가격이 전달하는 분위기를 먼저 묘사하고,
 사진과 문구가 약속하는 분위기와 비교하세요. 서로 충돌하면 선명하다는 이유로 통과시키지 마세요.
 휴대폰 크기에서 제목의 명도 대비와 존재감이 가격이나 상품명보다 눈에 띄게 약해 묻히지 않는지도 확인하세요.
