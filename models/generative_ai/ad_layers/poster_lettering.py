@@ -8,6 +8,30 @@ from .layers import to_float
 from .studio import phone_preview
 
 
+def line_zones(alpha, rhythm):
+    """두 행 사이에 빈 길이 없으면 글자를 가르지 않습니다."""
+    mask = np.asarray(alpha) > 127
+    if not mask.any():
+        return []
+    # 굽은 제목은 수평 절단선 대신 기준선을 따라 두 줄 사이의 빈 공간을 찾습니다.
+    yy, xx = np.nonzero(np.asarray(alpha) > 8)
+    x = (np.arange(alpha.width) - xx.min()) / max(1, np.ptp(xx))
+    bend = 4 * (x - 0.5) ** 2 - 0.5 if rhythm in ("arch", "bowl") else x - 0.5
+    sign = {"arch": 1, "fall": 1, "rise": -1, "bowl": -1}.get(rhythm, 0)
+    for strength in (0, 0.19, 0.16, 0.22) if sign else (0,):
+        offset = np.rint(bend * np.ptp(yy) * sign * strength).astype(int)
+        heights = yy - offset[xx]
+        mid = (heights.min() + heights.max()) / 2
+        blank = np.setdiff1d(np.arange(heights.min(), heights.max()), heights)
+        gaps = blank[abs(blank - mid) < np.ptp(heights) * 0.18]
+        if gaps.size:
+            line = gaps[np.argmin(abs(gaps - mid))]
+            first = np.arange(alpha.height)[:, None] < line + offset
+            if (first & mask).any() and (~first & mask).any():
+                return [first, ~first]
+    return []
+
+
 def read_intact_line(ai, alpha, lines, seen, rule, *, read, strokes, normalize, disputed=()):
     """두 행 사이에 절단해도 되는 여백이 있고 한 줄만 맞을 때 그 줄을 별도로 검증합니다."""
     if len(lines) != 2 or not seen:

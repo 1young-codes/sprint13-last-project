@@ -3272,3 +3272,24 @@ def test_arranged_title_must_read_in_order_and_break_between_words():
     assert not poster_ad._intact_arrangement(["커", "피 곁의 딸기"], original, 2)
     assert not poster_ad._intact_arrangement(["커피 곁의", "딸키"], original, 2)
     assert not poster_ad._intact_arrangement([original], original, 2)
+
+
+def test_reflow_follows_the_tilted_space_between_two_printed_lines():
+    from models.generative_ai.ad_layers.poster_reframe import _title_parts
+
+    ink = Image.new("RGBA", (200, 110))
+    for x in range(200):
+        y = x // 10
+        ink.paste("#6A1719", (x, y, x+1, y+40))
+        ink.paste("#126950", (x, y+50, x+1, y+90))
+    # 두 행이 같은 높이에 걸치므로 가로로 자를 수 없습니다.
+    assert _title_parts(ink, ["고운", "결"]) == [ink]
+    parts = _title_parts(ink, ["고운", "결"], "fall")
+    assert len(parts) == 2
+    for part, colour in zip(parts, [(106, 23, 25), (18, 105, 80)]):
+        pixels = np.asarray(part)
+        solid = pixels[pixels[:, :, 3] > 0]
+        assert len(solid) == 200 * 40
+        assert (solid[:, :3] == colour).all()
+    ink.paste("#126950", (90, 0, 100, 110))
+    assert _title_parts(ink, ["고운", "결"], "fall") == [ink]

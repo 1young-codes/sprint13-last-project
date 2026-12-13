@@ -230,8 +230,17 @@ def choose_spacing(ai, plate, title, subject, placement, boxes, masks, targets, 
     return choices[selected], record
 
 
-def _title_parts(ink, lines):
-    """한 줄짜리 제목은 단어 사이에서만 나눠 새 조판을 시도합니다."""
+def _title_parts(ink, lines, rhythm=None):
+    """기존 두 줄은 행간에서, 한 줄은 단어 사이에서만 나눕니다."""
+    if len(lines) == 2:
+        from .poster_lettering import line_zones
+
+        zones = line_zones(ink.getchannel("A"), rhythm)
+        if not zones:
+            return [ink]
+        data = np.asarray(ink)
+        parts = [Image.fromarray(data * zone[:, :, None]) for zone in zones]
+        return [part.crop(part.getbbox()) for part in parts]
     if len(lines) != 1 or len(lines[0].split()) < 2:
         return [ink]
     ink = ink.crop(ink.getbbox())
@@ -321,7 +330,7 @@ def propose_arrangement(ai, plate, title, subject, placement, concept, texts, ru
         ink = title.crop(title.getbbox())
     if not ink.getbbox():
         return None
-    parts = _title_parts(ink, lines)
+    parts = _title_parts(ink, lines, concept.get("baseline"))
     images = [plate_image.convert("RGB") for plate_image in (previous, plate, mask)]
     names = ("title", "tail")[:len(parts)]
     x, y, r, b = bounds

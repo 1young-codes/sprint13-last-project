@@ -1427,30 +1427,15 @@ def _shape_wordmark(image, rhythm, *, shifts=None):
 
 def _ink_headline(layer, plate, boxes, palette, rhythm=None):
     """배치가 끝난 획에 색을 입힙니다. 행간이 없으면 획을 가르지 않고 한 색으로 둡니다."""
+    from .poster_lettering import line_zones
+
     alpha = layer.getchannel("A")
     mask = np.asarray(alpha) > 127
-    rows = np.flatnonzero(mask.any(axis=1))
-    if not rows.size or not boxes:
+    if not mask.any() or not boxes:
         return layer, []
-    zones = [np.ones(mask.shape, dtype=bool)]
-    if len(boxes) == 2:
-        # 굽은 제목은 수평 절단선 대신 기준선을 따라 두 줄 사이의 빈 공간을 찾습니다.
-        yy, xx = np.nonzero(np.asarray(alpha) > 8)
-        x = (np.arange(layer.width) - xx.min()) / max(1, np.ptp(xx))
-        bend = 4 * (x - 0.5) ** 2 - 0.5 if rhythm in ("arch", "bowl") else x - 0.5
-        sign = {"arch": 1, "fall": 1, "rise": -1, "bowl": -1}.get(rhythm, 0)
-        for strength in (0, 0.19, 0.16, 0.22) if sign else (0,):
-            offset = np.rint(bend * np.ptp(yy) * sign * strength).astype(int)
-            heights = yy - offset[xx]
-            mid = (heights.min() + heights.max()) / 2
-            blank = np.setdiff1d(np.arange(heights.min(), heights.max()), heights)
-            gaps = blank[abs(blank - mid) < np.ptp(heights) * 0.18]
-            if gaps.size:
-                line = gaps[np.argmin(abs(gaps - mid))]
-                first = np.arange(layer.height)[:, None] < line + offset
-                if (first & mask).any() and (~first & mask).any():
-                    zones = [first, ~first]
-                    break
+    zones = line_zones(alpha, rhythm) if len(boxes) == 2 else []
+    if not zones:
+        zones = [np.ones(mask.shape, dtype=bool)]
     inks = []
     background = np.asarray(plate.convert("L"))
     result = Image.new("RGBA", layer.size)
