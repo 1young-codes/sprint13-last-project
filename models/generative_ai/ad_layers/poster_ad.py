@@ -2522,6 +2522,9 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
     attempts = []
     source, repair = photo, None
     for attempt in range(3):
+        # 원본부터 다시 시작하면 중간에 지운 소품의 인쇄도 되살아납니다.
+        if source is photo and any(step["lettering"] for step in attempts):
+            prompt += "\n" + rule["replace_surface_prompt"]
         plate = model.edit(source, prompt, base_seed + attempt, steps, size=size).resize(size)
         seen = read_lettering(ai, plate, rule)
         entry = {"seed": base_seed + attempt, "prompt": prompt, "lettering": seen,
@@ -2542,7 +2545,7 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
             # 생성된 가짜 단어를 다음 프롬프트에 복사하면 같은 자리에 다시 새겨질 수 있습니다.
             if repair == "clean_surface":
                 source, repair = photo, "replace_surface"
-                prompt = plate_request(concept, rule) + "\n" + rule["replace_surface_prompt"]
+                prompt = plate_request(concept, rule)
             else:
                 source, repair = plate, "clean_surface"
                 prompt = rule["clean_surface_prompt"]

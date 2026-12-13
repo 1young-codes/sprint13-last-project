@@ -842,17 +842,17 @@ engraved marks, stamps and stray symbols with a continuous clean matching materi
 lighting. No ornaments or emblems. Keep the framing, composition, colour, shadows and every detail
 of the real merchandise exactly as photographed. Preserve all genuine product packaging, its original
 printed details and labels. Do not add, remove or replace any sale items."""
-replace_surface_prompt = """Use only unbranded, undecorated materials for the entire set. Replace
-all supporting surfaces with smooth plain uninterrupted unprinted versions. Omit incidental props.
-All edges, rims and bases must be clean with a seamless finish. Preserve the merchandise and the
-markings on its genuine packaging exactly. This takes precedence over any conflicting set styling."""
+replace_surface_prompt = """Keep the merchandise and all its printed details unchanged. Make every
+incidental surface around the merchandise clean and unbranded. Use smooth, uninterrupted material
+on prop edges, rims and bases. Preserve actual supports, connections, shadows and framing."""
 # QwenImageModel.edit은 true_cfg_scale=1입니다. 사진과 제목에 맞는 금지 사항을 각 편집 요청에 직접 넣습니다.
 plate_prompt = """Reframe the product in this photo. {scene_layout}
 Keep this area unobstructed. {open_field}
 Replace the previous setting. {backdrop}
 {art_direction}
 {accents}
-Keep the exact item count, shape, texture, colour, packaging and existing label.
+Keep the exact item count, shape, texture, colour, packaging and label of the product for sale.
+Use plain, unprinted materials for incidental props and their edges.
 Keep complete items intact. Keep unknown parts outside the frame or in the original shadow.
 Maintain real supports, connections and contact shadows. Keep the open area evenly lit.
 No extra items, reconstructed parts, new cuts, stray props, leftover edges, floating parts, people or hands.

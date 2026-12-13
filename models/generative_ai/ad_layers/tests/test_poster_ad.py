@@ -3014,3 +3014,18 @@ def test_side_title_preserves_size_and_gets_its_own_offer_and_reading(tmp_path, 
     assert plans == [False, True] and not ai.answers
     assert record["pick"] == "side" and result[0] is plate and result[1].tobytes() == side.tobytes()
     assert all(box["side"] for box in result[3]) and result[3] == record["side_boxes"]
+
+
+def test_reshooting_from_original_keeps_previous_surface_cleanup():
+    photo = Image.new("RGB", (40, 40), "white")
+    issue = {**READY, "finding": "photo", "fix": "Restore the outer edge."}
+    ai = FakeAI({"lettering": ["SOMETHING"]}, {"lettering": []}, issue, {"lettering": []}, READY)
+    model = FakeModel()
+    settings = load_settings()
+    _, history = poster_ad.make_plate(model, ai, photo, {}, photo.size, settings, TEXTS)
+    assert [step["repair"] for step in history] == [None, "clean_surface", "photo"]
+    assert model.images[-1] is photo
+    last = history[-1]["prompt"]
+    assert issue["fix"] in last and last.endswith(settings["poster"]["replace_surface_prompt"])
+    assert "SOMETHING" not in last and last == model.prompts[-1]
+    assert history[-1]["review"]["finding"] == "ready" and not ai.answers
