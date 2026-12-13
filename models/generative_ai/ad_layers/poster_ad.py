@@ -2912,7 +2912,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
     min_fg_ratio = float(rule.get("min_headline_px_ratio", 0.004))
     repair_font = None
 
-    source_plate = plate
+    source_plate, source_mask = plate, plate_subject_mask
     price_options = {}
 
     def draw_support(items, *, preserve=()):
@@ -2992,7 +2992,8 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
             if attempts[-1].get("lettering_options", {}).get("pick") != "mixed":
                 repair_font = (DISPLAY_FONTS.get(axes.get("type_voice"), "pretendard_bold")
                                if not repair_font else "noto_sans_kr")
-        plate = source_plate
+        plate, plate_subject_mask = source_plate, source_mask
+        price_options.clear()
         used_seed = base_seed + attempt
         title_shifts.clear()
         comparison = {}
@@ -3203,7 +3204,8 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
         headline_plate = plate
         repairs = {"product": 0, "price": 0}
         # 한 항목의 시도가 끝나도 뒤늦게 발견된 다른 항목은 자체 수정 기회를 보장합니다.
-        for revision in range(2 + 2 * len(repairs)):
+        # 기존 부분 조정을 소진하면 상품과 제목을 함께 재구성한 안을 한 번 더 검수합니다.
+        for revision in range(3 + 2 * len(repairs)):
             cand_name = f"candidate_s{used_seed}{suffix}.png"
             surface_record = None
             if palette and plate_subject_mask is not None:
@@ -3319,39 +3321,64 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
                 before, suffix = "before_edge", "_edge"
             elif review["finding"] in SUPPORT_REPAIRS:
                 targets = SUPPORT_REPAIRS[review["finding"]]
-                if all(repairs[role] >= 2 for role in targets):
-                    break
-                for role in targets:
-                    repairs[role] += 1
-                prior = next((step for step in reversed(entry.get("support_history", []))
-                              if set(targets).intersection(SUPPORT_REPAIRS[step["review"]["finding"]])), None)
+                recompose = all(repairs[role] >= 2 for role in targets)
+                if not recompose:
+                    for role in targets:
+                        repairs[role] += 1
+                    prior = next((step for step in reversed(entry.get("support_history", []))
+                                  if set(targets).intersection(SUPPORT_REPAIRS[step["review"]["finding"]])), None)
 
-                def option(request):
-                    revised, preserve = _revise_support(
-                        ai, plate, placed_headline, adj_support_boxes, concept, texts, rule, request, final,
-                        prior=prior)
-                    return draw_support(revised, preserve=preserve)
+                    def option(request):
+                        revised, preserve = _revise_support(
+                            ai, plate, placed_headline, adj_support_boxes, concept, texts, rule, request, final,
+                            prior=prior)
+                        return draw_support(revised, preserve=preserve)
 
-                updated, layer, masks = option(review)
-                if (prior and review["finding"] != "support"
-                        and review["finding"] in SUPPORT_REPAIRS[prior["review"]["finding"]]):
-                    joint = option({**review, "finding": "support",
-                                    "keep": "Photo, title, exact copy, colour harmony and hierarchy.",
-                                    "fix": "Recompose product and price together as a related pair. "
-                                           "Leave visible space between them, the subject and outer edges. "
-                                           "Make both easy to read at phone size. Resolve: " + review["observation"]})
-                    if joint[1].tobytes() not in (support_layer.tobytes(), layer.tobytes()):
-                        decision = _compare_support(ai, plate, placed_headline, final, layer, joint[1], review, rule)
-                        entry["support_comparison"] = decision
-                        if decision["pick"] == "joint":
-                            updated, layer, masks = joint
-                if layer.tobytes() == support_layer.tobytes():
-                    break
+                    updated, layer, masks = option(review)
+                    if (prior and review["finding"] != "support"
+                            and review["finding"] in SUPPORT_REPAIRS[prior["review"]["finding"]]):
+                        joint = option({**review, "finding": "support",
+                                        "keep": "Photo, title, exact copy, colour harmony and hierarchy.",
+                                        "fix": "Recompose product and price together as a related pair. "
+                                               "Leave visible space between them, the subject and outer edges. "
+                                               "Make both easy to read at phone size. Resolve: " + review["observation"]})
+                        if joint[1].tobytes() not in (support_layer.tobytes(), layer.tobytes()):
+                            decision = _compare_support(ai, plate, placed_headline, final, layer, joint[1], review, rule)
+                            entry["support_comparison"] = decision
+                            if decision["pick"] == "joint":
+                                updated, layer, masks = joint
+                    recompose = layer.tobytes() == support_layer.tobytes()
+                if recompose:
+                    if not palette or plate_subject_mask is None or "reframe" in entry:
+                        break
+                    from .poster_reframe import propose_frame
+
+                    framed = propose_frame(ai, headline_plate, placed_headline, plate_subject_mask,
+                                           placement_info, adj_support_boxes, support_masks, targets,
+                                           concept, texts, rule, final, plan=plan_guide_boxes)
+                    if framed is None:
+                        break
+                    plate, placed_headline, plate_subject_mask, placement_info, frame, proposed = framed
+                    entry["reframe"] = frame
+                    headline_plate = plate
+                    price_options.clear()
+                    updated, layer, masks = draw_support(proposed)
+                    pxy = placement_info["placed_xyxy"]
+                    last_placement = entry["placement_1to1"] = placement_info
+                    entry["placed_w_ratio"] = round((pxy[2] - pxy[0]) / size[0], 4)
+                    entry["placed_h_ratio"] = round((pxy[3] - pxy[1]) / size[1], 4)
+                    issue = {"finding": "support", "scope": "reframe", "observation": review["observation"],
+                             "fix": "Change the framing and both labels to solve the repeated spacing issue. "
+                                    "Preserve the original silhouette, title character and product impact."}
+                    before, suffix = "before_reframe", suffix + "_reframed"
+                else:
+                    before, suffix = (("before_refinement", suffix + "_refined") if revision
+                                      else ("before_support", "_support"))
+                    if "reframe" not in entry:
+                        support_boxes = updated
                 adj_support_boxes, support_layer, support_masks = updated, layer, masks
-                support_boxes = adj_support_boxes
                 last_overlap_unresolved = _has_support_overlap(adj_support_boxes, pxy, size)
                 last_subject_nudge = []
-                before, suffix = ("before_refinement", suffix + "_refined") if revision else ("before_support", "_support")
             else:
                 break
             entry[before] = {k: entry.pop(k) for k in ("candidate_file", "review", "support_boxes",

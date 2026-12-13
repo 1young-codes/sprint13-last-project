@@ -2030,3 +2030,130 @@ def test_plate_rejection_during_replan_keeps_the_previous_draft_separate(tmp_pat
     assert (tmp_path / record["failed_candidate_file"]).read_bytes() == b"previous"
     assert (tmp_path / "failed_ad.png").read_bytes() == b"plate"
     assert not (tmp_path / "ad.png").exists() and not record["ok"]
+
+
+def _frame_inputs():
+    plate = Image.new("RGB", (240, 180), "white")
+    plate.paste("green", (45, 52, 205, 164))
+    title = Image.new("RGBA", plate.size)
+    title.paste("black", (20, 8, 180, 42))
+    subject = np.zeros((180, 240), dtype=bool)
+    subject[52:164, 45:205] = True
+    placement = {"placed_xyxy": [20, 8, 180, 42], "scale": 1.0, "actual_placed_contrast_gap": 234.5}
+    boxes = [{"role": "price"}, {"role": "product"}]
+    masks = np.zeros((2, 180, 240), dtype=bool)
+    masks[0, 156:174, 142:222] = True
+    masks[1, 158:174, 16:126] = True
+    return plate, title, subject, placement, boxes, masks
+
+
+def test_reframe_only_proposes_space_on_the_crowded_side_preserving_proportions():
+    from models.generative_ai.ad_layers.poster_reframe import reframe
+
+    args = _frame_inputs()
+    plate, title, subject, placement, *_ = args
+    photo, text, mask, info, details = reframe(*args, ("product",))
+    assert details["edge"] == "bottom" and info["scale"] == details["scale"] < 1
+    x1, y1, x2, y2 = Image.fromarray(mask).getbbox()
+    assert 180 - y2 == details["margin"] and x2 - x1 == pytest.approx(160 * info["scale"], abs=1)
+    assert y2 - y1 == pytest.approx(112 * info["scale"], abs=1)
+    assert list(text.getbbox()) == info["placed_xyxy"]
+    assert photo.getpixel(((x1+x2)//2, (y1+y2)//2)) == plate.getpixel((100, 100))
+    assert photo.getpixel((100, 177)) == (255, 255, 255)
+    assert "actual_placed_contrast_gap" not in info and "actual_placed_contrast_gap" in placement
+    assert json.loads(json.dumps(details))["previous_placement"] == placement
+    assert title.getbbox() == (20, 8, 180, 42) and subject.sum() == 160 * 112
+
+
+def test_reframe_measures_the_actual_edge_and_skips_already_open_or_cropped_frames():
+    from models.generative_ai.ad_layers.poster_reframe import reframe
+
+    args = _frame_inputs()
+    plate, title, subject, placement, boxes, masks = args
+    subject[100:] = False
+    assert reframe(*args, ("price",)) is None
+    subject[100:, 45:205] = True
+    assert reframe(*args, ("price",)) is None
+    subject[:] = False
+    assert reframe(*args, ("price",)) is None
+    subject[50:150, 12:200] = True
+    masks[:] = False
+    masks[1, 80:92, 4:41] = True
+    assert reframe(*args, ("price",)) is None
+    assert reframe(*args, ("product",))[-1]["edge"] == "left"
+
+
+def test_new_frame_needs_both_labels_and_keeps_an_independent_copy_of_the_old_poster():
+    from models.generative_ai.ad_layers.poster_reframe import propose_frame
+
+    def run(items):
+        def plan(ai, photo, context, texts, rule, *, previous):
+            assert "bottom" in context["type_layout"] and "old" not in context
+            assert previous is rejected and photo.tobytes() != previous.tobytes()
+            assert texts == TEXTS
+            return items
+
+        return propose_frame(None, *args, ("product",), {"old": True}, TEXTS,
+                             load_settings()["poster"], rejected, plan=plan)
+
+    args = _frame_inputs()
+    rejected = args[0]
+    assert run([{"role": "price"}, {"role": "product", "fallback": True}]) is None
+    assert run([{"role": "product"}]) is None
+    chosen = run([{"role": "product"}, {"role": "price"}])
+    assert [b["role"] for b in chosen[-1]] == ["price", "product"]
+
+
+@pytest.mark.parametrize("approval", [True, False])
+def test_reframe_reenters_full_review_and_saves_reproducible_layers(tmp_path, monkeypatch, approval):
+    from models.generative_ai.ad_layers import poster_layout, poster_tones
+
+    plate, _, subject, _, _, masks = _frame_inputs()
+    boxes = [
+        {"role": "headline", "text": TEXTS[0], "box": [0.1, 0.05, 0.9, 0.25], "color": "#111111"},
+        {"role": "price", "text": TEXTS[2], "box": [0.6, 0.87, 0.92, 0.96]},
+        {"role": "product", "text": TEXTS[1], "box": [0.1, 0.87, 0.52, 0.96]},
+    ]
+    styled = Image.new("RGB", plate.size, "white")
+    ImageDraw.Draw(styled).rectangle((30, 30, 210, 80), fill="black")
+    monkeypatch.setattr(poster_ad, "_compute_subject_mask", lambda *args: subject)
+    monkeypatch.setattr(poster_ad, "_plan_ground", lambda ai, photo, concept, *a, **k: concept)
+    monkeypatch.setattr(poster_ad, "render_headline_blueprint",
+                        lambda *a, **k: (Image.new("RGB", plate.size, "white"), {}))
+    monkeypatch.setattr(poster_ad, "_ensure_headline_presence", lambda a, b, m: (a, b))
+    monkeypatch.setattr(poster_ad, "_check_strokes", lambda *a: None)
+    monkeypatch.setattr(poster_ad, "_ink_support", lambda p, boxes, pal: boxes)
+    monkeypatch.setattr(poster_ad, "_choose_price", lambda ai, p, boxes, pal, r: boxes)
+    monkeypatch.setattr(poster_ad, "_avoid_subject_mask", lambda boxes, *a: (boxes, []))
+    monkeypatch.setattr(poster_ad, "_revise_support", lambda ai, p, t, boxes, *a, **k: (boxes, ()))
+    monkeypatch.setattr(poster_tones, "choose_tones", lambda ai, p, t, *a: (p, t, {"pick": "base"}))
+    monkeypatch.setattr(poster_tones, "choose_sales_surface", lambda ai, p, *a: (p, None))
+    monkeypatch.setattr(poster_layout, "choose_layout",
+                        lambda ai, p, t, initial, *a, **k: (initial, {"pick": "base"}))
+
+    def render(im, items):
+        layer = Image.new("RGBA", im.size)
+        layer.paste("black", (0, 0, *im.size), Image.fromarray(masks.any(axis=0)))
+        return layer, masks
+
+    monkeypatch.setattr(poster_ad, "render_guide_layer", render)
+    issue = {**READY, "finding": "price", "fix": "clear the edge"}
+    final = READY if approval else {**READY, "finding": "ground", "fix": "correct the shadow"}
+    ai = FakeAI({"lettering": []}, READY, {"items": boxes}, {"lettering": TEXTS[:1]},
+                {"lettering": TEXTS}, issue, {"items": boxes}, {"lettering": TEXTS}, READY, READY, final)
+    ok = poster_ad._render_concept(FakeModel([plate, styled]), ai, plate, CONCEPT, TEXTS, plate.size,
+                                   load_settings(), tmp_path, mask_model=object())
+    assert ok == approval and (tmp_path / "ad.png").exists() == approval
+    assert not ai.answers and [call[0] for call in ai.calls[-4:]] == [
+        "poster_lettering", "poster_review", "poster_phone", "poster_art"]
+    assert '"scope": "reframe"' in ai.requests[-3]
+    data = json.loads((tmp_path / "poster.json").read_text(encoding="utf-8"))
+    last = data["attempts"][-1]
+    assert last["before_reframe"]["candidate_file"] == "candidate_s0.png"
+    assert last["review"]["finding"] == final["finding"] and last["reframe"]["edge"] == "bottom"
+    assert last["placement_1to1"] == data["placement_1to1"]
+    assert Image.open(tmp_path / "subject_mask.png").getbbox() == tuple(last["reframe"]["new_bounds"])
+    candidate = Image.open(tmp_path / last["candidate_file"])
+    background = Image.open(tmp_path / "plate.png").convert("RGBA")
+    recovered = Image.alpha_composite(background, Image.open(tmp_path / "text_layer.png")).convert("RGB")
+    assert recovered.tobytes() == candidate.tobytes()
