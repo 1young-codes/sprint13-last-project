@@ -1648,9 +1648,9 @@ def test_cover_compares_real_contact_and_requires_unprompted_reading(tmp_path, p
     result, placement, record = poster_depth.choose_cover(
         ai, plate, title, support, mask, info, "커피 곁의", load_settings()["poster"],
         tmp_path, 1, poster_ad.read_lettering, poster_ad.squeeze)
-    assert record["files"].keys() == {"base", "touch", "wrap"}
+    assert record["files"].keys() == {"base", "touch", "wrap", "spread", "weave", "field"}
     assert all((tmp_path / name).is_file() for name in record["files"].values())
-    assert ai.calls[0][0] == "poster_cover" and len(ai.calls[0][1]) == 5
+    assert ai.calls[0][0] == "poster_cover" and len(ai.calls[0][1]) == 11
     assert all("커피" not in prompt for prompt in ai.requests)
     assert placement["depth_behind_applied"] == applied
     if applied:
@@ -2207,7 +2207,7 @@ def test_recomposition_reenters_full_review_and_saves_layers(tmp_path, monkeypat
     if route in ("reframe", "contour", "spacing"):
         responses.extend([{"lettering": TEXTS}, READY, READY, final])
     ai = FakeAI({"lettering": []}, READY, {"items": boxes}, {"lettering": TEXTS[:1]},
-                {"lettering": TEXTS}, *responses)
+                {"pick": "base", "reason": "현재 글자 크기 유지"}, {"lettering": TEXTS}, *responses)
     ok = poster_ad._render_concept(FakeModel([plate, styled]), ai, plate, CONCEPT, TEXTS, plate.size,
                                    load_settings(), tmp_path, mask_model=object())
     assert ok == approval and (tmp_path / "ad.png").exists() == approval
@@ -2652,3 +2652,27 @@ def test_copy_proof_rechecks_the_actual_correction_without_the_old_verdict():
     for invalid in (FIELDS["product_name"], draft["headline"], "글" * 25):
         with pytest.raises(ValueError):
             poster_ad.plan_poster_copy(FakeAI(draft, draft, COPY_PICK, dict(issue, corrected=invalid)), *args)
+
+
+@pytest.mark.parametrize("bottom", [False, True])
+def test_spread_compares_a_centered_title_with_the_actual_free_space(bottom):
+    from models.generative_ai.ad_layers.poster_depth import spread_options
+
+    size = (300, 300)
+    layer = Image.new("RGBA", size)
+    y = 247 if bottom else 25
+    ink = ImageDraw.Draw(layer)
+    for x in (85, 130, 175):
+        ink.rectangle((x, y, x + 32, y + 6), fill="black")
+        ink.rectangle((x, y + 12, x + 32, y + 18), fill="black")
+    surface = np.zeros(size, dtype=bool)
+    surface[110:190, 50:250] = True
+    info = {"placed_xyxy": list(layer.getbbox())}
+    blank = Image.new("RGBA", size)
+    choices = {name: (slot, contact) for name, _, slot, contact in spread_options(layer, blank, surface, info)}
+    assert choices["spread"][1] is None and choices["weave"][1]
+    for (x1, y1, x2, y2), _ in choices.values():
+        assert x2 - x1 > layer.getbbox()[2] - layer.getbbox()[0]
+        assert x1 < 150 < x2 and (y1 + y2 > 300) == bottom
+    covered = Image.new("RGBA", size, "red")
+    assert not list(spread_options(layer, covered, surface, info))

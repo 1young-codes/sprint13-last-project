@@ -220,7 +220,7 @@ def _field_edge(plate, title, surface, radius):
 
 
 def spread_options(title, support, subject, placement, plate=None):
-    """옆으로 밀린 제목을 열린 모서리에서 상품 뒤까지 펼쳐 봅니다. 원안은 항상 비교합니다."""
+    """제목과 상품의 실제 위아래 윤곽을 따라 원래 축을 살린 확대안을 만듭니다."""
     from scipy.ndimage import distance_transform_edt
 
     if subject is None or not placement.get("placed_xyxy"):
@@ -231,8 +231,7 @@ def spread_options(title, support, subject, placement, plate=None):
         return
     x1, y1, x2, y2 = placement["placed_xyxy"]
     cy, cx = (float(axis.mean()) for axis in np.nonzero(surface))
-    if x1 <= cx <= x2:
-        return
+    centered = x1 <= cx <= x2
     crop = title.crop((x1, y1, x2, y2))
     ink = np.asarray(crop.getchannel("A")) > 127
     if not ink.any():
@@ -241,7 +240,14 @@ def spread_options(title, support, subject, placement, plate=None):
     left = x2 < cx
     above = y1 + y2 < 2 * cy
     radius = _stroke_radius(ink)
-    margin = max(radius, min(x1 if left else width - x2, crop.height // 2))
+    outer = min(x1, width - x2) if centered else (x1 if left else width - x2)
+    margin = max(radius, min(outer, crop.height // 2))
+
+    def anchor(w):
+        if centered:
+            return max(margin, min(width - w - margin, (x1 + x2 - w) // 2))
+        return margin if left else width - margin - w
+
     front = surface if above else surface[::-1]
     lettering = ink if above else ink[::-1]
     occupied = np.asarray(support.getchannel("A")) > 0
@@ -257,7 +263,7 @@ def spread_options(title, support, subject, placement, plate=None):
             h = round(crop.height * scale)
             if h + margin > height:
                 continue
-            x = margin if left else width - margin - w
+            x = anchor(w)
             sample = ((np.arange(w) + 0.5) / scale).astype(int)
             shared = valid[x:x+w] & columns[sample]
             if not shared.any():
@@ -306,7 +312,7 @@ def spread_options(title, support, subject, placement, plate=None):
         h = round(crop.height * scale)
         if h > height - 2 * margin:
             continue
-        x = margin if left else width - margin - w
+        x = anchor(w)
         y = max(margin, min(height - margin - h, (y1 + y2 - h) // 2))
         ys = y + ((iy + 0.5) * h / crop.height).astype(int)
         xs = x + ((ix + 0.5) * scale).astype(int)
