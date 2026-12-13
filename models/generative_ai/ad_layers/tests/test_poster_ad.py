@@ -3126,3 +3126,25 @@ def test_price_proof_retains_the_fixed_title_and_checks_name_and_amount_together
     for proof in ai.calls[0][1]:
         assert proof.shape[0] > proof.shape[1]
         assert np.allclose(proof[60, 150], poster_ad.to_float(fixed)[60, 150])
+
+
+def test_second_copy_edit_is_proved_blind_and_cannot_cycle():
+    photo = Image.new("RGB", (20, 20))
+    draft = {"headline": "달콤한 딸기 케이크"}
+    first = {"finding": "rewrite", "reason": "상품명 반복", "corrected": "딸기와 생크림의 달콤함"}
+    second = {"finding": "rewrite", "reason": "같은 뜻만 반복", "corrected": "한 층씩 떠먹는 재미"}
+    rule = load_settings()["poster"]
+
+    def plan(*proofs):
+        ai = FakeAI(draft, draft, COPY_PICK, first, *proofs)
+        brief = poster_ad.plan_poster_copy(ai, photo, FIELDS, "", rule)
+        return ai, brief
+
+    ai, brief = plan(second, COPY_PROOF)
+    assert brief["headline"] == second["corrected"]
+    assert [r["headline"] for r in brief["copy_choice"]["revisions"]] == [draft["headline"], first["corrected"]]
+    assert second["corrected"] in ai.requests[-1] and first["corrected"] not in ai.requests[-1]
+    with pytest.raises(ValueError):
+        plan(dict(second, corrected=draft["headline"]))
+    with pytest.raises(ValueError):
+        plan(second, dict(second, corrected="또 다른 문구"))
