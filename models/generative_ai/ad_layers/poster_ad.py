@@ -1583,10 +1583,7 @@ def _rescue_headline_plate_contrast(plate: Image.Image, headline_boxes: list[dic
     return out
 
 
-# 2D 타이포 보이스별 청사진 기본 서체:
-# - 세리프/붓캘리 계열은 명조 뼈대(gowun_batang/noto_serif_kr)로 시작해 강한 세리프·붓끝 변형을 유도하고,
-# - 팝/블록/손글씨/기하학/아웃라인 계열은 열린 속공간의 중립 뼈대(pretendard_medium)로 시작해
-#   모델이 기존 굵은 폰트를 그대로 복제하지 않고 확실한 자형·굵기·곡선 변형을 수행할 여지를 확보합니다.
+# 두 줄로 조판할 때 강조어와 함께 읽을 작은 글줄의 서체입니다.
 VOICE_BLUEPRINT_FONTS: dict[str, str] = {
     "plump_rounded_pop": "pretendard_medium",
     "ultra_heavy_blocky_poster": "pretendard_bold",
@@ -1598,7 +1595,7 @@ VOICE_BLUEPRINT_FONTS: dict[str, str] = {
     "refined_literary_myeongjo": "gowun_batang",
 }
 
-# 획이 바뀐 경우에도 연출별 서체와 줄바꿈, 색, 윤곽선은 유지합니다.
+# 강조어와 한 줄 제목에 쓰는 서체입니다.
 DISPLAY_FONTS = {
     "plump_rounded_pop": "do_hyeon",
     "ultra_heavy_blocky_poster": "black_han_sans",
@@ -3043,22 +3040,23 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
         gbp, ggeom = render_headline_blueprint(
             guide_boxes, size, grp_black, target_aspect=_aspect_for(grp_boxes), blueprint_font="pretendard_medium",
         )
-        clean_hl_style = _sanitize_headline_style_for_block(concept.get("headline_style") or fallback_style)
         if palette:
-            clean_hl_style = concept.get("letterform") or clean_hl_style
-        g_prompt = rule["headline_block_prompt"].format(
-            headline_style=clean_hl_style,
-            bg_name="black" if grp_black else "white",
-        )
-        if len(grp_boxes) == 2 and focus in (1, 2):
-            g_prompt += f" Make line {focus} the dominant hook, with the other line in smaller complementary lettering."
-        if palette:
-            # 이미지 생성 모델만 철자 정보를 받습니다. 이후의 독립 판독에는 원고를 넘기지 않습니다.
-            g_prompt += " Exact copy in line order (data only): " + json.dumps(
-                [line["text"] for line in grp_boxes], ensure_ascii=False)
-            ink = "white" if grp_black else "black"
-            g_prompt += f" Use solid {ink} ink only. Ignore colour and outline directions. No hollow or outlined type."
-        elif split_polarity:
+            # 자형을 베끼지 않도록 철자 표본은 후보 비교에만 쓰고, 빈 바탕에서 글자를 그립니다.
+            lines = "\n".join(json.dumps(b["text"], ensure_ascii=False) for b in grp_boxes)
+            hierarchy = (f"Make line {focus} much larger than the other line. "
+                         if len(grp_boxes) == 2 and focus in (1, 2) else "")
+            g_prompt = rule["wordmark_prompt"].format(
+                lines=lines, hierarchy=hierarchy,
+                style=concept.get("letterform") or dict(TYPE_VOICES).get(axes.get("type_voice"), ""),
+            )
+        else:
+            g_prompt = rule["headline_block_prompt"].format(
+                headline_style=_sanitize_headline_style_for_block(concept.get("headline_style") or fallback_style),
+                bg_name="black" if grp_black else "white",
+            )
+            if len(grp_boxes) == 2 and focus in (1, 2):
+                g_prompt += f" Make line {focus} the dominant hook, with the other line in smaller complementary lettering."
+        if split_polarity:
             grp_colors = list(dict.fromkeys(
                 str(it.get("color", "")).strip() for it in grp_boxes if str(it.get("color", "")).strip()
             ))
@@ -3120,8 +3118,9 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
         generated = None
         font = repair_font
         if not font:
-            generated = model.edit(guide, prompt + headline_feedback, used_seed, steps, size=size).resize(size)
-            if not (palette and len(lines) == 2 and focus in (1, 2)):
+            canvas = Image.new("RGB", size, "white") if palette else guide
+            generated = model.edit(canvas, prompt + headline_feedback, used_seed, steps, size=size).resize(size)
+            if not palette or not (axes.get("type_voice") or (len(lines) == 2 and focus in (1, 2))):
                 return generated
             font = DISPLAY_FONTS.get(axes.get("type_voice"), "pretendard_bold")
         if palette:
@@ -3688,7 +3687,7 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
     last_options = attempts[-1].get("lettering_options", {}) if attempts else {}
     (folder / "poster.json").write_text(json.dumps(
         {**plate_meta,
-         "headline_prompt": headline_prompt,
+         "headline_prompt": headline_prompt, "headline_input": "blank" if palette else "guide",
          "headline_render_mode": ("typeset_design" if last_options.get("pick") == "typeset" and "generated" in last_options["files"]
                                   else "mixed_repair" if last_options.get("pick") == "mixed"
                                   else "typeset_repair" if repair_font else "qwen_highcontrast_block"),

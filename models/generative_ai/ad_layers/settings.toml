@@ -824,6 +824,12 @@ contrast between lead and hook, rather than two competing styles. Prefer the int
 in mixed if it elevates the design without sacrificing clarity or syllable structure. If unsure
 about any character in mixed, choose typeset. A separate spelling and full composition review follow.
 Return JSON {"pick":"typeset or mixed", "reason":"compare specific visible characters and mood in Korean"}."""
+wordmark_prompt = """Create an original Korean display wordmark with solid black ink on a plain white canvas.
+Draw only these lines, exactly as quoted and in order:
+{lines}
+{style}
+{hierarchy}Fit the complete lettering in the middle with clean white space around it.
+Keep every Korean letter and punctuation clear and separate. No quotation marks, extra words, pictures, outlines, texture, shading or relief."""
 headline_block_prompt = """Redraw only the Korean lettering, using the supplied image for spelling and line order.
 {headline_style}
 Change the letter construction and spacing. Draw complete solid strokes with distinct terminals,

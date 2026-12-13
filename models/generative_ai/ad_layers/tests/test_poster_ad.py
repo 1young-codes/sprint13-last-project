@@ -39,12 +39,13 @@ class FakeAI:
 
 class FakeModel:
     def __init__(self, outputs=None):
-        self.seeds, self.prompts = [], []
+        self.seeds, self.prompts, self.images = [], [], []
         self.outputs = list(outputs) if outputs else []
 
     def edit(self, image, prompt, seed, steps, *, size=None):
         self.seeds.append(seed)
         self.prompts.append(prompt)
+        self.images.append(image)
         if self.outputs:
             return self.outputs.pop(0).resize(size)
         return Image.new("RGB", size, "red")
@@ -120,6 +121,7 @@ def test_plate_first_pipeline_highcontrast_headline_and_rejects_polluted_or_empt
     assert record["ok"] and record["status"] == "ok" and record["plate_clean"] is True
     assert record["product_verified"] and record["style_verified"]
     assert record["headline_render_mode"] == "qwen_highcontrast_block"
+    assert record["headline_input"] == "guide" and len(model.images[-1].getcolors()) > 1
     assert record["support_render_mode"] == "pil_raster_2d"
     assert record["bg_mode"] == "pure_black"
     assert record["text_ok"] and record["seed"] == settings["generation"]["seed"] + 2
@@ -2530,11 +2532,13 @@ def test_compare_original_and_emphasized_title_keeps_artwork_if_uncertain(tmp_pa
     assert Image.open(tmp_path / result["files"]["typeset"]).tobytes() == second.tobytes()
 
 
-def test_first_design_compares_both_titles_and_rechecks_the_selected_pixels(tmp_path, monkeypatch):
+@pytest.mark.parametrize("lines", [CONCEPT["headline_lines"], TEXTS[:1]])
+def test_first_design_compares_both_titles_and_rechecks_the_selected_pixels(tmp_path, monkeypatch, lines):
     photo = Image.new("RGB", (384, 384), "#552132")
     masks = iter([np.ones((384, 384), dtype=bool), None])
     monkeypatch.setattr(poster_ad, "_compute_subject_mask", lambda *args: next(masks))
-    concept = dict(CONCEPT, emphasis_line=2, baseline="arch", creative_axes={"type_voice": "plump_rounded_pop"})
+    concept = dict(CONCEPT, headline_lines=lines, emphasis_line=2, baseline="arch",
+                   creative_axes={"type_voice": "plump_rounded_pop"})
     original = Image.new("RGB", photo.size, "white")
     ImageDraw.Draw(original).rectangle((44, 111, 340, 244), fill="black")
     model = FakeModel([photo, original])
@@ -2546,6 +2550,11 @@ def test_first_design_compares_both_titles_and_rechecks_the_selected_pixels(tmp_
     meta = json.loads((tmp_path / "poster.json").read_text(encoding="utf8"))
     chosen = meta["attempts"][0]
     assert len(model.seeds) == 2 and meta["headline_render_mode"] == "typeset_design"
+    assert meta["headline_input"] == "blank" and model.images[1].getextrema() == ((255, 255),) * 3
+    assert "\n".join(f'"{line}"' for line in lines) in model.prompts[1]
+    assert ("line 2" in model.prompts[1]) == (len(lines) == 2)
+    assert "supplied image" not in model.prompts[1] and "champagne" not in model.prompts[1]
+    assert Image.open(tmp_path / "guide.png").getextrema()[0][0] == 0
     saved = chosen["lettering_options"]["files"]
     assert Image.open(tmp_path / saved["generated"]).tobytes() == original.tobytes()
     assert (tmp_path / chosen["raw_file"]).read_bytes() == (tmp_path / saved["typeset"]).read_bytes()
