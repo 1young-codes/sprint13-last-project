@@ -365,6 +365,13 @@ claim. Only check visually observable details, including unambiguous conflicts w
 Compare the two images directly. First inventory the actual product and included components in image 1,
 then locate them in image 2. Check identity, count of sale items, construction, material and visible
 components promised by the product name or headline. A planned scene is not evidence that an item is visible.
+Identify what is actually for sale. Establish whether that merchandise continues beyond the frame or
+into deep shadow in image 1. Follow the corresponding ends in image 2. Describe any new material that
+now appears to be part of what the customer receives. Choose photo for a new material, ingredient,
+component or an unknown quantity completed into a whole group. In fix keep these unseen parts out
+of view. Allow a simple continuation of the same plain outer surface when identity, construction and
+count are already clear from the original. Completing an ordinary serving vessel or surrounding
+surface is also fine when it is physically plausible and the merchandise stays faithful.
 Allow new lighting, backgrounds, framing and removal of incidental clutter. Distinguish the advertised
 item from an incidental table surface or serving vessel. Inspect tails, heads, handles and rims for
 distortions and impossible fused parts. Reconstruct the viewing angle from the table, shadows and object.
@@ -375,6 +382,8 @@ make a planned graphic look like real props. If the visible scene loses a necess
 an impossible interaction, choose photo and explain what to restore. Trace the boundary where
 an added foreground shape meets the item and its required supports. If that shape severs or hides
 part of the real display, choose photo to restore its continuous edge before making colour changes.
+A flat margin may meet or overlap the outer end of a surface outside the actual footprint of the
+item. Only flag a cut support if the product loses its seat or the remaining object is implausible.
 Do not flag valid overlaps present in the original or natural occlusion by the merchandise itself. Allow an unambiguous flat graphic
 and the removal of unrelated surroundings. Choose photo for conflicting perspectives, a flat item
 standing on edge without support, or an unintended levitating object. Allow deliberate suspension
@@ -404,8 +413,8 @@ brand or production methods from pixels. Never invent an item to satisfy the cop
 
 The photo editor receives a single photograph. For photo it starts from the untouched original,
 for retouch from the proposed photograph. Write fix and keep as two short, self-contained English
-directions for that exact input. For photo, describe the complete desired object and arrangement
-positively. In keep include the successful position, angle and framing. For retouch, locate the
+directions for that exact input. For photo, describe only what the source reveals of the item and arrangement.
+In keep retain a successful angle or placement only when consistent with that source crop. For retouch, locate the
 defect and say what surface should continue there. Mention only visible things in the finished
 photograph. No references to image numbers, the discarded attempt, a design plan or copy."""
 price_colour_prompt = """Compare these prints of the same Korean offer. Read each price digit, separator and 원 as drawn.
@@ -693,6 +702,12 @@ Exact headline, product name and price, in order: {texts}
 First check the real product against the name. Set source_conflict for a clearly different item
 or a complete pack whose visible count contradicts the offer. Ignore partial displays, props and
 unverifiable provenance. Still provide all concepts.
+Trace the actual merchandise up to the frame. Where the source hides the extent of a group or
+a distinct part of the item, plan a detail composition. Continue the photograph into that edge
+of the poster. Specify which parts run out of the frame or into shadow. Leave space by changing
+the visible setting on an open side. Never pull back to invent a whole group, base or hidden part.
+A known complete item can have a plain edge clipped by the camera. A plain supporting surface
+can continue. Apply these distinctions to every spatial proposal, including the starting points.
 
 Read the actual Korean headline aloud. Choose the shortest intact phrase in it that carries
 the specific appeal, as if only that phrase could be read at a distance. The loudest phrase
@@ -723,8 +738,8 @@ English phrases, one instruction per field, no campaign slogans or extra text. E
 - style: object with type_voice, color_strategy, support_treatment by exact name, each distinct across concepts
 - focal_phrase: exact Korean substring that carries the appeal
 - big_idea: one visible relationship between this phrase and a real feature, and where the offer belongs
-- scene_layout: viewpoint, position and scale of the product with its real supports. When the source
-  is a close-up preserve its natural crop. Describe the object relative to the frame and nothing else
+- scene_layout: viewpoint, position and scale of the product with its real supports. Keep a close crop in an explicit relationship to the frame.
+  Describe only the object in the visible view. Never combine a detail shot with a request for a whole item
 - open_field: shape and extent of the space for BOTH the title and the entire offer. Describe clear surfaces only, without mentioning words, purpose or colours
 - backdrop: material and colour derived from the product
 - art_direction: one concrete change to the scene that makes this quality visible. Specify the affected
@@ -747,7 +762,7 @@ English phrases, one instruction per field, no campaign slogans or extra text. E
 The five photographic fields from scene_layout to accents will go to an image editor. Describe only
 visible physical arrangements, without lettering, typography, camera brands, abstract mood or software terms.
 """
-restore_subject_prompt = """Continue the plain material under and behind the entire product.
+restore_subject_prompt = """Continue the plain material behind the visible product.
 Keep the edges of the item and its supports distinct. No added shapes, patterns or reflections of the item."""
 graphic_prompt = """You design printed Korean shop advertising using cut-paper shapes, coloured light or fine silkscreen.
 Image 1 is an actual composed advertisement. Image 2 is its surface before the type. Image 3 shows the
@@ -831,9 +846,9 @@ Replace the previous setting. {backdrop}
 {art_direction}
 {accents}
 Keep the exact item count, shape, texture, colour, packaging and existing label.
-Show every complete item in full. Preserve the natural crop of partial views.
+Keep complete items intact. Keep unknown parts outside the frame or in the original shadow.
 Maintain real supports, connections and contact shadows. Keep the open area evenly lit.
-No extra items, new cuts, stray props, leftover edges, floating parts, people or hands.
+No extra items, reconstructed parts, new cuts, stray props, leftover edges, floating parts, people or hands.
 No new writing, logos, watermarks, frames or badges."""
 box_prompt = """Lay out Korean type on the actual square photo. Exact headline, product name and price in order:
 "{headline}", "{product}", "{price}"
