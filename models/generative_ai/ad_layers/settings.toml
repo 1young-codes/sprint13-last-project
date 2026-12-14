@@ -686,7 +686,9 @@ art_review_prompt = """당신은 한국 상점 광고의 출고 검수자입니�
 기울기만으로는 지지할 수 없습니다. 이때는 분리되어 보이는 이유도 구체적으로 말하세요.
 • 제목에서 바로 뒤의 바탕이 가장 크게 바뀌는 글자를 찾으세요. 그 글자의 어느 획과 어떤 물체가
 만나며 그 경계를 눈으로 끝까지 따라갈 수 있나요? 맞닿은 글자와 다음 글자의 굵기와 틈을 비교하세요.
-한글을 짐작할 수 있어도 일부 획이 사라지거나 옆 윤곽과 붙어 보이면 고쳐야 합니다. 뒤로 지나가는
+한글을 짐작할 수 있어도 일부 획이 사라지거나 옆 윤곽과 붙어 보이면 고쳐야 합니다. 제목 한 줄이
+무늬·얼룩이 복잡한 사진 영역과 대비되는 색면 띠의 날카로운 경계에 반쯤 걸쳐, 획이 무늬와 뒤섞이거나
+반대쪽 띠에 묻히는 경우에도 단어를 짐작할 수 있다는 이유로 통과시키지 말고 ground나 light_edge/dark_edge로 고치세요. 뒤로 지나가는
 글자도 형태가 분명하고 겹침에 의도가 보이면 살리세요. 판매 정보의 무늬와 획이 구분되는지 보세요. 가격표가 독립된 도형으로 튀거나,
 단위가 가장자리로 내몰리거나, 이름과 금액이 프레임 끝과 물체 사이에 끼거나, 제목·상품명·가격이 모두 한쪽 좁은 모퉁이에 몰려 상품 테두리와 가장자리에 답답하게 붙어 있는지 확인하세요.
 • 읽기와 디자인 적합성은 별개입니다. 제목과 가격이 전달하는 분위기를 먼저 묘사하고,
@@ -767,8 +769,10 @@ Flag a clashing label or outlined price with product or price. Preserve the mood
 Inspect headline, product name and price separately at phone size. For each describe the actual
 background behind its strokes in the observation. Even when you can decipher the text, check whether
 changes in tone, texture or strong edges crossing it disrupt grouping or make reading effortful.
-If only the thin outline reads, the fill disappears, or dark ink sinks into dark scenery, flag the
-affected text even if you can guess it. A generic outline alone is not bespoke drawing.
+If only the thin outline reads, the fill disappears, dark ink sinks into dark scenery, or a headline
+line straddles a sharp colour-block seam beside a busy patterned/speckled surface so part of the strokes
+lose contrast across the seam or mingle with pattern marks, flag the affected text (ground, light_edge
+or dark_edge) even if you can guess the words. A generic outline alone is not bespoke drawing.
 Allow expressive lettering, asymmetry, negative space and intentional overlap when effortless to read.
 Never reject merely for position, size, overlap, or personal taste.
 Choose ready if publishable, price if only the price needs repair, product if only the product name
@@ -992,7 +996,9 @@ box_prompt = """Lay out Korean type on the actual square photo. Exact headline, 
 Spatial plan: {layout}
 Style and surface: {style}
 Follow the opening and the actual edge in this photo. If the photo shifted, move the composition with
-that edge. Find an alignment or transition that joins the title to the product and the offer. Let the
+that edge. When the photo has a solid colour band or clean open panel beside a busy patterned or
+speckled surface, keep each headline line inside the clean surface instead of straddling the hard seam
+where strokes mingle with busy speckles or sink into the darker/lighter band. Find an alignment or transition that joins the title to the product and the offer. Let the
 title use a lower, side or middle field when planned. Keep a deliberate focal word and give the
 secondary line a different scale. Do not centre every element by default. Read at phone size.
 Leave room for the visible shapes of the whole product name, price and tag. Avoid accidental tangents,
