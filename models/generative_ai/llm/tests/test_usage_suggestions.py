@@ -70,7 +70,7 @@ class UsageSuggestionsTest(unittest.TestCase):
         self.openai.assert_called_once_with(max_retries=0)
         self.create.assert_called_once()
         request = self.create.call_args.kwargs
-        self.assertEqual(request["model"], "gpt-5-mini")
+        self.assertEqual(request["model"], "gpt-6-luna")
         self.assertEqual(json.loads(request["input"]), {"product_name": "참도미"})
         prompt = Path(__file__).resolve().parents[1] / "prompts" / "usage_suggestions.md"
         self.assertEqual(request["instructions"], prompt.read_text(encoding="utf-8"))

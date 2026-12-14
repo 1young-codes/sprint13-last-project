@@ -52,7 +52,7 @@ calm_background = { saturation = -0.15 }   # 해석 모델이 배경이 산만�
 # ── 모델 ────────────────────────────────────────────
 # 사진 해석(업종 판단, 진단, 후보 고르기)은 OpenAI 모델이 합니다. 픽셀은 바꾸지 않습니다
 [interpret]
-model = "gpt-5.4-mini"
+model = "gpt-6.1-terra"
 api_key_env = "OPENAI_API_KEY"   # 이 이름의 환경 변수, 없으면 프로젝트 루트 .env
 image_long_side = 1024        # 보낼 사진 긴 변
 jpeg_quality = 90

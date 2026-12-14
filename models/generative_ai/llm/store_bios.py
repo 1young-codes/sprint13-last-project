@@ -38,7 +38,7 @@ def generate_store_bios(store_name: str, category: str = "", mood: str = "", not
             started = monotonic()
             try:
                 response = client.responses.create(
-                    model="gpt-5-mini",
+                    model="gpt-6-luna",
                     instructions=instructions,
                     input=json.dumps(store, ensure_ascii=False),
                     text={
