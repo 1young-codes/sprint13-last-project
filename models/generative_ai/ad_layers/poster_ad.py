@@ -248,15 +248,15 @@ def _edit_copy(ai, photo, inputs, rule, *, previous=None, problem=None):
               "source": origins.get(headline, "poster_copy_choice")}
 
     # 확정 직전에는 이전 판단을 가린 채 실제 원문·상품·가격을 대조합니다. 새 제목도 같은 검수를 받습니다.
-    # 첫 교정이 같은 뜻만 바꿔 쓴 경우 새 관점의 대안을 한 번 더 검증합니다.
-    for attempt in range(3):
+    # 첫 교정이 표기나 초점 일부만 고친 경우 최종 교정안까지 확인합니다.
+    for attempt in range(4):
         if len(headline) > MAX_HEADLINE_LENGTH or squeeze(headline) in exclude:
             raise ValueError("문구 비교에서 사용할 수 없는 대안을 받았습니다")
         request = rule["copy_proof_prompt"] + json.dumps({**inputs, "headline": headline}, ensure_ascii=False)
         proof = parse_json(ai.ask("poster_copy_proof", images, request, model=rule["check_model"]))
         if proof.get("finding") == "ready":
             break
-        if attempt == 2 or proof.get("finding") != "rewrite":
+        if attempt == 3 or proof.get("finding") != "rewrite":
             raise ValueError("판매자 정보와 사진에 맞는 제목을 고르지 못했습니다")
         reason = required_text(proof, "reason", "문구 검수")
         choice.setdefault("rejected", headline)

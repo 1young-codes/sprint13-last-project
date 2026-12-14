@@ -3219,8 +3219,11 @@ def test_second_copy_edit_is_proved_blind_and_cannot_cycle():
     assert second["corrected"] in ai.requests[-1] and first["corrected"] not in ai.requests[-1]
     with pytest.raises(ValueError):
         plan(dict(second, corrected=draft["headline"]))
+    third = {"finding": "rewrite", "reason": "호응 보완", "corrected": "딸기 층마다 생크림"}
+    _, brief3 = plan(second, third, COPY_PROOF)
+    assert brief3["headline"] == third["corrected"]
     with pytest.raises(ValueError):
-        plan(second, dict(second, corrected="또 다른 문구"))
+        plan(second, third, dict(third, corrected="또 다른 문구"))
 
 
 def test_review_detail_shows_both_ends_and_neighbour_even_when_all_ink_is_dark():
