@@ -31,7 +31,7 @@ def test_briefs_flow_from_distinct_product_inputs_to_generation(tmp_path, monkey
             plan = {"message": f"{title}의 장점", "evidence": "사진에서 확인한 근거"}
             scene = f"studio light {image_index}"
 
-            if step in ("ad_plan", "ad_direction"):
+            if step in ("ad_plan", "ad_direction", "ad_headline"):
                 assert len(images) == 1 and images[0][0, 0].argmax() == image_index
             else:
                 assert not images

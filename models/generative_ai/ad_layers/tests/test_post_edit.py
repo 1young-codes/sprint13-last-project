@@ -770,6 +770,105 @@ def test_background_keeps_redrawn_rim_when_product_matches(ad, monkeypatch):
     assert not holes and np.allclose(pixels(ad)[600, 580], [200, 40, 50], atol=3)  # 테두리는 지우지 않음
 
 
+class ReviewAI:
+    def __init__(self, *verdicts):
+        self.calls = []
+        self.verdicts = list(verdicts)
+
+    def ask(self, name, images, prompt, *, model=None):
+        self.calls.append((name, images, prompt))
+        result = self.verdicts.pop(0)
+        if not isinstance(result, str):
+            return json.dumps(result, ensure_ascii=False)
+        return json.dumps({"finding": result, "observation": "상품명과 가격을 확인했습니다.",
+                           "keep": "사진과 제목", "fix": "판매 정보의 바탕을 조정하세요."}, ensure_ascii=False)
+
+
+def test_service_preserves_readable_overlap_and_reviews_render_instead_of_threshold(ad, monkeypatch):
+    ai = ReviewAI("ready", "ready")
+    loads = image_edits.Tools(ai, review=True)
+    monkeypatch.setattr(run, "needs_retext", lambda *a: pytest.fail("수치로 서비스의 조판을 바꾸면 안 됩니다."))
+    before = load_layout(ad)["texts"]
+    result = photo_edit(ad, "image_tone", loads, brightness=1, warmth=0, saturation=0, contrast=0)
+    assert current(ad)["texts"] == before and result["version"] == "v1"
+    assert [name for name, _, _ in ai.calls] == ["poster_review", "poster_phone"]
+    assert len(ai.calls[0][1]) == 3 and not np.array_equal(*ai.calls[0][1][:2])
+    assert len(ai.calls[1][1]) == 1 and "6,500" not in ai.calls[1][2]
+    assert (ad / "edits" / "v1" / "review.json").is_file()
+
+
+@pytest.mark.parametrize("verdict", ["hold", {"finding": "ready"}, {"unknown": "ready"}])
+def test_service_rejects_bad_or_unverified_edit_before_publish(ad, verdict):
+    before = (ad / "ad.png").read_bytes()
+    ai = ReviewAI(verdict)
+    with pytest.raises(ValueError, match="이전 광고"):
+        photo_edit(ad, "text_font", image_edits.Tools(ai, review=True), tone="elegant")
+    assert run.load_history(ad) == {"current": run.ORIGINAL, "versions": []}
+    assert not (ad / "edits" / "v1").exists()
+    assert (ad / "ad.png").read_bytes() == before
+
+
+def test_service_honours_explicit_price_removal_in_visual_review(ad):
+    ai = ReviewAI("ready")
+    photo_edit(ad, "text_add_remove", image_edits.Tools(ai, review=True), action="remove",
+               role="price", text="", position="")
+    assert len(ai.calls) == 1 and "6,500원" not in ai.calls[0][2]
+    assert "price" not in router.text_roles(current(ad))
+
+
+@pytest.mark.parametrize("final", ["ready", "hold"])
+def test_service_rechecks_local_repair_against_failed_image_and_keeps_previous_on_regression(ad, monkeypatch, final):
+    from models.generative_ai.ad_layers.post_edit import visual_review
+
+    ai = ReviewAI("ready", "price", final, "ready")
+    original = current(ad)
+
+    def move(stage, layout, roles):
+        assert roles == {"price"}
+        line, = text_edits.lines_of(layout["texts"], "price")
+        line["y"] -= 12
+        return True
+
+    monkeypatch.setattr(visual_review, "_change_ink", lambda *args: False)
+    monkeypatch.setattr(visual_review, "_reflow", move)
+
+    def run_edit():
+        return photo_edit(ad, "image_tone", image_edits.Tools(ai, review=True),
+                          brightness=1, warmth=0, saturation=0, contrast=0)
+
+    if final == "ready":
+        response = run_edit()
+        assert "글자 배치" in response["notes"][-1]
+        assert headline_lines(current(ad)) == headline_lines(original)
+        assert len(ai.calls) == 4
+    else:
+        with pytest.raises(ValueError, match="이전 광고"):
+            run_edit()
+        assert not (ad / "edits" / "v1").exists() and current(ad) == original
+    assert len(ai.calls[2][1]) == 4 and "previous_issue" in ai.calls[2][2]
+    assert np.array_equal(ai.calls[2][1][3], ai.calls[0][1][1])
+    assert not np.array_equal(ai.calls[2][1][1], ai.calls[0][1][1])
+
+
+def test_ink_candidate_uses_subject_palette_and_respects_explicit_owner_colour(ad, monkeypatch):
+    from models.generative_ai.ad_layers.post_edit import visual_review
+    from models.generative_ai.ad_layers import poster_ad
+
+    layout = current(ad)
+    price, = text_edits.lines_of(layout["texts"], "price")
+    price["color"] = "#121212"
+    prior = headline_lines(layout)
+    rendered = []
+    monkeypatch.setattr(text_edits, "render_texts", lambda changed, size, folder: rendered.extend(changed))
+    text_edits.overrides(layout)["color"]["price"] = "#121212"
+    assert not visual_review._change_ink(ad, layout, {"price"})
+    text_edits.overrides(layout)["color"].clear()
+    assert visual_review._change_ink(ad, layout, {"price"})
+    palette = poster_ad._product_palette(run.compose(layout | {"texts": []}, ad), typeset.subject_mask(ad, layout))
+    assert rendered == [price] and price["color"] in palette.values()
+    assert headline_lines(layout) == prior
+
+
 def test_die_with_parent_sets_pdeathsig_on_linux(monkeypatch):
     import ctypes
     import os

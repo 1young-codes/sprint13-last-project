@@ -83,7 +83,8 @@ SMALL_MODELS = {"mask", "lama"}
 class Tools:
     """실행기에 넘기는 도구: 언어모델과 그래픽 카드 모델."""
 
-    def __init__(self, ai=None, low_vram=False):
+    def __init__(self, ai=None, low_vram=False, *, review=None):
+        self.review = ai is not None if review is None else review
         self.ai, self.low_vram = ai, low_vram
         self.loaded = {}
 
