@@ -21,7 +21,7 @@ nohup /data/venv/bin/python serving/api.py >> /data/outputs/na_sanghun/api.log 2
 ```
 
 - `API_AD_DIR`: 레이어 광고 폴더 상위 경로(기본값 `/data/outputs/ads`). 각 광고 폴더(`layout.json`, `ad.png` 포함) 이름이 주소의 `{ad_id}`가 됩니다. 만드는 중인 사진·입력값과 스테이징 폴더는 `.tmp/`에 두고 서버를 켤 때 비웁니다. 광고 생성 기록은 `.logs/{ad_id}.log`에 남습니다.
-- `USAGE_EXAMPLES_LORA_DIR`: 음식 질감 LoRA(`style-project.safetensors`) 폴더. VM에는 `/data/models/lora`(단수)에 있습니다(12/9 확인). 빠지면 후수정의 음식 질감 수정이 파일을 못 찾아 실패합니다.
+- `USAGE_EXAMPLES_LORA_DIR`: 활용 예시 사진과 광고 후수정 음식 질감에 쓰는 스냅샷 LoKr(`moss-snapshot-lokr-14ep.safetensors`, 강도 0.6) 폴더. VM에는 `/data/models/lora`(단수)에 있습니다. 빠지면 활용 예시 생성이나 음식 질감 수정이 파일을 못 찾아 실패합니다.
 - `HF_TOKEN_PATH`: 공용 캐시의 `/data/models/hf_cache/token`은 다른 계정만 읽을 수 있어서, 빠지면 모델을 불러오다 권한 오류로 켜지지 않습니다. 없는 파일을 가리켜 토큰 없이 공개 모델을 받게 합니다.
 - 광고 만들기(`POST /ads`)는 모델 담당의 생성 명령(`python -m models.generative_ai.ad_layers.generate`)을 별도 프로세스로 돌립니다. 그동안 서버 모델을 내리고, 10분이 넘으면 끝내고 실패로 둡니다. `--no-models`로 켜면 `409`로 거절합니다.
 - `CAMERA_ANGLE_CODE_DIR`: 깊이 모델(MoGe) 코드 위치. 빠지면 모델을 못 불러와 서버가 켜지지 않습니다.

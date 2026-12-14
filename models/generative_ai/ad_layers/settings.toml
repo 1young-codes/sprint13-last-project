@@ -162,11 +162,11 @@ info = { font = "pretendard", weight = 600, tracking = 0.0 }
 
 # ── 후수정 사진 분기 (post_edit/image_edits.py) ─────────────────
 [post_edit]
-# 질감: 팀이 만든 MOSS 스타일 로라로 제품 부분만 다시 그립니다. 파일은 활용 예시와 같은 로라 폴더에 둡니다
+# 질감: 팀이 학습한 MOSS 스냅샷 LoKr(14ep, 강도 0.6)로 제품 부분만 다시 그립니다. 파일은 활용 예시와 같은 로라 폴더에 둡니다
 # (USAGE_EXAMPLES_LORA_DIR, 가상 머신: /data/models/lora).
-texture_lora = "style-project.safetensors"
-texture_lora_sha256 = "93142b6d70fa7f102305896c7d61b449ad1d0aeebc243dfa5eb6bf13e3214590"
-texture_lora_strength = 1.0
+texture_lora = "moss-snapshot-lokr-14ep.safetensors"
+texture_lora_sha256 = "0fa39e30972d2b2a268f9eea2fdf723661a820b097032a09f006bd37af57015e"
+texture_lora_strength = 0.6
 texture_steps = 50                        # 활용 예시 생성과 같은 공식 기본값
 texture_cfg = 3.0
 texture_denoise = [0.25, 0.7]             # 질감 강도 0.3~1.0을 이 사이의 시작 노이즈로 옮김. 0.85는 조각 모양까지 바뀜(12/6)
