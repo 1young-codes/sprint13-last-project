@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 from PIL import Image
 
+from .blur_preserve import preserve_background_blur
 from .run_model import blend_tiles, tile_spots
 from .settings import PROJECT_ROOT, code_folder, load_spec, project_path
 
@@ -84,14 +85,25 @@ def restore_tile(models: dict, tile: Image.Image, seed: int) -> Image.Image:
     return to_pil_image(restored[0].float().cpu().add(1).mul(0.5).clamp(0, 1))
 
 
-def upscale(photo: Image.Image, models: dict, scale: int) -> Image.Image:
+def upscale(
+    photo: Image.Image,
+    models: dict,
+    scale: int,
+    *,
+    preserve_blur: bool = True,
+    subject_mask=None,
+) -> Image.Image:
     """photo를 바이큐빅으로 scale배 키운 뒤, 학습 해상도 조각으로 나눠 복원하고 겹쳐 이어 붙입니다."""
     size = models["tiles"]["size"]
-    big = photo.convert("RGB").resize((photo.width * scale, photo.height * scale), Image.BICUBIC)
+    source = photo.convert("RGB")
+    big = source.resize((photo.width * scale, photo.height * scale), Image.BICUBIC)
     spots = tile_spots(*big.size, models["tiles"])
     seed = models["args"].seed
     pieces = [restore_tile(models, big.crop((x, y, x + size, y + size)), seed + i) for i, (x, y) in enumerate(spots)]
-    return Image.fromarray(blend_tiles(pieces, spots, *big.size, size))
+    restored = Image.fromarray(blend_tiles(pieces, spots, *big.size, size))
+    if not preserve_blur:
+        return restored
+    return preserve_background_blur(source, big, restored, subject_mask=subject_mask)
 
 
 def unload_models(models: dict) -> None:

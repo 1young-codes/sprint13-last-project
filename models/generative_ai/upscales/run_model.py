@@ -16,6 +16,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from .blur_preserve import preserve_background_blur
 from .settings import PROJECT_ROOT, code_folder, load_settings, load_spec, project_path, venv_python
 
 RAW_FOLDER = "raw"  # 모델이 직접 쓴 결과
@@ -130,7 +131,13 @@ def cut_tiles(images: list[Path], scale: int, tiles: dict, tile_dir: Path) -> di
     return layouts
 
 
-def join_tiles(layouts: dict, tiles: dict, tile_out: Path, raw_dir: Path) -> None:
+def join_tiles(
+    layouts: dict,
+    tiles: dict,
+    tile_out: Path,
+    raw_dir: Path,
+    source_images: dict[str, Path] | None = None,
+) -> None:
     size = tiles["size"]
     for stem, ((width, height), spots) in layouts.items():
         pieces = []
@@ -140,7 +147,13 @@ def join_tiles(layouts: dict, tiles: dict, tile_out: Path, raw_dir: Path) -> Non
                 raise FileNotFoundError(f"조각 결과가 없습니다: {stem}__x{x}_y{y}")
             with Image.open(found) as piece:
                 pieces.append(piece.convert("RGB").resize((size, size)))
-        Image.fromarray(blend_tiles(pieces, spots, width, height, size)).save(raw_dir / f"{stem}.png")
+        restored = Image.fromarray(blend_tiles(pieces, spots, width, height, size))
+        if source_images and stem in source_images:
+            with Image.open(source_images[stem]) as src:
+                source = src.convert("RGB")
+            bicubic = source.resize((width, height), Image.BICUBIC)
+            restored = preserve_background_blur(source, bicubic, restored)
+        restored.save(raw_dir / f"{stem}.png")
 
 
 def run(name: str, input_dir: Path, output_dir: Path, scale: int) -> dict:
@@ -160,7 +173,7 @@ def run(name: str, input_dir: Path, output_dir: Path, scale: int) -> dict:
         command = build_command(name, spec, tile_dir, tile_out, 1)
         seconds, peak_mb, code = watch(command, code_folder(name), env, output_dir / "run.log")
         if code == 0:
-            join_tiles(layouts, tiles, tile_out, raw_dir)
+            join_tiles(layouts, tiles, tile_out, raw_dir, {p.stem: p for p in images})
     else:
         command = build_command(name, spec, input_dir, raw_dir, scale)
         seconds, peak_mb, code = watch(command, code_folder(name), env, output_dir / "run.log")
