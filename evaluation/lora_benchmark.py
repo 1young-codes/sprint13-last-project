@@ -45,6 +45,7 @@ from evaluation.lora_metrics import (
     DEFAULT_PICKSCORE_PROCESSOR,
     MetricBackends,
     cosine_similarity,
+    l2_normalize,
     load_mask_array,
     load_rgb_array,
     paired_fidelity_metrics,
@@ -316,9 +317,13 @@ def load_flat_run(
     conditions: list[str] | None = None,
     categories: list[str] | None = None,
 ) -> tuple[dict[str, dict[str, Path]], dict[str, str], dict[str, str]]:
-    """plan.json + results/<id>_<tag>.png 평탄 구조의 비교 폴더를 읽습니다."""
-    plan_path = flat_run_dir / "plan.json"
-    results_dir = flat_run_dir / "results"
+    """plan.json + results/<id>_<tag>.png 평탄 구조의 비교 폴더(또는 plan*.json 파일)를 읽습니다."""
+    if flat_run_dir.is_file():
+        plan_path = flat_run_dir
+        results_dir = flat_run_dir.parent / "results"
+    else:
+        plan_path = flat_run_dir / "plan.json"
+        results_dir = flat_run_dir / "results"
     if not plan_path.is_file():
         raise FileNotFoundError(f"--flat-run 안에 plan.json이 없습니다: {plan_path}")
     if not results_dir.is_dir():
@@ -594,7 +599,8 @@ def evaluate_benchmark(
         dino_mmd_val: float | None = None
         if real_dino_mat is not None and all(p in dino_embeds for p in cand_paths):
             gen_mat = np.stack([dino_embeds[p] for p in cand_paths])
-            dino_mmd_val = round(rbf_mmd2(real_dino_mat, gen_mat, sigma=10.0, scale=1000.0), 4)
+            # DINOv2 raw 임베딩은 노름이 커(80~100) sigma=10에서 RBF가 0으로 수렴하므로 L2 정규화 후 계산
+            dino_mmd_val = round(rbf_mmd2(l2_normalize(real_dino_mat), l2_normalize(gen_mat), sigma=1.0, scale=1000.0), 4)
 
         entry: dict[str, Any] = {
             "candidate": label,
