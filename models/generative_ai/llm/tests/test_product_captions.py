@@ -41,7 +41,7 @@ class ProductCaptionsTest(unittest.TestCase):
         openai.assert_called_once_with(max_retries=0)
         create.assert_called_once()
         request = create.call_args.kwargs
-        self.assertEqual(request["model"], "gpt-5-mini")
+        self.assertEqual(request["model"], "gpt-6-luna")
         self.assertNotIn("reasoning", request)
         prompt = Path(__file__).resolve().parents[1] / "prompts" / "product_captions.md"
         self.assertEqual(request["instructions"], prompt.read_text(encoding="utf-8"))
@@ -60,14 +60,14 @@ class ProductCaptionsTest(unittest.TestCase):
             {"product_caption": "제철 도미입니다.", "usage_caption": "저녁에 도미찜을 즐겨 보세요."}
         )
         for settings, model, effort in (
-            ({"OPENAI_CAPTION_MODEL": " gpt-6-luna "}, "gpt-6-luna", ""),
-            ({"OPENAI_CAPTION_REASONING_EFFORT": "low"}, "gpt-5-mini", "low"),
+            ({"OPENAI_CAPTION_MODEL": " gpt-6.1-terra "}, "gpt-6.1-terra", ""),
+            ({"OPENAI_CAPTION_REASONING_EFFORT": "low"}, "gpt-6-luna", "low"),
             (
                 {
-                    "OPENAI_CAPTION_MODEL": "gpt-6-luna",
+                    "OPENAI_CAPTION_MODEL": "gpt-6.1-terra",
                     "OPENAI_CAPTION_REASONING_EFFORT": " none ",
                 },
-                "gpt-6-luna",
+                "gpt-6.1-terra",
                 "none",
             ),
         ):

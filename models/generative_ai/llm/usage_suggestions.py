@@ -41,7 +41,7 @@ def generate_usage_suggestions_with_reasons(product_name: str) -> list[UsageSugg
             started = monotonic()
             try:
                 response = client.responses.create(
-                    model="gpt-5-mini",
+                    model="gpt-6-luna",
                     instructions=instructions,
                     input=json.dumps({"product_name": product_name}, ensure_ascii=False),
                     text={

@@ -23,6 +23,7 @@ class StoreBiosTest(unittest.TestCase):
         bios = generate_store_bios(" 바다수산 ", category="수산물 가게", mood="", note="  ")
         self.assertEqual(bios, ["매일 새벽 들여오는 동네 수산입니다.", "바다수산입니다."])
         self.create.assert_called_once()
+        self.assertEqual(self.create.call_args.kwargs["model"], "gpt-6-luna")
         sent = json.loads(self.create.call_args.kwargs["input"])
         self.assertEqual(sent, {"store_name": "바다수산", "category": "수산물 가게"})  # 비운 칸은 보내지 않는다
 
