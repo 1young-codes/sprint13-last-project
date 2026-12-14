@@ -328,7 +328,10 @@ This is a colour pass. The position, scale and viewpoint in scene_layout and the
 direction and extent of the reserved space in open_field are already decided. Keep both exactly.
 Translate them into physical terms an image editor can see, omitting any intended use of that space,
 earlier colours or materials, type references and design notes. Preserve every real support and connection
-needed for the product to rest or function in this position. Avoid inventing a hidden side.
+needed for the product to rest or function in this position, EXCEPT replace unappetizing raw prep or
+utility fixtures from the original snapshot (such as a kitchen sink basin, drain, messy counter, or
+utilitarian wash area) completely with a clean, appetizing commercial surface rather than treating
+them as a tray or support to keep. Avoid inventing a hidden side.
 
 Use the light and materials in set_direction as inspiration, adapting them to the product.
 Choose inks from the real swatches of the item, avoiding incidental shadows, vessels and glare.
@@ -423,7 +426,11 @@ In the observation identify any unexplained marks on the set and their location.
 shadows, complete props, real fine features and intentional graphic forms. If a stray fragment, broken
 prop or accidental continuation of the product's texture spoils the photograph, choose retouch and name
 its exact location. Choose ground for a change to the overall surface or lighting. Avoid inventing defects.
-Check underneath for remnants of the old setting. Distinguish the edge of the photograph from a cut
+Check underneath for remnants of the old setting. Also check whether any unappetizing utilitarian or
+raw prep fixture from the original snapshot (such as a sink basin, drain, soiled counter, or domestic
+wash clutter) survived into the proposed commercial photograph; even if it appeared in image 1, never
+accept a sink, drain or unsightly prep fixture in a finished shop ad — choose ground to replace the
+entire surface cleanly while keeping the merchandise intact. Distinguish the edge of the photograph from a cut
 inside the image. The outside FRAME may crop incidental serveware or a prop. If the sale item remains
 faithful, fully supported and the rest of that prop continues naturally off frame, accept the crop.
 Do not ask for the whole prop. A support truncated inside the image by a new surface, an actual
@@ -663,7 +670,8 @@ art_review_prompt = """당신은 한국 상점 광고의 출고 검수자입니�
 각각 답하고 실제 결함이 있다면 구체적인 수정 대상 한 가지를 고르세요.
 
 • 상품과 원래 촬영 환경을 구분합니다. 실제로 상품이 보존됐는지, 원래 촬영장의 장식이나 비품,
-받침의 일부가 삭제되다 남았는지 확인하세요. 사용 중인 모습이라면 무슨 물체가 무엇을
+받침의 일부가 삭제되다 남았는지 확인하세요. 원본에 있던 요소라도 싱크대·배수구·지저분한 조리대처럼
+상업 광고나 식품 포스터에 어울리지 않는 생활·조리 설비가 그대로 노출돼 있다면 ground입니다. 사용 중인 모습이라면 무슨 물체가 무엇을
 받치거나 담고 있는지 원본과 대조하세요. 서 있거나 놓인 상품 아래에 바닥면과 접지 그림자가 전혀 없이
 단색 바탕 위에 누끼처럼 둥둥 떠 보이거나, 흰·밝은 상품의 윤곽이 비슷한 밝기의 단색 배경에 묻히거나,
 상품 뒤에 끝이 뚝 잘린 정체 모를 입체 벽면·두꺼운 곡면 구조물이 어색하게 떠 있으면 ground입니다.
