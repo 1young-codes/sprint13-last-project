@@ -20,7 +20,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy.ndimage import binary_dilation, label, uniform_filter
 
-from .layers import compose, load_layout, load_settings, save_layout
+from .layers import UserFacingError, compose, load_layout, load_settings, save_layout
 from .text_render import render_texts, typography_page
 
 GRID = 128  # 빈 자리는 긴 변 128칸 격자에서 찾습니다
@@ -454,7 +454,7 @@ def typeset(base: Image.Image, subject: np.ndarray, copy: dict, tone_key: str,
     elif nearest and nearest[1]["size"] >= 0.35 * best["size"]:
         best = nearest[1]
     if best is None:
-        raise ValueError("사진에 제목을 읽히게 놓을 빈 자리가 없습니다")
+        raise UserFacingError("사진에 제목을 읽히게 놓을 빈 자리가 없습니다")
 
     x0, y0, x1, y1 = best["box"]
     align, anchor, info = best["zone"]["align"], best["zone"]["anchor"], best["info"]

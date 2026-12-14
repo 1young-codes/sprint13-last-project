@@ -1,5 +1,7 @@
 import json
 import logging
+import re
+import unicodedata
 from pathlib import Path
 from time import monotonic
 from typing import TypedDict
@@ -15,6 +17,10 @@ MAX_SUGGESTIONS = 3
 class UsageSuggestion(TypedDict):
     name: str
     reason: str
+
+
+def _usage_key(text: str) -> str:
+    return re.sub(r"\s+", "", unicodedata.normalize("NFC", text)).casefold()
 
 
 def generate_usage_suggestions(product_name: str) -> list[str]:
@@ -94,10 +100,11 @@ def generate_usage_suggestions_with_reasons(product_name: str) -> list[UsageSugg
     suggestions: dict[str, UsageSuggestion] = {}
     for item in raw:
         name = " ".join(item["name"].split())
-        if not name or name in suggestions:
+        key = _usage_key(name)
+        if not key or key in suggestions:
             continue
         reason = item.get("reason")
-        suggestions[name] = {"name": name, "reason": " ".join(reason.split()) if isinstance(reason, str) else ""}
+        suggestions[key] = {"name": name, "reason": " ".join(reason.split()) if isinstance(reason, str) else ""}
         if len(suggestions) == MAX_SUGGESTIONS:
             break
     return list(suggestions.values())

@@ -5,6 +5,16 @@ import { useEffect, useRef, useState } from 'react'
 
 const KIND_LABELS = { product: '제품 소개', usage: '활용 예시' }
 
+// 인스타그램 게시물이 보여 주는 사진 비율 범위: 세로는 4:5까지, 가로는 1.91:1까지. 그 밖은 이 범위로 잘린다.
+const MIN_RATIO = 4 / 5
+const MAX_RATIO = 1.91
+
+// 사진 가로·세로 크기로 크게 보기 사진 칸의 비율(가로/세로)을 정한다. 크기를 모르면 정사각형.
+function photoRatio(width, height) {
+  if (!width || !height) return 1
+  return Math.min(MAX_RATIO, Math.max(MIN_RATIO, width / height))
+}
+
 // 프로필 위쪽: 로고, 가게 이름, 소개글(없으면 숨김), 게시물 수
 export function ProfileHead({ storeName, bio, count }) {
   return (
@@ -61,10 +71,21 @@ export function FeedPostView({ post, storeName, onClose }) {
   const current = Math.min(index, Math.max(count - 1, 0))
   const label = KIND_LABELS[post.kind] ?? '게시글'
 
+  // 인스타그램처럼 첫 장의 비율로 사진 칸을 잡는다 (AD-89). 정사각형으로 자르면 실제 게시물과 달라 보인다.
+  // 여러 장이면 모든 장이 첫 장 비율 칸에 들어간다 (인스타그램도 같다).
+  const [ratio, setRatio] = useState(null)
+  function readRatio(event) {
+    setRatio(photoRatio(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight))
+  }
+
   return (
     <article className="post feed-post" ref={ref}>
-      <div className="post-photo">
-        {count > 0 ? <img key={current} src={post.images[current]} alt={`${post.productName} ${label}`} /> : <span>[{label} 사진]</span>}
+      <div className="post-photo" style={ratio ? { aspectRatio: ratio } : undefined}>
+        {count > 0 ? (
+          <img key={current} src={post.images[current]} alt={`${post.productName} ${label}`} onLoad={current === 0 ? readRatio : undefined} />
+        ) : (
+          <span>[{label} 사진]</span>
+        )}
         {count > 1 && (
           <>
             <button type="button" className="slide-nav prev" aria-label="이전 사진" disabled={current === 0} onClick={() => setIndex(current - 1)}>

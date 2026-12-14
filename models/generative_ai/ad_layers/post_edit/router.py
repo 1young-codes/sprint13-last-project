@@ -121,7 +121,10 @@ class Retriever:
     def search(self, *queries: str, k: int = TOP_K) -> list[str]:
         """사장님 말과 언어모델이 다시 쓴 질의를 같이 찾아, 질의마다 임베딩·BM25 순위를 모두 RRF로 합칩니다."""
         queries = [query for query in queries if query]
-        rankings = [list(np.argsort(-(self.vectors @ vector))) for vector in unit(self.embed(queries))]
+        rankings = []
+        for vector in unit(self.embed(queries)):
+            scores = self.vectors @ vector
+            rankings.append([int(i) for i in np.argsort(-scores, kind="stable") if scores[i] > 0])
         rankings += [bm25_ranking(query, self.texts) for query in queries]
         fused = defaultdict(float)
         for ranking in rankings:
@@ -134,6 +137,11 @@ class Retriever:
                 branches.append(key)
                 if len(branches) == k:
                     break
+        for key in load_branches():  # 일치하는 문서가 k개 미만이어도 후보 수를 채운다
+            if len(branches) == k:
+                break
+            if key not in branches:
+                branches.append(key)
         return branches
 
 

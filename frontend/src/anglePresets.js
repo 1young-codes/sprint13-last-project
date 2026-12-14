@@ -27,6 +27,13 @@ export const ANGLE_LABELS = Object.fromEntries(ANGLE_PRESETS.map((preset) => [pr
 export const BASE_SECONDS = 20
 // 활용 예시 사진에 더해지는 시간(초). 서버가 작업마다 usage_photo로 알려 준다(#38). 20 + 285 = 305초 ≈ 실측 304.7초
 export const USAGE_PHOTO_SECONDS = 285
+// 활용 예시가 하나 늘 때마다 더해지는 시간(초). 생성 모델은 한 번만 불러오고 한 장씩 더 그린다.
+// 12/7 실제 서버(도미, 각도 없음): 활용 예시 3개 456초, 1개 304.7초(11/30) → 하나당 약 75초
+export const SECONDS_PER_EXTRA_USAGE = 75
+// 활용 예시 사진 단계에 걸리는 시간(초). count: 고른 활용 예시 수
+export function usagePhotoSeconds(count = 1) {
+  return USAGE_PHOTO_SECONDS + Math.max(0, count - 1) * SECONDS_PER_EXTRA_USAGE
+}
 // 각도 한 장에 더해지는 시간(초). 실측 약 84초. 모델을 내렸다 올리는 시간은 요청마다 한 번이라 위 시간에 이미 들어 있다.
 export const SECONDS_PER_ANGLE = 85
 
@@ -46,9 +53,10 @@ export function formatDuration(seconds) {
   return rest >= 30 && minutes < 3 ? `약 ${minutes}분 30초` : `약 ${Math.round(seconds / 60)}분`
 }
 
-// 고른 각도 수로 예상 시간을 "약 N분"으로 알려준다. 분은 반올림한다(305초 → 약 5분, 390초 → 약 7분).
+// 고른 각도 수와 활용 예시 수로 예상 시간을 "약 N분"으로 알려준다. 분은 반올림한다(305초 → 약 5분, 390초 → 약 7분).
 //   usagePhoto: 활용 예시 사진을 만드는지. 만들기 전(입력 화면)에는 알 수 없어서 만든다고 본다.
-export function estimateMinutes(angleCount, { usagePhoto = true } = {}) {
-  const seconds = BASE_SECONDS + (usagePhoto ? USAGE_PHOTO_SECONDS : 0) + angleCount * SECONDS_PER_ANGLE
+//   usageCount: 고른 활용 예시 수. 하나마다 사진을 한 장씩 만든다.
+export function estimateMinutes(angleCount, { usagePhoto = true, usageCount = 1 } = {}) {
+  const seconds = BASE_SECONDS + (usagePhoto ? usagePhotoSeconds(usageCount) : 0) + angleCount * SECONDS_PER_ANGLE
   return Math.max(1, Math.round(seconds / 60))
 }

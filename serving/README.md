@@ -8,27 +8,34 @@
 - 그래픽 카드를 약 19.4GB 씁니다(11/27 측정, 보정 모델 포함). 정리표 "GPU 사용 기록" 탭과 디스코드에 켠다고 남깁니다.
 - `nvidia-smi`로 다른 작업이 그래픽 카드를 쓰고 있지 않은지 봅니다 (L4 23GB).
 - 패키지는 공용 venv(`/data/venv`)에 이미 있습니다. 새로 깔 때는 `serving/requirements.txt`.
+- 광고 후수정(`/ads/{ad_id}/...`)을 쓰려면 공용 venv에 `models/generative_ai/ad_layers/requirements.txt`(형태소 분석 `kiwipiepy==0.25.1`, 폰트 축소 `fonttools`, 브라우저 렌더링 `playwright` 포함)도 깔려 있어야 합니다. 빠지면 서버는 켜지지만 수정 요청 해석 단계에서 오류가 납니다.
 
 ## 켜기
 
 ```bash
 cd ~/sprint13-last-project
 export HF_HOME=/data/models/hf_cache CAMERA_ANGLE_CODE_DIR=/data/models/vendor
+export USAGE_EXAMPLES_LORA_DIR=/data/models/lora HF_TOKEN_PATH=$HOME/.no_hf_token
 set -a; . ~/.openai.env; . ~/.gemini.env; . ~/.instagram.env; set +a
-nohup /data/venv/bin/python serving/api.py > /data/outputs/na_sanghun/api.log 2>&1 < /dev/null &
+nohup /data/venv/bin/python serving/api.py >> /data/outputs/na_sanghun/api.log 2>&1 < /dev/null &
 ```
 
+- `API_AD_DIR`: 레이어 광고 폴더 상위 경로(기본값 `/data/outputs/ads`). 각 광고 폴더(`layout.json`, `ad.png` 포함) 이름이 주소의 `{ad_id}`가 됩니다. 만드는 중인 사진·입력값과 스테이징 폴더는 `.tmp/`에 두고 서버를 켤 때 비웁니다. 광고 생성 기록은 `.logs/{ad_id}.log`에 남습니다.
+- `USAGE_EXAMPLES_LORA_DIR`: 음식 질감 LoRA(`style-project.safetensors`) 폴더. VM에는 `/data/models/lora`(단수)에 있습니다(12/9 확인). 빠지면 후수정의 음식 질감 수정이 파일을 못 찾아 실패합니다.
+- `HF_TOKEN_PATH`: 공용 캐시의 `/data/models/hf_cache/token`은 다른 계정만 읽을 수 있어서, 빠지면 모델을 불러오다 권한 오류로 켜지지 않습니다. 없는 파일을 가리켜 토큰 없이 공개 모델을 받게 합니다.
+- 광고 만들기(`POST /ads`)는 모델 담당의 생성 명령(`python -m models.generative_ai.ad_layers.generate`)을 별도 프로세스로 돌립니다. 그동안 서버 모델을 내리고, 10분이 넘으면 끝내고 실패로 둡니다. `--no-models`로 켜면 `409`로 거절합니다.
 - `CAMERA_ANGLE_CODE_DIR`: 깊이 모델(MoGe) 코드 위치. 빠지면 모델을 못 불러와 서버가 켜지지 않습니다.
 - `set -a` 줄: 서빙 담당 홈의 키 파일(본인만 읽기)을 환경 변수로 불러옵니다. 키는 저장소와 `/data`에 두지 않습니다. 빠지면 서버는 켜지지만 로그에 경고가 남고, 문구는 모두 "문구를 만들지 못했습니다."로, 해시태그는 빈 목록으로 나갑니다.
 - `~/.instagram.env`: 인스타그램 게시용입니다. `INSTAGRAM_ACCESS_TOKEN`(토큰)과 `INSTAGRAM_USER_ID`(시연 계정 번호) 두 줄이 있어야 합니다. 토큰은 만료가 없고 권한이 넓어서 이 파일(본인만 읽기) 밖에 적지 않습니다. 빠지면 서버는 켜지지만 게시(`POST /jobs/{job_id}/publish`)만 `502`로 거절합니다.
 - 각도 모델과 보정 모델을 다 불러온 뒤에 요청을 받습니다. 각도 모델 불러오기는 약 1분(11/25 측정, 11/27에는 53.7초), 보정 모델은 3.2초입니다(11/27 측정). 실패하면 서버가 켜지지 않고 로그에 이유가 남습니다.
 - 켜졌는지 확인: `curl -s localhost:8003/presets` 가 각도 목록을 돌려주면 됩니다.
-- 활용 예시 사진(AD-61): 작업마다 `serving/usage_photo.py`를 별도 프로세스로 돌려 해석(OpenAI 두 번)과 MOSS 생성을 합니다. 서버 모델(약 10GB)과 MOSS 문장 인코더(15.6GB)를 같이 올리면 23GB를 넘어서(11/30 측정), 그동안 서버의 각도·보정 모델을 내렸다가 끝나면 다시 올립니다. 진행 기록은 작업 폴더의 `usage.log`에 남습니다. 10분이 넘으면 멈추고 실패로 둡니다. 만들지 않으려면 `--no-usage-photo`를 붙여 켭니다. 서버를 끄면 만드는 중이던 생성 프로세스도 같이 끝납니다(리눅스).
+- 활용 예시 사진(AD-61): 작업마다 `serving/usage_photo.py`를 별도 프로세스로 돌려 사진 인식(한 번)과 장면 작성(활용 예시마다 한 번) 후 MOSS로 생성합니다. 쉼표로 나눈 활용 예시마다 한 장씩 만듭니다. 원본 사진은 인식 단계에만 전달합니다. 생성 뒤에는 요청한 손질 형태·부위·분량을 검사하며, 명확히 어긋나면 검사에서 찾은 문제를 반영해 장면 문구와 시드를 바꿔 최대 두 번 다시 만듭니다. 세 번 모두 검사에서 불합격이면 그 활용 예시 사진만 실패로 두고 나머지는 그대로 올립니다. MOSS는 회차마다 한 번 불러와 그 회차의 사진을 모두 그리므로, 여러 장이어도 최대 세 번만 불러옵니다. 검사 호출 자체가 실패하면 마지막 생성 후보를 반환하고 검사 기록에 미검사 상태와 오류를 남깁니다. 검사 모델은 활용 예시 설정의 `interpret.review_model`이며, 정상 생성에도 검사 호출 비용이 한 번 추가됩니다.
+- 서버 모델(약 10GB)과 MOSS 문장 인코더(15.6GB)를 같이 올리면 23GB를 넘어서(11/30 측정), 생성 중에는 서버의 각도·보정 모델을 내렸다가 끝나면 다시 올립니다. 진행 기록은 작업 폴더의 `usage.log`, 장면과 검사 결과는 `usage_plan.json`, `usage_checks.json`에 남습니다. 재시도까지 포함해 활용 예시 한 개당 15분이 넘으면 멈추고 실패로 둡니다. 만들지 않으려면 `--no-usage-photo`를 붙여 켭니다. 서버를 끄면 만드는 중이던 생성 프로세스도 같이 끝납니다(리눅스).
 
 모델 없이 켜기 (화면 연결 확인용, 그래픽 카드 안 씀. 각도 모델과 보정 모델을 모두 건너뜁니다. 위의 `cd`, `export`, `set -a` 줄 다음에):
 
 ```bash
-nohup /data/venv/bin/python serving/api.py --no-models > /data/outputs/na_sanghun/api.log 2>&1 < /dev/null &
+nohup /data/venv/bin/python serving/api.py --no-models >> /data/outputs/na_sanghun/api.log 2>&1 < /dev/null &
 ```
 
 각도는 모두 "이 각도는 만들지 못했습니다."로 돌려줍니다. 문구와 해시태그는 실제로 만들어서, 요청마다 OpenAI 비용이 듭니다.

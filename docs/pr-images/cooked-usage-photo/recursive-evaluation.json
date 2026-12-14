@@ -1,0 +1,206 @@
+{
+  "summary_ko": "실제 사진을 확인하고 지시문과 계획 코드를 수정하며 반복 생성했다. 실패한 결과와 채택하지 않은 실험도 보존한다.",
+  "counts": {
+    "round-01": 9,
+    "round-02": 7,
+    "production-v1": 10,
+    "production-validation-v3": 14,
+    "production-repair-v4": 7,
+    "production-check-v7": 10,
+    "guidance-check": 2,
+    "production-steak-wording": 2,
+    "production-gate-live": 4,
+    "production-gate-feedback": 3
+  },
+  "total_generated": 68,
+  "verification": {
+    "complete": true,
+    "generation_folders": [
+      "round-01",
+      "round-02",
+      "production-v1",
+      "production-validation-v3",
+      "production-repair-v4",
+      "production-check-v7",
+      "guidance-check",
+      "production-steak-wording",
+      "production-gate-live",
+      "production-gate-feedback"
+    ],
+    "cases": {
+      "grill": {
+        "folder": "production-validation-v3",
+        "accepted_ids": [
+          "grill-seed-2",
+          "grill-seed-3"
+        ],
+        "selected_id": "grill-seed-3"
+      },
+      "mixed": {
+        "folder": "production-check-v7",
+        "accepted_ids": [
+          "mixed-seed-2",
+          "mixed-seed-3"
+        ],
+        "selected_id": "mixed-seed-3"
+      },
+      "sashimi": {
+        "folder": "production-check-v7",
+        "accepted_ids": [
+          "sashimi-seed-2",
+          "sashimi-seed-3"
+        ],
+        "selected_id": "sashimi-seed-3"
+      },
+      "braised": {
+        "folder": "production-validation-v3",
+        "accepted_ids": [
+          "braised-seed-2",
+          "braised-seed-3"
+        ],
+        "selected_id": "braised-seed-3"
+      },
+      "serum": {
+        "folder": "production-validation-v3",
+        "accepted_ids": [
+          "serum-seed-2",
+          "serum-seed-3"
+        ],
+        "selected_id": "serum-seed-3"
+      },
+      "wholegrill": {
+        "folder": "production-check-v7",
+        "accepted_ids": [
+          "wholegrill-seed-2",
+          "wholegrill-seed-3"
+        ],
+        "selected_id": "wholegrill-seed-3"
+      },
+      "skinongrill": {
+        "folder": "production-check-v7",
+        "accepted_ids": [
+          "skinongrill-seed-2",
+          "skinongrill-seed-3"
+        ],
+        "selected_id": "skinongrill-seed-3"
+      },
+      "steak": {
+        "folder": "production-gate-feedback",
+        "accepted_ids": [
+          "usage-142a7c780ec1",
+          "usage-fcbf7a56ea42"
+        ],
+        "selected_id": "usage-fcbf7a56ea42"
+      }
+    },
+    "limits_ko": [
+      "검토와 재생성이 모든 시각 오류를 막는다는 보장은 없다. 명확한 형태 불일치는 최대 세 번 생성 뒤 실패로 처리한다.",
+      "작은 질감 반복과 색·구도 변동은 남을 수 있다.",
+      "현재 배포된 웹 서버를 교체하지 않았다. 실제 모델·실제 API·실제 서빙 함수를 연결하되 생성만 원격 그래픽 카드 호출로 연결해 검증했다."
+    ],
+    "controlled_comparisons_ko": [
+      "회와 구이의 부정 문구 충돌만 제거한 같은 시드 비교에서는 격자 모양이 그대로 남았다. 충돌 수정만으로 해결된다고 볼 수 없다.",
+      "가속을 끄거나 부정 갈래의 블록 건너뛰기를 없애도 뼈 오류가 남았고 약 68초에서 152초로 느려졌다. 기본 설정을 유지했다.",
+      "같은 실패 문구에서 시드만 바꾼 세 장은 모두 뼈 때문에 거절됐다. 검사 결과를 반영한 지시문 수정으로 전환했다."
+    ],
+    "review_method_ko": "직접 사진을 열어 확인하고 별도 모델 검토를 참고했다. 점수만으로 채택하지 않았으며 원물 수량과 완성 접시 수량 혼동, 두꺼운 버섯 줄기 오판, 스테이크 뼈 누락을 정정했다.",
+    "source_commit": "9106f82140435597e818370bbc8ebe0a4e2d0b7e",
+    "runtime_feedback_ko": "기존 실패 조건을 실제로 재생성해 거절한 뒤, 검사에서 찾은 문제를 문구에 반영한 다음 생성이 통과했다. 수정 전 요청 문구를 기준으로 한 추가 검사도 통과했다.",
+    "minor_flaws_ko": "회 살결과 껍질 무늬에서 일부 반복이 보일 수 있으나, 낱장과 반투명도·손질 상태·접시 수량은 확인했다. 최종 선택은 전체 생성물의 성공률을 뜻하지 않는다.",
+    "runtime_feedback_results": {
+      "forced-retry": {
+        "returned": true,
+        "id": "usage-142a7c780ec1",
+        "seed": 20261203,
+        "checks": [
+          {
+            "attempt": 1,
+            "seed": 20261202,
+            "matches": false,
+            "defects": [
+              "뼈 없는 립아이여야 하지만 오른쪽 가장자리에 길쭉한 갈비뼈가 보임"
+            ],
+            "option": {
+              "name_ko": "구운 립아이 스테이크",
+              "prompt": "An overhead photograph of one ordinary serving of boneless beef ribeye steak, with a naturally irregular outline and an evenly seared, mahogany-brown surface. The intact steak rests on a simple warm-white ceramic plate, with a small sprig of thyme and a few roasted pepper strips beside it. The plate sits on a pale stone dining table with a folded linen napkin and understated cutlery nearby. Soft, warm window light comes from the left, with moderate depth of field and a quiet, gently blurred background. Keep the complete plate and surrounding tabletop in view.",
+              "negative_prompt": "split panels, collage, duplicated objects, floating objects, fused anatomy, plastic surfaces, repetitive textures, illegible lettering, bones, rib bones, bone-in steak, translucent uncooked flesh"
+            },
+            "file": "moss\\original\\usage-2a4f48d059fc.png"
+          },
+          {
+            "attempt": 2,
+            "seed": 20261203,
+            "matches": true,
+            "defects": [],
+            "option": {
+              "name_ko": "구운 립아이 스테이크",
+              "prompt": "A single intact portion of seared beef, prepared from boneless ribeye, sits at the center of a warm-white ceramic plate. Its entire irregular outer edge, including the right side, is formed by browned meat and soft rendered fat. A directly overhead photograph shows the full outline of the steak and the complete plate, with a clear margin of white ceramic around the meat. A small thyme sprig and a few roasted pepper strips sit apart from the steak. Soft window light falls across the pale stone tabletop, a folded linen napkin, and simple cutlery.",
+              "negative_prompt": "bones, rib bones, bone-in steak, exposed bone at the right edge, rigid ivory-colored protrusions, sliced steak, exaggerated cross-sections, geometric repeated textures, duplicated steaks, split panels, collage, plastic-looking surfaces, cropped plate"
+            },
+            "file": "usage_raw.png"
+          }
+        ],
+        "plan_reused": true
+      },
+      "fresh-request": {
+        "returned": true,
+        "id": "usage-fcbf7a56ea42",
+        "seed": 20261125,
+        "checks": [
+          {
+            "attempt": 1,
+            "seed": 20261125,
+            "matches": true,
+            "defects": [],
+            "option": {
+              "name_ko": "구운 립아이 스테이크와 감자",
+              "prompt": "An overhead photograph of one ordinary serving of boneless beef ribeye steak, with a naturally irregular outline and an evenly seared, unevenly browned surface, resting whole on a warm ivory ceramic dinner plate. The steak is cooked to medium doneness and glistens lightly. Serve it with a modest portion of roasted baby potatoes and green beans on the same plate. The plate sits on a walnut dining table with a folded linen napkin and simple fork nearby. Soft, warm window light comes from the left, with a quiet kitchen background and moderate depth of field.",
+              "negative_prompt": "split panels, collage, duplicated objects, floating objects, fused anatomy, plastic surfaces, repetitive textures, illegible lettering, bones, rib bones, bone-in steak, translucent uncooked flesh"
+            },
+            "file": "usage_raw.png"
+          }
+        ],
+        "plan_reused": false
+      }
+    },
+    "completed_utc": "2026-12-05T16:24:05.712097+00:00"
+  },
+  "planner_model": "gpt-6-luna",
+  "review_model": "gpt-6.2-sol",
+  "image_model": "MOSS-Image SFT original",
+  "default_generation": {
+    "steps": 50,
+    "cfg": 3,
+    "mag_cache": true,
+    "uncond_skip_layers": [
+      22
+    ],
+    "size": [
+      1216,
+      832
+    ]
+  },
+  "reference_pipeline_ko": "업로드 사진은 인식 단계에만 전달된다. 생성 모델에는 장면 문구와 장면별 부정 문구만 전달된다. 실물 요리 사진은 판정 보정에만 사용하고 생성 모델에는 전달하지 않았다.",
+  "calibration_reference": "https://epicurean.tokyo/en/recipe/894/",
+  "api_estimated_usd_including_prior_work": 0.5483098,
+  "api_budget_usd": 5,
+  "cost_scope_ko": "API 토큰 비용 추정이며 가상 머신 비용은 포함하지 않는다.",
+  "comparison_note_ko": "대부분의 전후 비교는 문구와 난수값이 함께 바뀌었다. 개별 문구 하나의 인과 효과를 분리한 실험이 아니다. 금지 문구와 가속·부정 갈래 변경은 별도 통제 비교로 기록했다.",
+  "prompts_sha256": "9d7d8729103e85ba6b4ccae16c598a09aec293e79bb6c9d997c6c1594bda052d",
+  "tests": {
+    "command": "python -m pytest models/generative_ai/usage_examples/tests models/generative_ai/photo_retouch/tests serving/tests/test_usage_photo.py serving/tests/test_api.py -q",
+    "passed": 135,
+    "skipped": 1,
+    "skip_reason": "Windows에서는 Linux 전용 부모 종료 연동 검사 생략",
+    "additional_checks": [
+      "최종 소스 전체 검사 재실행: 135개 통과, 1개 생략"
+    ],
+    "utc": "2026-12-05T16:18:12.444807+00:00",
+    "source_sha256": {
+      "models/generative_ai/usage_examples/plan.py": "bdc2a261f7ce754efdf1d407be9cca16807c5f354854d5d232d28a003d2b47fb",
+      "models/generative_ai/usage_examples/prompts.toml": "9d7d8729103e85ba6b4ccae16c598a09aec293e79bb6c9d997c6c1594bda052d",
+      "serving/usage_photo.py": "25006666eae2a460799719f2c7fde4a01171ddb244c96ac0cf25d19e4a51ffb1",
+      "serving/api.py": "e5ee9fa93cf0f4289c4ed7938bc10cee3ea56bf3b25b641408842607e098f25e"
+    }
+  }
+}

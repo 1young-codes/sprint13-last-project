@@ -1,17 +1,18 @@
-import { useState } from 'react'
-import { postSlides } from '../postSlides.js'
+import { useEffect, useState } from 'react'
+import { postSlides, usageSlides } from '../postSlides.js'
 import { formatDuration, redoSeconds } from '../anglePresets.js'
 
 // 인스타그램 PC 화면처럼 왼쪽 사진, 오른쪽 문구로 보여주는 게시글 카드.
 // kind: 'product'(제품 소개) 또는 'usage'(활용 예시)
 // result: 서버 응답의 product_photo 또는 usage_example
 // 제품 소개는 사진 여러 장을 옆으로 넘겨 보고(캐러셀), 어색한 사진은 체크를 꺼서 뺀다.
+// 활용 예시도 고른 활용 예시마다 한 장씩 옆으로 넘겨 본다. 활용 예시 사진은 모두 올라가서 뺄 수 없다(locked).
 //   pendingAngles: 아직 만드는 중인 각도 id 목록, excluded: 뺀 사진 key 목록, onToggle(key)
 //   locked: 뺄 수 없는 사진 key 목록 (인스타그램에 올라가는 대표 사진)
 // 다시 만들기 (없으면 버튼이 꺼져 있다):
 //   canRedo: 지금 다시 만들 수 있는지 (다 만들어졌고 게시 중이 아닐 때)
 //   canRedoPhoto: 사진을 다시 만들 수 있는지 (활용 예시 사진을 안 만드는 서버면 활용 예시는 false)
-//   onRedoPhoto(slideKey): 지금 보고 있는 사진 다시 만들기. 활용 예시는 'usage'
+//   onRedoPhoto(slideKey): 지금 보고 있는 사진 다시 만들기. 활용 예시는 그 활용 예시 이름
 //     대표 사진은 다시 만들 수 없다(#48): 보정에 시드가 없어 같은 사진이 나오고, 보정이 실패해도 원본을 쓴다.
 //   onRewrite(request): 이 게시글 문구 고치기
 //   redoingKey: 다시 만드는 중인 사진 key, redoingCaption: 이 게시글 문구를 다시 쓰는 중인지
@@ -36,7 +37,12 @@ export default function PostCard({
   redoingCaption = false,
 }) {
   const label = LABELS[kind]
-  const slides = postSlides(result, pendingAngles)
+  const slides = kind === 'usage' ? usageSlides(result) : postSlides(result, pendingAngles)
+  const urls = slides.map((item) => item.url).filter(Boolean).join(' ')
+  // 다 만든 사진은 미리 받아 둔다. 넘길 때마다 받기 시작하면 서버 사진이 5~10초 회색 빈칸으로 보였다 (12/9 재시연)
+  useEffect(() => {
+    for (const url of urls.split(' ').filter(Boolean)) new Image().src = url
+  }, [urls])
   const [index, setIndex] = useState(0)
   const current = Math.min(index, slides.length - 1)
   const slide = slides[current]
@@ -44,8 +50,8 @@ export default function PostCard({
   const included = !excluded.includes(slide.key)
   const [editing, setEditing] = useState(false) // 문구 고치기 칸을 열었는지
   const [request, setRequest] = useState('')
-  const photoKey = kind === 'usage' ? 'usage' : slide.key
-  const isMainPhoto = photoKey === 'original'
+  const photoKey = slide.key
+  const isMainPhoto = kind === 'product' && photoKey === 'original'
   const photoReady = canRedo && canRedoPhoto && !isMainPhoto && !slide.pending
   const photoTime = formatDuration(
     redoSeconds({ kind: 'photo', post: kind === 'usage' ? 'usage_example' : 'product_photo', angle: slide.key === 'original' ? null : slide.key }),
@@ -62,7 +68,7 @@ export default function PostCard({
     <article className="post">
       <div className="post-photo">
         <SlideView
-          slide={slide.key === redoingKey ? { ...slide, pending: true, redo: true, label: kind === 'usage' ? '활용 예시' : slide.key === 'original' ? '대표' : slide.label } : slide}
+          slide={slide.key === redoingKey ? { ...slide, pending: true, redo: true, label: isMainPhoto ? '대표' : slide.label } : slide}
           empty={label.empty}
           dimmed={many && slide.url && !included}
         />
@@ -198,5 +204,29 @@ function SlideView({ slide, empty, dimmed }) {
   if (slide.error) return <span className="slide-wait">{slide.label}: {slide.error}</span>
   if (!slide.url) return <span>{empty}</span>
   // key: 사진을 넘길 때 새 사진이 받아지기 전까지 이전 사진이 남아 보이지 않게 한다
-  return <img key={slide.url} src={slide.url} alt={slide.label} className={dimmed ? 'dimmed' : undefined} />
+  return <SlideImage key={slide.url} slide={slide} dimmed={dimmed} />
+}
+
+// 사진을 받는 동안에는 빈 회색 칸 대신 "불러오는 중" 표시를 보여 준다. 사진은 그 위에 겹쳐 그려진다.
+function SlideImage({ slide, dimmed }) {
+  const [state, setState] = useState('loading') // loading | loaded | failed
+  return (
+    <>
+      {state === 'loading' && (
+        <span className="slide-wait">
+          <span className="spinner" aria-hidden="true" />
+          사진을 불러오는 중입니다
+        </span>
+      )}
+      {state === 'failed' && <span className="slide-wait">사진을 불러오지 못했습니다. 잠시 뒤 다시 넘겨 보세요.</span>}
+      <img
+        src={slide.url}
+        alt={slide.label}
+        className={dimmed ? 'dimmed' : undefined}
+        style={state === 'failed' ? { display: 'none' } : undefined}
+        onLoad={() => setState('loaded')}
+        onError={() => setState('failed')}
+      />
+    </>
+  )
 }

@@ -11,3 +11,10 @@ export function postSlides(result, pendingAngles = []) {
   }
   return slides
 }
+
+// 활용 예시 게시글의 사진 목록. 고른 활용 예시마다 한 장이고, key와 이름은 활용 예시 그대로다.
+// 예전 서버(usage_images 없음)는 한 장뿐이라 key를 'usage'로 둔다.
+export function usageSlides(result) {
+  if (!result.usage_images) return [{ key: 'usage', label: '활용 예시', url: result.image_url }]
+  return result.usage_images.map((item) => ({ key: item.usage, label: item.usage, url: item.image_url, error: item.error }))
+}

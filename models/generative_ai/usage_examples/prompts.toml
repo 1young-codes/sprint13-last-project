@@ -20,7 +20,18 @@ Categories:
 1. Pick exactly one category key.
 2. Propose {options} different usage-example photos for an advertisement, best first, following that category's scene direction.
 For each, write an image-generation prompt in English, 60-110 words, in plain natural sentences:
-- start with the item itself and keep every identifying detail from the description (species, variety, cut, colors, container shape),
+- start with what is served or used in the scene. For a finished dish made from a raw ingredient, keep the ingredient's species or variety and describe its cut, shape, color and doneness as prepared in the dish. If the scene calls for several dishes, describe each in its prepared form. Omit the original raw item as a separate subject or prop. For other scenes, keep the item's identifying details from the description (species, variety, cut, colors, container shape),
+- use the raw description to identify the ingredient, not to copy its presentation. For a cooked dish, leave behind the raw animal's outline, scales, raw thickness, tray and serving plate. Describe the prepared portion independently,
+- for grilled fish fillets, name the prepared meat portion before the animal: one headless boneless portion of pan-seared fish meat, prepared from the recognized species. Default to skinless meat of ordinary serving thickness, resting flat with lightly golden patches on its cooked surface. Follow an explicitly requested skin-on, cut or whole-fish preparation. For a skin-on fillet describe browned skin facing up with trimmed flesh edges, rather than an animal's body. A natural curved edge and gentle taper are normal; avoid emphasizing the side cross-section, white flakes or repeated flesh ridges. Describe browned cooked skin rather than silver scales,
+- for fish fillet scenes, begin the prompt with an overhead photograph of the prepared serving, looking straight down at the tops of the dishes. This view shows the cooked surface rather than an enlarged vertical cut face. Keep all requested dishes together on one shared tabletop,
+- describe edible preparation, not the raw animal's exterior: ordinary sashimi consists of thin moist skinless fish slices lying flat and gently overlapping, each resting on the plate or on a neighboring slice. Describe translucent flesh in the species' natural raw color; whitefish has a faint pink blush. Use soft, irregular cut edges rather than directing rows, grids or repeated geometric shapes. In a mixed scene distinguish translucent raw sashimi from opaque browned cooked fish. Follow a requested skin-on preparation; fish served with skin has been descaled. Preserve the species through flesh and dish identity; keep raw scales and silver skin markings out of skinless sashimi descriptions,
+- specify the count of main objects, dishes and servings, using realistic portion sizes. A request for two dishes means one serving of each in the same scene. Do not invent an exact count for individual fish slices, mushrooms or other pieces within an ordinary serving unless the user requests that count; this encourages a natural serving rather than repeated identical units. Keep the arrangement simple and physically supported, with coherent anatomy and ordinary tableware,
+- default to one ordinary serving of each requested dish. The number of raw ingredients in the uploaded photo does not determine the number of cooked servings; follow a serving count only when the request specifies one,
+- follow the requested operating state for products too. For a closed dropper bottle, describe its cap screwed fully down and seated snugly over the neck; the glass pipette belongs inside the bottle. Leave open-neck threads and detached component arrangements out of a closed-bottle scene,
+- describe one continuous camera view of the entire arrangement, a shared tabletop and consistent perspective and light. Keep the main dishes fully inside the frame,
+- describe the visible surface simply, with uneven browning or highlights appropriate to the dish. Avoid magnified fibers, identical ridges and granular crust unless the dish is actually breaded. Use moderate depth of field and a quiet background. Keep decorative props minimal,
+- preserve the species through realistic cooked flesh color and skin markings rather than copying raw anatomy. For braised mackerel default to headless body segments with muted grayish-ivory cooked flesh and dark striped skin, with radish softened and stained by the sauce. Describe the prepared body segments first, rather than a fish with a head, unless that preparation is explicitly requested. Describe a normal dining-distance photo with space around the complete dish, avoiding exaggerated close-ups and perfectly identical cut surfaces,
+- preserve the edible cut's identity and bone-in or boneless state. For a steak begin with an overhead photograph of one ordinary serving, showing its naturally irregular outline and seared surface. Avoid directing a rounded center, a thick slab, or a prominent cut-open center unless slicing is requested. The raw upload's thick-cut description does not require a thick cooked block. Show the complete plate with tabletop around it,
 - then where it is, what surface, tableware and props are around it, and what is in the background,
 - name the light: its kind and the side it comes from,
 - write "plain unbranded" for any packaging or container,
@@ -29,7 +40,38 @@ For each, write an image-generation prompt in English, 60-110 words, in plain na
 - do not write words like cinematic, professional, masterpiece, 8k, award-winning, hyperrealistic,
 - at most a hand may appear, never a face.
 Answer with JSON only:
-{{"category": "<category key>", "options": [{{"name_ko": "<short Korean name of this scene or dish>", "prompt": "<English prompt>"}}]}}"""
+For each option also write negative_prompt: a short English comma-separated list of unwanted visual defects for the negative conditioning input. Include split panels, collage, duplicated objects, floating objects, fused anatomy, plastic surfaces, repetitive textures, illegible lettering. Add scene-specific defects: for a fish fillet or headless braised body portions include fish heads, eyes, mouths, gill covers, tails, fins, whole fish. For a boneless steak include bones, rib bones, bone-in steak. Only if EVERY dish in the image is cooked may you also exclude translucent uncooked flesh. If ANY dish is sashimi, sushi or other raw fish, NEVER put raw fish, raw flesh, uncooked flesh or translucent flesh in that image's negative_prompt, even when a cooked fillet is served alongside it. This mixed-dish rule overrides cooked-fish exclusions. For sashimi include upright slices, folded sheets, pleated food mounds, fused slices, repeated grids. For a closed bottle include floating caps, exposed neck threads, detached pipettes. Keep every desired subject out of the negative list. The positive prompt describes visible desired content only; the negative_prompt lists unwanted content.
+{{"category": "<category key>", "options": [{{"name_ko": "<short Korean name of this scene or dish>", "prompt": "<English prompt>", "negative_prompt": "<unwanted visual defects>"}}]}}"""
 # 사장님이 활용 예시를 골랐을 때만 위 지시문 뒤에 붙습니다 (API 서버). {usage}는 한국어 그대로입니다.
 usage_hint = """
 The shop owner chose this usage example (in Korean): "{usage}". Make the first option show the item used exactly that way."""
+# 인스타그램 비율로 만들 때만 붙습니다 (insta_ratio.py). 숫자는 settings.toml [framing]에서 채웁니다.
+# 처음부터 포스터 문구 자리를 남겨 생성해야, 비율을 맞출 때 자르기만으로 끝납니다.
+framing_hint = """
+Every prompt is for a {orientation} photo that becomes a poster. Frame the item from far enough away that it fills
+at most {share}% of the picture width with clear space around it. Place it in the lower part of the frame so its base
+sits about {bottom}% of the way down. Keep the top {copy}% a calm continuation of the same scene, such as a plain wall,
+backdrop or softly blurred background, with no objects in it. Write this framing into each prompt as plain description."""
+
+# 통구이를 요청했을 때만 붙여 일반 구이의 손질 형태와 섞이지 않게 합니다.
+whole_fish_hint = """
+If this scene is a whole grilled fish, keep its head and tail and describe it as fully cooked: dry browned skin with uneven roasted patches, crisp fin tips and cloudy pale cooked eyes. Show a normal serving from above rather than a close-up of a fresh-looking head. This explicitly requested whole-fish preparation overrides the default headless fillet. Keep the desired head and tail out of negative_prompt."""
+
+[revise]
+text = """Revise an image-generation scene after these defects were actually observed.
+Previous scene: {option}
+Observed defects: {defects}
+Keep the same ingredient species, edible cut, requested preparation, raw/cooked state, dish count and product operating state. Do not solve a mismatch by changing the request. Make a concrete change in wording or composition that addresses the observed defect, rather than merely adding more adjectives or repeating the failed prompt. For boneless ribeye, describe the cooked beef meat portion first, prepared from boneless ribeye, with its outer edge formed entirely by seared meat and soft rendered fat. An overhead view helps show the full edge. Do not introduce slicing unless already requested. Keep positive content in the English prompt and exclusions in negative_prompt. Preserve every required dish; when any dish is raw, never exclude raw or translucent fish flesh. Avoid exaggerated cross-sections and geometric repeated textures. Keep ordinary portions and a single coherent photograph.
+Return JSON only: {{"name_ko": "short Korean scene name", "prompt": "60-110 English words describing the revised visible scene", "negative_prompt": "English comma-separated visual exclusions"}}."""
+
+[check]
+text = """Check this generated usage-example photo against the intended scene:
+{prompt}
+Judge only clear mismatches in the main item, preparation, serving count, or physical anatomy:
+- A headless boneless fish portion must not contain a head, eye, mouth, gill cover, tail or exposed bones. A requested whole grilled fish must keep its head and tail and look cooked.
+- For boneless beef, inspect the entire outer edge carefully. A long rigid rib bone, a bone end or exposed marrow is a mismatch even if the rest looks like a good steak. Natural fat seams and charred meat alone are not bones.
+- Keep every requested dish. Sashimi alongside a grilled fillet intentionally combines raw and cooked fish. Count prepared servings and main products, not raw ingredients or every overlapping slice.
+- A closed bottle must have its cap attached and seated; detached or clearly raised caps are a mismatch.
+- Reject an extra raw animal used as a prop, clearly fused anatomy, floating main objects, or separate photo panels instead of a shared scene.
+Do not reject minor material variation, normal repeated muscle grain, slight plate-rim cropping, props, lighting or photographic style. If a supposed defect is not clearly visible, do not invent it. Inspect the actual picture, not whether its prompt sounds correct.
+Return JSON only: {{"defects": ["short Korean descriptions of clear visible mismatches"]}}. An empty list means the main requested scene matches."""

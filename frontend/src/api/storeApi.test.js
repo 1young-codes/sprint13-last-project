@@ -1,6 +1,6 @@
 import { beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { loadStore, MAX_STORE_BIO, MAX_STORE_NAME, saveStore } from './storeApi.js'
+import { loadStore, MAX_STORE_BIO, MAX_STORE_DETAIL, MAX_STORE_NAME, saveStore } from './storeApi.js'
 
 // 브라우저 저장소를 흉내 낸다
 beforeEach(() => {
@@ -33,4 +33,14 @@ test('한 줄 소개: 앞뒤 빈칸을 지우고 150자까지만, 예전에 저�
   assert.equal(saveStore({ name: '바다수산', bio: '가'.repeat(200) }).bio.length, MAX_STORE_BIO)
   localStorage.setItem('store-sns.store', JSON.stringify({ name: '바다수산' }))
   assert.equal(loadStore().bio, '')
+})
+
+test('업종, 분위기, 로고 모양: 빈칸을 지우고 30자까지만, 예전에 저장한 정보에는 빈 값으로 채운다', () => {
+  const saved = saveStore({ name: '바다수산', category: '  수산물 가게 ', mood: '가'.repeat(40), logoStyle: 'green' })
+  assert.equal(saved.category, '수산물 가게')
+  assert.equal(saved.mood.length, MAX_STORE_DETAIL)
+  assert.equal(loadStore().logoStyle, 'green')
+  localStorage.setItem('store-sns.store', JSON.stringify({ name: '바다수산', bio: '소개' }))
+  assert.deepEqual(loadStore(), { name: '바다수산', bio: '소개', category: '', mood: '', logoStyle: '' })
+  assert.deepEqual(saveStore({ name: '바다수산' }), { name: '바다수산', bio: '', category: '', mood: '', logoStyle: '' })
 })

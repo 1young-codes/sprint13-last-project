@@ -2,7 +2,6 @@ import PhotoDrop from '../../components/PhotoDrop.jsx'
 import AnglePicker from '../../components/AnglePicker.jsx'
 import UsageSuggestions from '../../components/UsageSuggestions.jsx'
 import { estimateMinutes } from '../../anglePresets.js'
-import { usageItems } from '../../postForm.js'
 
 // 게시글 만들기 ① 입력 (컴퓨터 화면 모양). 동작은 hooks/useCreatePost.js의 값을 그대로 받는다.
 //   post: useCreatePost()가 돌려준 값
@@ -20,9 +19,11 @@ export default function InputStep({ post }) {
     priceError,
     missing,
     canStart,
+    started,
     submitting,
     submitError,
     start,
+    usageCount, // 만들 활용 예시 사진 장수 (메모 1장 + 고른 추천마다 1장, 서버와 같은 기준)
   } = post
 
   return (
@@ -69,21 +70,22 @@ export default function InputStep({ post }) {
         </div>
       </div>
 
-      <label className="field-label" htmlFor="usageExample">활용 예시</label>
+      <label className="field-label" htmlFor="usageNote">활용 예시</label>
       <textarea
-        id="usageExample"
+        id="usageNote"
         rows={2}
-        placeholder="예: 회로 먹거나, 소금구이, 맑은 탕으로 끓이기"
-        value={form.usageExample}
-        onChange={(event) => setField('usageExample', event.target.value)}
+        placeholder="예: 소금구이로 구워 먹기"
+        value={form.usageNote}
+        onChange={(event) => setField('usageNote', event.target.value)}
       />
       <UsageSuggestions
         suggestions={suggestions}
         suggesting={suggesting}
-        picked={usageItems(form.usageExample)}
+        picked={form.usageSelections}
         onPick={pickSuggestion}
       />
-      <p className="hint">손님이 이 상품을 어떻게 먹거나 쓰면 좋은지 적어주세요. 활용 예시 게시글에 쓰입니다.</p>
+      {/* 직접 적은 메모는 쉼표가 있어도 사진 1장이라(#73), 여러 장을 기대하지 않게 장수를 알려 준다 */}
+      <p className="hint">추천을 고르거나 활용 방법을 직접 적어주세요. 사진은 고른 추천마다 1장, 직접 적은 내용은 쉼표가 있어도 통째로 1장 만듭니다.</p>
 
       <label className="field-label" htmlFor="notes">기타 <span className="optional">(선택)</span></label>
       <textarea
@@ -99,8 +101,10 @@ export default function InputStep({ post }) {
     </div>
     {submitError && <div className="card status error" role="alert">{submitError}</div>}
     <div className="footer">
-      <span className="hint">
-        {canStart ? `다음을 누르면 게시글을 만들기 시작합니다. 약 ${estimateMinutes(angles.length)}분 걸립니다.` : `아직 안 넣은 칸: ${missing.join(', ')}`}
+      {/* 안 넣은 칸 안내는 빨간 글씨로 보인다 (12/9 재시연: 옅은 회색이라 눈에 잘 안 띄었다).
+          다만 아무것도 안 넣은 처음 화면에서는 오류처럼 보이지 않게 회색으로 둔다 (12/10 회의) */}
+      <span className={canStart || !started ? 'hint' : 'error'}>
+        {canStart ? `다음을 누르면 게시글을 만들기 시작합니다. 약 ${estimateMinutes(angles.length, { usageCount })}분 걸립니다.` : `아직 안 넣은 칸: ${missing.join(', ')}`}
       </span>
       <button type="button" className="primary" disabled={!canStart || submitting} onClick={start}>
         {submitting ? '보내는 중…' : '다음'}

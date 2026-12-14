@@ -3,16 +3,17 @@ import AccountGuide from '../pages/AccountGuide.jsx'
 import StoreSetup from '../pages/StoreSetup.jsx'
 import CreatePost from '../pages/CreatePost.jsx'
 import MyFeed from '../pages/MyFeed.jsx'
+import AdStudio from '../pages/ad/AdStudio.jsx'
 import { TABS } from '../hooks/useApp.js'
 
 // 휴대폰 화면의 틀: 위쪽은 가게 이름과 계정만 짧게, 탭은 엄지로 누르기 쉬운 아래쪽에 둔다.
 // 동작은 컴퓨터 화면(desktop/DesktopApp.jsx)과 같은 hooks/useApp.js를 쓰고, 탭별 화면(pages/)도 지금은 그대로 쓴다.
 // 탭별 화면을 휴대폰에 맞게 따로 그릴 때는 PAGES의 화면만 바꾸면 된다.
 //   app: useApp()이 돌려준 값
-const PAGES = { setup: StoreSetup, post: CreatePost, feed: MyFeed }
+const PAGES = { setup: StoreSetup, post: CreatePost, feed: MyFeed, ad: AdStudio }
 
 // 아래쪽 탭 이름 (화면이 좁아 짧게)
-const SHORT_LABELS = { setup: '가게', post: '만들기', feed: '내 피드' }
+const SHORT_LABELS = { setup: '가게', post: '만들기', feed: '내 피드', ad: '광고' }
 
 function TabIcon({ id }) {
   const common = { width: 24, height: 24, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }
@@ -31,6 +32,15 @@ function TabIcon({ id }) {
       <svg {...common}>
         <rect x="3.5" y="3.5" width="17" height="17" rx="4" />
         <path d="M12 8v8M8 12h8" />
+      </svg>
+    )
+  }
+  if (id === 'ad') {
+    // 확성기: 광고
+    return (
+      <svg {...common}>
+        <path d="M4 10v4a1 1 0 0 0 1 1h2l5 4V5L7 9H5a1 1 0 0 0-1 1z" />
+        <path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11" />
       </svg>
     )
   }

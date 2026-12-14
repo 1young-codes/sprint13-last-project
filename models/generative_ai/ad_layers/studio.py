@@ -207,7 +207,8 @@ def phone_preview(posters):
 
 
 def run_studio(photo, fields, idea, output, ai, generation=None, *, references=(), draft=None, mask_path=None,
-               edit_limit=3, formats=(), notify=None):
+               edit_limit=3, formats=(), notify=None, canvas_size=None):
+    """canvas_size: 첫 시안의 (가로, 세로). 비율을 이미 맞춘 사진이면 그 크기를 넘기고 formats는 비워 둡니다."""
     if (not isinstance(fields, dict) or not isinstance(fields.get("product_name"), str)
             or not fields["product_name"].strip() or type(fields.get("price_krw")) is not int or fields["price_krw"] < 0):
         raise ValueError("상품명과 원 단위 가격을 입력하세요")
@@ -318,7 +319,7 @@ def run_studio(photo, fields, idea, output, ai, generation=None, *, references=(
         instruction = required_text(start, "instruction", "광고 시작")
         record("start", route=route, reason=required_text(start, "reason", "광고 시작"), instruction=instruction)
         make_scene_ad(photo, fields, idea, generation() | {"ai": ai}, first, references=references,
-                      start_direction=f"{routes[route]} {instruction}")
+                      start_direction=f"{routes[route]} {instruction}", canvas_size=canvas_size)
     record("poster", version=current, image=(first / "ad.png").relative_to(output).as_posix())
 
     pending = None
@@ -502,6 +503,13 @@ def run_studio(photo, fields, idea, output, ai, generation=None, *, references=(
     return {"status": "needs_review", "version": current, "image": image}
 
 
+def parse_canvas(text):
+    width, _, height = text.partition("x")
+    if not (width.isdigit() and height.isdigit() and int(width) > 0 and int(height) > 0):
+        raise argparse.ArgumentTypeError("가로x세로 형식으로 적으세요 (예: 1080x1350)")
+    return int(width), int(height)
+
+
 def main():
     from ..photo_retouch.interpret import Interpreter
     from .make_ad import load_models
@@ -518,6 +526,7 @@ def main():
     parser.add_argument("--edit-limit", type=int, default=3, help="수정 시도 횟수")
     parser.add_argument("--formats", nargs="+", choices=FORMATS, default=[], help="채택 시안에 적용할 추가 규격")
     parser.add_argument("--low-vram", action="store_true", help="가중치를 나눠 GPU로 옮김")
+    parser.add_argument("--canvas", type=parse_canvas, help="첫 시안 크기 (예: 1080x1350). 없으면 설정의 캔버스 크기")
     args = parser.parse_args()
     if args.typography_only and args.draft is None:
         parser.error("--typography-only에는 완성 시안이 필요합니다")
@@ -529,6 +538,7 @@ def main():
     run_studio(read_image(args.photo), json.loads(args.fields.read_text(encoding="utf-8")), args.idea, args.output,
                Interpreter(), None if args.typography_only else generation, references=[read_image(p) for p in args.references],
                draft=args.draft, mask_path=args.foreground, edit_limit=args.edit_limit, formats=args.formats,
+               canvas_size=args.canvas,
                notify=lambda event: print(json.dumps(event, ensure_ascii=False), flush=True))
 
 

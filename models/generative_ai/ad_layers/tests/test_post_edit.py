@@ -1,5 +1,5 @@
+from functools import cache
 import json
-import zlib
 
 import numpy as np
 import pytest
@@ -8,12 +8,22 @@ from PIL import Image
 from models.generative_ai.ad_layers.post_edit import router
 
 
+@cache
+def vocab():
+    words = sorted({token for _, text in router.documents() for token in router.tokens(text)})
+    return {word: i for i, word in enumerate(words)}
+
+
 def token_embed(texts):
-    """형태소 해시로 만든 가짜 임베딩. 같은 낱말을 쓰는 글이 가깝습니다."""
-    vectors = np.zeros((len(texts), 256), np.float32)
+    """문서 형태소 사전으로 만든 가짜 임베딩. 같은 낱말이 겹치는 글이 가깝고 해시 충돌이 없습니다."""
+    index = vocab()
+    vectors = np.zeros((len(texts), len(index) + 1), np.float32)
     for row, text in enumerate(texts):
-        for token in router.tokens(text) or ["_"]:
-            vectors[row, zlib.crc32(token.encode()) % 256] += 1
+        matched = [index[token] for token in router.tokens(text) if token in index]
+        for col in matched:
+            vectors[row, col] += 1
+        if not matched:
+            vectors[row, -1] = 1
     return vectors
 
 
@@ -46,6 +56,7 @@ def test_search_finds_branch_by_shared_words():
     assert "text_size" in retriever.search("제목 글씨 더 크게 해줘")
     assert len(retriever.search("바삭하게")) == router.TOP_K
     assert retriever.search("측면 샷으로", "촬영 각도를 옆으로 바꾼다")[0] == "image_angle"  # 다시 쓴 문장이 낱말을 채웁니다
+    assert retriever.search("사이즈 업", "글자 크기를 크게 바꾼다")[0] == "text_size"
 
 
 def test_document_vectors_are_cached(tmp_path):
@@ -604,19 +615,26 @@ def test_new_writing_is_erased_outside_the_product(ad, monkeypatch):
     assert image_edits.erase_new_writing(tools, before, after, subject) == (after, [])
 
 
-def test_align_undoes_qwen_reframing():
+def test_align_undoes_qwen_reframing(monkeypatch):
+    from models.generative_ai.photo_retouch import cleanup
+
+    monkeypatch.setattr(cleanup, "inpaint", fake_inpaint)
+    holes = []
+    tools = fake_tools(lama=holes)
     old = Image.new("RGB", (800, 1000), (40, 30, 25))
     old.paste((200, 40, 50), (250, 450, 550, 800))
     old.paste((230, 230, 230), (600, 300, 620, 900))  # 젓가락
-    subject = np.zeros((1000, 800), np.float32)
-    subject[450:800, 250:550] = 1
     # Qwen이 장면을 0.95배로 줄이고 왼쪽으로 30화소 옮긴 결과
     shrunk = old.resize((760, 950), Image.Resampling.BICUBIC)
     new = Image.new("RGB", (800, 1000), (40, 30, 25))
     new.paste(shrunk, (-10, 25))
-    fixed = np.asarray(image_edits.align(new, old, subject), np.float32)
+    fixed = np.asarray(image_edits.align(new, old, tools), np.float32)
     assert np.abs(fixed[440:810, 240:630] - np.asarray(old, np.float32)[440:810, 240:630]).mean() < 6
-    assert image_edits.align(old, old, subject) is old  # 이미 맞으면 그대로
+    assert fixed.shape == (1000, 800, 3)
+    assert np.all(fixed[:, 0] == [20, 60, 200])  # 왼쪽 빈 띠는 정렬 전 사진 대신 새로 채움
+    assert np.all(fixed[:, 50] == [40, 30, 25])  # 이어지는 배경은 그대로
+    assert image_edits.align(old, old, tools) is old  # 이미 맞으면 그대로
+    assert len(holes) == 1
 
 
 def test_weak_shadow_is_retried_stronger(ad):
@@ -849,3 +867,27 @@ def test_ink_candidate_uses_subject_palette_and_respects_explicit_owner_colour(a
     palette = poster_ad._product_palette(run.compose(layout | {"texts": []}, ad), typeset.subject_mask(ad, layout))
     assert rendered == [price] and price["color"] in palette.values()
     assert headline_lines(layout) == prior
+
+
+def test_die_with_parent_sets_pdeathsig_on_linux(monkeypatch):
+    import ctypes
+    import os
+    import signal
+
+    calls = []
+
+    class FakeLib:
+        def prctl(self, option, arg):
+            calls.append((option, arg))
+
+    monkeypatch.setattr(run.sys, "platform", "linux")
+    monkeypatch.setattr(signal, "SIGKILL", 9, raising=False)
+    monkeypatch.setattr(ctypes, "CDLL", lambda name: FakeLib())
+    monkeypatch.setattr(os, "getppid", lambda: 1234)
+    run.die_with_parent()
+    assert calls == [(1, 9)]
+
+    monkeypatch.setattr(os, "getppid", lambda: 1)
+    with pytest.raises(SystemExit) as exited:
+        run.die_with_parent()
+    assert exited.value.code == 1

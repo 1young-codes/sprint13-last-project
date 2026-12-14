@@ -2,6 +2,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ANGLE_LABELS, ANGLE_PRESETS, estimateMinutes } from './anglePresets.js'
 
+test('예상 시간: 활용 예시 3개면 약 8분 (12/7 실측 456초), 하나 늘 때마다 늘어난다', () => {
+  assert.ok(Math.abs(estimateMinutes(0, { usageCount: 3 }) * 60 - 456) < 60)
+  assert.ok(estimateMinutes(0, { usageCount: 2 }) > estimateMinutes(0, { usageCount: 1 }))
+  assert.equal(estimateMinutes(0, { usageCount: 0 }), estimateMinutes(0)) // 빈 칸이어도 한 장 기준
+  assert.equal(estimateMinutes(0, { usagePhoto: false, usageCount: 3 }), 1) // 사진을 안 만들면 개수와 상관없다
+})
+
 test('예상 시간: 각도 없으면 약 5분 (11/30 활용 예시 사진 포함 304.7초)', () => {
   assert.equal(estimateMinutes(0), 5)
   assert.ok(Math.abs(estimateMinutes(0) * 60 - 304.7) < 60)

@@ -14,7 +14,7 @@ look = { temperature = 0.06, vibrance = 0.08 }
 look_reason = "음식이 먹음직스럽게 보이도록 아주 살짝 따뜻하고 생기 있게 했습니다"
 use_product_mask = true
 studio_prompt = "delicious food on a wooden table, bright soft daylight from a large window, clean bright restaurant"
-example_scene = "The food itself is the hero, plated or served in a setting that suits it (table, tableware, props, place). No people's faces. A finished dish, drink or dessert stays the same food. A raw ingredient becomes a dish cooked from that exact ingredient: keep its species or variety, cut and size recognizable."
+example_scene = "The food itself is the hero, plated or served in a setting that suits it (table, tableware, props, place). No people's faces. A finished dish, drink or dessert stays the same food. For a finished dish made from a raw ingredient, keep the ingredient's species or variety and show it in the form served in that dish, such as sliced sashimi or a grilled portion."
 [food.bounds]
 temperature = [-0.2, 0.4]
 saturation = [-0.2, 0.3]

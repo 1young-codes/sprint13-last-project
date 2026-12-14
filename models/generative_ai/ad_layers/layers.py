@@ -21,6 +21,10 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = PACKAGE_DIR.parents[2]
 
 
+class UserFacingError(ValueError):
+    """사장님 화면에 이유를 그대로 보여 줄 수 있는 입력·인식·배치 실패."""
+
+
 @cache
 def load_settings() -> dict:
     with open(PACKAGE_DIR / "settings.toml", "rb") as file:
@@ -51,7 +55,7 @@ def cutout_product(photo: Image.Image, mask: np.ndarray, threshold: float) -> Im
     alpha = Image.fromarray((mask.clip(0, 1) * 255).astype(np.uint8))
     box = (mask > threshold).nonzero()
     if not len(box[0]):
-        raise ValueError("사진에서 제품을 찾지 못했습니다")
+        raise UserFacingError("사진에서 제품을 찾지 못했습니다")
     crop = (box[1].min(), box[0].min(), box[1].max() + 1, box[0].max() + 1)
     product = photo.convert("RGB").crop(crop)
     product.putalpha(alpha.crop(crop))
