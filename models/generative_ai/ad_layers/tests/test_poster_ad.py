@@ -3553,3 +3553,18 @@ def test_review_visual_passes_owner_brief_to_poster_review():
     ai_plain = FakeAI(READY)
     poster_ad.review_visual(ai_plain, photo, photo, CONCEPT, TEXTS, load_settings()["poster"], stage="poster")
     assert '"owner_brief":' not in ai_plain.requests[0]
+
+
+def test_contour_fit_keeps_outer_side_margin_for_offcenter_subject():
+    from models.generative_ai.ad_layers import poster_contour
+
+    surface = np.zeros((512, 512), dtype=bool)
+    surface[220:500, 220:512] = True  # 오른쪽으로 치우친 피사체
+    crop = Image.new("RGBA", (360, 80), (0, 0, 0, 0))
+    ImageDraw.Draw(crop).rectangle((0, 10, 359, 70), fill=(20, 20, 20, 255))
+    ink = np.asarray(crop.getchannel("A")) > 127
+    fit = poster_contour._fit(crop, ink, surface, radius=6, cross=False)
+    assert fit is not None
+    left, top, width, height, *_ = fit
+    assert left >= 12
+    assert left + width <= 512 - 12

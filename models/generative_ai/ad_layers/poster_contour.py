@@ -32,12 +32,18 @@ def _fit(crop, ink, surface, radius, *, cross):
     baseline = _curve(bottom, occupied)
     if body is None or baseline is None:
         return None
-    available = int(min(w - radius * 4, max(crop.width, np.ptp(columns))))
+    # 좌우 가장자리에도 상단과 같은 호흡 여백을 남겨 끝 글자가 프레임에 붙지 않게 합니다.
+    side_margin = max(radius * 2, round(np.sqrt(radius * crop.height)))
+    available = int(min(w - side_margin * 2, max(crop.width, np.ptp(columns))))
     # 원본 활자 폭과 실제 피사체 폭에 맞춰 처음으로 화면에 들어가는 안을 만듭니다.
     for width in range(available, radius * 2, -radius):
-        left = max(0, min(w-width, round(center-width/2)))
-        xs = np.arange(width) + left
         scale = width / crop.width
+        space = np.sqrt(radius * crop.height) * scale
+        margin = max(radius * 2, int(np.ceil(space)))
+        if width + 2 * margin > w:
+            continue
+        left = max(margin, min(w - margin - width, round(center - width / 2)))
+        xs = np.arange(width) + left
         u = (np.arange(width) + 0.5) / scale - 0.5
         profile = body(xs)
         old = baseline(u) * scale
@@ -54,7 +60,6 @@ def _fit(crop, ink, surface, radius, *, cross):
         if not shared.any():
             return None
         gap = cap[xs] - offset - bottom[idx] * scale
-        space = np.sqrt(radius * crop.height) * scale
         pad = -radius * scale if cross else space
         top = int(np.floor(gap[shared].min() - pad))
         if top >= space and top + height <= h:

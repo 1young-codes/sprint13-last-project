@@ -438,8 +438,12 @@ flat shadowless wash like a floating cutout with no visible resting plane or con
 an added backdrop shape looks like an unexplained thick 3D slab or abruptly truncated ridge behind the
 item, choose ground and describe how to establish clear tonal separation, a continuous surface and
 real grounding light while preserving the product.
-When open_field is provided, inspect the actual field for the planned inks. Choose ground if a broad
-shadow, busy surface or value transition would swallow those strokes. Describe the problem and which
+When open_field is provided, treat its percentage or extent as a rough directional guide rather than a
+strict pixel border. Check whether the photograph actually offers a clean, evenly lit open surface on
+that side for the planned inks. Do not reject a faithful photograph merely because the product's outer
+rim or its natural contact shadow extends slightly into the inner edge of the nominal percentage while
+ample clean open space remains beside or below it. Choose ground only if a broad dark/harsh shadow,
+busy texture or stark value transition swallows the usable open area. Describe the problem and which
 surface or lighting to replace. Choose ground for this only if the whole display survived.
 Choose ready if faithful and usable, photo to restore a missing, altered or invented product detail, or hold if uncertain
 or a depicted detail contradicts the supplied product facts. Choose photo when the new scene invents
@@ -686,7 +690,9 @@ art_review_prompt = """당신은 한국 상점 광고의 출고 검수자입니�
 기울기만으로는 지지할 수 없습니다. 이때는 분리되어 보이는 이유도 구체적으로 말하세요.
 • 제목에서 바로 뒤의 바탕이 가장 크게 바뀌는 글자를 찾으세요. 그 글자의 어느 획과 어떤 물체가
 만나며 그 경계를 눈으로 끝까지 따라갈 수 있나요? 맞닿은 글자와 다음 글자의 굵기와 틈을 비교하세요.
-한글을 짐작할 수 있어도 일부 획이 사라지거나 옆 윤곽과 붙어 보이면 고쳐야 합니다. 제목 한 줄이
+한글을 짐작할 수 있어도 일부 획이 사라지거나 옆 윤곽과 붙어 보이면 고쳐야 합니다. 제목의 처음이나
+끝 글자가 화면 좌우·상하 가장자리에 거의 닿을 듯 바짝 몰려 답답하게 끼어 있는 경우에도 잘리지
+않았다는 이유로 통과시키지 말고 composition으로 고치세요. 제목 한 줄이
 무늬·얼룩이 복잡한 사진 영역과 대비되는 색면 띠의 날카로운 경계에 반쯤 걸쳐, 획이 무늬와 뒤섞이거나
 반대쪽 띠에 묻히는 경우에도 단어를 짐작할 수 있다는 이유로 통과시키지 말고 ground나 light_edge/dark_edge로 고치세요. 뒤로 지나가는
 글자도 형태가 분명하고 겹침에 의도가 보이면 살리세요. 판매 정보의 무늬와 획이 구분되는지 보세요. 가격표가 독립된 도형으로 튀거나,
