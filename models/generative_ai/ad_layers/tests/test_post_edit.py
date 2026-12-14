@@ -615,19 +615,26 @@ def test_new_writing_is_erased_outside_the_product(ad, monkeypatch):
     assert image_edits.erase_new_writing(tools, before, after, subject) == (after, [])
 
 
-def test_align_undoes_qwen_reframing():
+def test_align_undoes_qwen_reframing(monkeypatch):
+    from models.generative_ai.photo_retouch import cleanup
+
+    monkeypatch.setattr(cleanup, "inpaint", fake_inpaint)
+    holes = []
+    tools = fake_tools(lama=holes)
     old = Image.new("RGB", (800, 1000), (40, 30, 25))
     old.paste((200, 40, 50), (250, 450, 550, 800))
     old.paste((230, 230, 230), (600, 300, 620, 900))  # 젓가락
-    subject = np.zeros((1000, 800), np.float32)
-    subject[450:800, 250:550] = 1
     # Qwen이 장면을 0.95배로 줄이고 왼쪽으로 30화소 옮긴 결과
     shrunk = old.resize((760, 950), Image.Resampling.BICUBIC)
     new = Image.new("RGB", (800, 1000), (40, 30, 25))
     new.paste(shrunk, (-10, 25))
-    fixed = np.asarray(image_edits.align(new, old, subject), np.float32)
+    fixed = np.asarray(image_edits.align(new, old, tools), np.float32)
     assert np.abs(fixed[440:810, 240:630] - np.asarray(old, np.float32)[440:810, 240:630]).mean() < 6
-    assert image_edits.align(old, old, subject) is old  # 이미 맞으면 그대로
+    assert fixed.shape == (1000, 800, 3)
+    assert np.all(fixed[:, 0] == [20, 60, 200])  # 왼쪽 빈 띠는 정렬 전 사진 대신 새로 채움
+    assert np.all(fixed[:, 50] == [40, 30, 25])  # 이어지는 배경은 그대로
+    assert image_edits.align(old, old, tools) is old  # 이미 맞으면 그대로
+    assert len(holes) == 1
 
 
 def test_weak_shadow_is_retried_stronger(ad):
