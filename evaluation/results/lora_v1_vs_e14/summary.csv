@@ -1,0 +1,4 @@
+candidate,n_images,is_base,is_compare_to,cmmd,dino_mmd,clip_score,pick_score,dino_vs_base,vlm_wins,vlm_losses,vlm_ties,vlm_win_rate,vlm_weighted_win_rate,vlm_natural_texture,vlm_no_artifacts,vlm_prompt_and_structure,vlm_mean_score,delta_cmmd,delta_dino_mmd,delta_clip_score,delta_pick_score,delta_dino_vs_base
+V1,100,True,True,109.2131,0.4172,30.3321,22.4401,1.0,,,,,,,,,,0.0,0.0,0.0,0.0,0.0
+E14-06,100,False,False,110.869,0.297,30.3921,22.309,0.8302,49,51,0,0.49,0.49,3.81,3.47,4.06,3.78,1.6559,-0.1202,0.06,-0.1311,-0.1698
+E14-10,100,False,False,119.3654,0.3124,30.0716,21.994,0.7973,54,46,0,0.54,0.54,3.91,3.58,4.23,3.907,10.1523,-0.1048,-0.2605,-0.4461,-0.2027
