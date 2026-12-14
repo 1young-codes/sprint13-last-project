@@ -23,6 +23,9 @@ def make_plan(found: dict, names, rule: dict, calm: dict | None, calm_reason: st
     params, reasons = combine(found, names)
     if look:
         for key, value in rule.get("look", {}).items():
+            # 측정된 화이트밸런스 교정(temperature)과 반대 방향의 업종 색감이 교정을 상쇄하지 않게 건너뜁니다.
+            if key == "temperature" and key in params and params[key] * value < 0:
+                continue
             params[key] = params.get(key, 0.0) + value
             reasons[key] = rule["look_reason"] if key not in reasons else f"{reasons[key]} {rule['look_reason']}"
     plan, why = {"global": clamp_params(params, rule["bounds"])}, {"global": reasons}
@@ -42,9 +45,17 @@ def build_candidates(image, found, review, rule, mask, settings) -> list[dict]:
         calm_reason = review["calm_background"]
         calm = settings["auto"]["calm_background"] if calm_reason and mask is not None else None
     base = make_plan(found, names, rule, calm, calm_reason, look=True)
-    candidates = [{"name": f"corrected_x{strength:g}", "reasons": base["reasons"],
-                   "plan": {region: scale_params(values, strength) for region, values in base["plan"].items()}}
-                  for strength in settings["candidates"]["strengths"]]
+    candidates = [
+        {
+            "name": f"corrected_x{strength:g}",
+            "reasons": base["reasons"],
+            "plan": {
+                region: clamp_params(scale_params(values, strength), rule["bounds"])
+                for region, values in base["plan"].items()
+            },
+        }
+        for strength in settings["candidates"]["strengths"]
+    ]
     if review is not None and settings["candidates"]["include_measured"]:
         candidates.append({"name": "measured"} | make_plan(found, list(found), rule, None, "", look=False))
     for candidate in candidates:

@@ -20,33 +20,41 @@ saturation = [-1.0, 1.0]
 [ops]
 white_balance_gain = 0.25     # temperature 1이면 빨강 +25%, 파랑 -25% (선형 빛 기준)
 tint_gain = 0.15
-contrast_gain = 0.35
-tone_gain = 0.45              # highlights, shadows
-saturation_gain = 0.5
+contrast_gain = 0.70
+tone_gain = 0.50              # highlights, shadows
+saturation_gain = 0.60
 
 # ── 바로잡을 거리 재기 ──────────────────────────────────
 # 값은 여기 기준으로만 계산합니다. 해석 모델은 무엇을 바로잡을지(분위기라 둘지)만 판단합니다.
 # 윤곽·선명도는 경계에 테두리를 만들고 업스케일이 이미 하므로 쓰지 않습니다.
 [auto]
 min_ev = 0.1                  # 이보다 작은 노출 차이는 문제로 보지 않음
-mid_gray_band = [0.32, 0.6]   # 밝기 중앙값(sRGB)이 이 범위 밖일 때만 가까운 끝으로 맞춤. 상품 마스크가 있으면 상품 영역 기준
+mid_gray_band = [0.38, 0.56]  # 밝기 중앙값(sRGB)이 이 범위 밖일 때만 보정. 상품 마스크가 있으면 상품 영역 기준
+mid_gray_targets = [0.40, 0.54]  # 범위 밖일 때 맞출 목표 밝기(어두울 때 / 밝을 때)
 max_auto_ev = 0.8
 headroom_percentile = 99.5     # 밝힐 때 사진 전체에서 이 백분위 화소가 날아가지 않을 만큼만 밝힘
-white_balance_strength = 0.6  # 무채색 화소로 잰 색 치우침을 이만큼만 바로잡음
-low_percentile = 0.5          # 대비 늘리기 기준 (어두운 쪽 백분위)
-high_percentile = 99.5
-target_spread = 0.85          # 두 백분위 밝기 차이가 이보다 작으면 대비를 올림
-contrast_per_spread = 2.0     # 모자란 차이 1당 올릴 대비
-min_color_shift = 0.05        # 이보다 작은 색 치우침은 문제로 보지 않음
+headroom_shadow_min_gap = 0.15 # 전역 노출이 헤드룸에 의해 이만큼 이상 깎이면 암부 보정으로 보완
+headroom_shadow_gain = 0.7     # 깎인 EV 1당 보완할 암부(shadows) 강도
+headroom_shadow_max = 0.55     # 헤드룸 보완 암부 상한
+white_balance_strength = 0.75  # 무채색 화소로 잰 색 치우침을 이만큼 바로잡음
+low_percentile = 2.0           # 대비 늘리기 기준 (어두운 쪽 백분위)
+high_percentile = 98.0
+target_spread = 0.80           # 두 백분위 밝기 차이가 이보다 작으면 대비를 올림
+contrast_per_spread = 1.6      # 모자란 차이 1당 올릴 대비
+min_color_shift = 0.05         # 이보다 작은 색 치우침은 문제로 보지 않음
 neutral_brightness = [0.2, 0.97]   # 색 치우침을 잴 무채색 후보의 밝기 범위 (날아간 흰색, 뭉개진 검정은 정보가 없어 뺌)
-neutral_max_chroma = 0.12     # (가장 밝은 채널 - 가장 어두운 채널) / 가장 밝은 채널이 이보다 작으면 무채색 후보
-min_neutral_share = 0.02      # 무채색 후보가 상품 영역(없으면 사진 전체)의 이 비율보다 적으면 색 치우침을 재지 않음
-highlight_level = 0.95        # 상품 영역에서 이보다 밝은 화소가
-highlight_share = 0.05        # 이 비율을 넘으면 밝은 곳을 누름
+neutral_max_chroma = 0.25      # (가장 밝은 채널 - 가장 어두운 채널) / 가장 밝은 채널이 이보다 작으면 무채색 후보
+min_neutral_share = 0.02       # 무채색 후보가 상품 영역(없으면 사진 전체)의 이 비율보다 적으면 색 치우침을 재지 않음
+highlight_level = 0.95         # 상품 영역에서 이보다 밝은 화소가
+highlight_share = 0.05         # 이 비율을 넘으면 밝은 곳을 누름
 highlight_strength = 0.3
-shadow_level = 0.05           # 상품 영역에서 이보다 어두운 화소가
-shadow_share = 0.1            # 이 비율을 넘으면 어두운 곳을 밝힘
+shadow_level = 0.05            # 상품 영역에서 이보다 어두운 화소가
+shadow_share = 0.1             # 이 비율을 넘으면 어두운 곳을 밝힘
 shadow_strength = 0.3
+target_chroma = 0.28           # 피사체 평균 채도가 이보다 낮으면 생동감을 살림
+vibrance_per_chroma = 1.5      # 부족한 채도 1당 올릴 생동감
+min_vibrance = 0.08            # 이보다 작은 생동감 차이는 문제로 보지 않음
+min_subject_chroma = 0.04      # 완전 흑백/무채색 제품은 색 노이즈 방지를 위해 생동감 자동 측정을 건너뜀
 calm_background = { saturation = -0.15 }   # 해석 모델이 배경이 산만하다고 볼 때 배경에만 더함
 
 # ── 모델 ────────────────────────────────────────────
@@ -66,7 +74,7 @@ input_size = 1024             # BiRefNet 학습 해상도
 # ── 후보 ────────────────────────────────────────────
 # 바로잡기 + 업종 색감에 곱하는 세기. 1.0이 계산 그대로.
 [candidates]
-strengths = [1.0, 0.6]
+strengths = [1.0, 1.5, 0.7]
 include_measured = true       # 해석 판단 없이 잰 바로잡기를 전부 적용한 후보도 비교 (업종 색감 없음)
 
 # ── 충실도 검사 (상품 영역, 보정 전후 비교) ────────────────────

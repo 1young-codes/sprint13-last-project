@@ -10,23 +10,24 @@
 [food]
 label = "음식"
 hint = "Food photo for a delivery app or menu: a finished dish, a drink, a dessert, or a raw ingredient (fish, meat, vegetables, fruit). Should look appetizing but true to the real food. Warm restaurant light and glossy highlights are normal, not problems."
-look = { temperature = 0.06, vibrance = 0.08 }
-look_reason = "음식이 먹음직스럽게 보이도록 아주 살짝 따뜻하고 생기 있게 했습니다"
+look = { temperature = 0.06, vibrance = 0.22, contrast = 0.12 }
+look_reason = "음식이 먹음직스럽게 보이도록 따뜻하고 생기 있게 보정했습니다"
 use_product_mask = true
 studio_prompt = "delicious food on a wooden table, bright soft daylight from a large window, clean bright restaurant"
 example_scene = "The food itself is the hero, plated or served in a setting that suits it (table, tableware, props, place). No people's faces. A finished dish, drink or dessert stays the same food. For a finished dish made from a raw ingredient, keep the ingredient's species or variety and show it in the form served in that dish, such as sliced sashimi or a grilled portion."
 [food.bounds]
 temperature = [-0.2, 0.4]
 saturation = [-0.2, 0.3]
-vibrance = [-0.2, 0.5]
+vibrance = [-0.2, 0.7]
+contrast = [-0.5, 1.0]
 [food.fidelity]
 max_mean_delta_e = 10.0
 
 [cosmetic]
 label = "화장품"
 hint = "Cosmetics or skincare product photo (bottle, jar, tube, lipstick, palette). Packaging color and printed labels must stay faithful; a clean, bright, slightly soft look is expected."
-look = {}
-look_reason = ""
+look = { vibrance = 0.08, contrast = 0.08 }
+look_reason = "화장품 실물 색감을 지키면서 맑고 또렷하게 보이도록 살짝 보정했습니다"
 use_product_mask = true
 studio_prompt = "cosmetic product on a clean marble surface, soft diffused studio lighting, beauty commercial photography"
 example_scene = "The product in a place where it is really used: a bathroom shelf, a vanity table, beside a sink, with a little texture swatch or a hand holding it. Show at most a hand, never a face. The packaging shape and color stay exactly as described."
@@ -40,8 +41,8 @@ max_mean_delta_e = 6.0
 [household]
 label = "생활용품·가전"
 hint = "Household goods or small home appliance photo (kitchenware, mug, towel, candle, kettle, toaster, lamp). Color and material must stay faithful; a clean, bright, homely look is expected."
-look = {}
-look_reason = ""
+look = { vibrance = 0.10, contrast = 0.10 }
+look_reason = "생활용품이 깔끔하고 생기 있어 보이도록 대비와 색감을 살짝 살렸습니다"
 use_product_mask = true
 studio_prompt = "product on a light wooden table in a bright clean home, soft daylight, lifestyle commercial photography"
 example_scene = "The item in use or in place in a lived-in, tidy home: a kitchen counter, a dining table, a living room shelf. Show at most a hand, never a face. The item's shape, material and color stay exactly as described."
@@ -55,8 +56,8 @@ max_mean_delta_e = 6.0
 [product]
 label = "상품"
 hint = "Any other product photo for an online store (fashion, accessories, stationery, electronics, gifts). Color must stay faithful to the real item; a neutral, clean, bright look is expected."
-look = {}
-look_reason = ""
+look = { vibrance = 0.10, contrast = 0.10 }
+look_reason = "상품이 깨끗하고 또렷해 보이도록 대비와 색감을 살짝 살렸습니다"
 use_product_mask = true
 studio_prompt = "product on a clean white surface, soft diffused studio lighting, commercial photography"
 example_scene = "The item in a natural setting where its buyer would use or display it. Show at most a hand, never a face. The item's shape and color stay exactly as described."
@@ -70,8 +71,8 @@ max_mean_delta_e = 6.0
 [store]
 label = "매장"
 hint = "Store, interior or exterior photo. Should feel bright and welcoming with natural colors. Warm interior lighting is normal, not a problem."
-look = { vibrance = 0.05 }
-look_reason = "매장이 조금 더 생기 있게 보이도록 색을 아주 살짝 살렸습니다"
+look = { vibrance = 0.16, contrast = 0.12 }
+look_reason = "매장이 화사하고 생기 있게 보이도록 대비와 색감을 살렸습니다"
 use_product_mask = false
 example_scene = "The same kind of shop at its most welcoming moment: tidy, bright, a few customers seen from behind or far away, with no readable signs or logos."
 [store.bounds]
