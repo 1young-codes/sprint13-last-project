@@ -1,0 +1,525 @@
+{
+  "mode": "style",
+  "base": "V1",
+  "compare_to": "V1",
+  "n_common_images": 30,
+  "sample_ids": [
+    "baseline-001",
+    "baseline-011",
+    "baseline-023",
+    "baseline-029",
+    "baseline-033",
+    "baseline-055",
+    "baseline-081",
+    "baseline-091",
+    "baseline-103",
+    "baseline-109",
+    "baseline-113",
+    "baseline-135",
+    "baseline-161",
+    "baseline-171",
+    "baseline-183",
+    "baseline-189",
+    "baseline-193",
+    "baseline-215",
+    "baseline-241",
+    "baseline-251",
+    "baseline-263",
+    "baseline-269",
+    "baseline-273",
+    "baseline-295",
+    "baseline-321",
+    "baseline-331",
+    "baseline-343",
+    "baseline-349",
+    "baseline-353",
+    "baseline-375"
+  ],
+  "candidates": {
+    "V1": "C:\\Users\\dasdk\\Downloads\\기존로라-새 로라 비교2\\results",
+    "E08-10": "C:\\Users\\dasdk\\Downloads\\기존로라-새 로라 비교2\\results",
+    "E10-10": "C:\\Users\\dasdk\\Downloads\\기존로라-새 로라 비교2\\results",
+    "E12-10": "C:\\Users\\dasdk\\Downloads\\기존로라-새 로라 비교2\\results",
+    "E14-06": "C:\\Users\\dasdk\\Downloads\\기존로라-새 로라 비교2\\results",
+    "E14-10": "C:\\Users\\dasdk\\Downloads\\기존로라-새 로라 비교2\\results"
+  },
+  "real_dir": "models\\generative_ai\\usage_examples\\photos",
+  "target_dir": null,
+  "mask_dir": null,
+  "summary": [
+    {
+      "candidate": "V1",
+      "n_images": 30,
+      "is_base": true,
+      "is_compare_to": true,
+      "cmmd": 99.2862,
+      "dino_mmd": 0.0,
+      "clip_score": 30.6712,
+      "pick_score": 22.3626,
+      "dino_vs_base": 1.0,
+      "vlm_wins": null,
+      "vlm_losses": null,
+      "vlm_ties": null,
+      "vlm_win_rate": null,
+      "vlm_weighted_win_rate": null,
+      "vlm_natural_texture": null,
+      "vlm_no_artifacts": null,
+      "vlm_prompt_and_structure": null,
+      "vlm_mean_score": null,
+      "delta_cmmd": 0.0,
+      "delta_dino_mmd": 0.0,
+      "delta_clip_score": 0.0,
+      "delta_pick_score": 0.0,
+      "delta_dino_vs_base": 0.0
+    },
+    {
+      "candidate": "E08-10",
+      "n_images": 30,
+      "is_base": false,
+      "is_compare_to": false,
+      "cmmd": 108.2329,
+      "dino_mmd": 0.0,
+      "clip_score": 31.3094,
+      "pick_score": 22.0113,
+      "dino_vs_base": 0.8028,
+      "vlm_wins": 7,
+      "vlm_losses": 23,
+      "vlm_ties": 0,
+      "vlm_win_rate": 0.2333,
+      "vlm_weighted_win_rate": 0.2333,
+      "vlm_natural_texture": 3.4,
+      "vlm_no_artifacts": 3.5,
+      "vlm_prompt_and_structure": 4.0,
+      "vlm_mean_score": 3.633,
+      "delta_cmmd": 8.9467,
+      "delta_dino_mmd": 0.0,
+      "delta_clip_score": 0.6382,
+      "delta_pick_score": -0.3513,
+      "delta_dino_vs_base": -0.1972
+    },
+    {
+      "candidate": "E10-10",
+      "n_images": 30,
+      "is_base": false,
+      "is_compare_to": false,
+      "cmmd": 101.187,
+      "dino_mmd": 0.0,
+      "clip_score": 30.8669,
+      "pick_score": 22.0559,
+      "dino_vs_base": 0.8226,
+      "vlm_wins": 16,
+      "vlm_losses": 14,
+      "vlm_ties": 0,
+      "vlm_win_rate": 0.5333,
+      "vlm_weighted_win_rate": 0.5333,
+      "vlm_natural_texture": 3.833,
+      "vlm_no_artifacts": 3.667,
+      "vlm_prompt_and_structure": 4.1,
+      "vlm_mean_score": 3.867,
+      "delta_cmmd": 1.9008,
+      "delta_dino_mmd": 0.0,
+      "delta_clip_score": 0.1957,
+      "delta_pick_score": -0.3067,
+      "delta_dino_vs_base": -0.1774
+    },
+    {
+      "candidate": "E12-10",
+      "n_images": 30,
+      "is_base": false,
+      "is_compare_to": false,
+      "cmmd": 100.1564,
+      "dino_mmd": 0.0,
+      "clip_score": 30.7735,
+      "pick_score": 22.0288,
+      "dino_vs_base": 0.8265,
+      "vlm_wins": 15,
+      "vlm_losses": 15,
+      "vlm_ties": 0,
+      "vlm_win_rate": 0.5,
+      "vlm_weighted_win_rate": 0.5,
+      "vlm_natural_texture": 3.867,
+      "vlm_no_artifacts": 3.5,
+      "vlm_prompt_and_structure": 4.0,
+      "vlm_mean_score": 3.789,
+      "delta_cmmd": 0.8702,
+      "delta_dino_mmd": 0.0,
+      "delta_clip_score": 0.1023,
+      "delta_pick_score": -0.3338,
+      "delta_dino_vs_base": -0.1735
+    },
+    {
+      "candidate": "E14-06",
+      "n_images": 30,
+      "is_base": false,
+      "is_compare_to": false,
+      "cmmd": 93.7997,
+      "dino_mmd": 0.0,
+      "clip_score": 30.8006,
+      "pick_score": 22.3032,
+      "dino_vs_base": 0.8299,
+      "vlm_wins": 14,
+      "vlm_losses": 16,
+      "vlm_ties": 0,
+      "vlm_win_rate": 0.4667,
+      "vlm_weighted_win_rate": 0.4667,
+      "vlm_natural_texture": 3.8,
+      "vlm_no_artifacts": 3.5,
+      "vlm_prompt_and_structure": 4.133,
+      "vlm_mean_score": 3.811,
+      "delta_cmmd": -5.4865,
+      "delta_dino_mmd": 0.0,
+      "delta_clip_score": 0.1294,
+      "delta_pick_score": -0.0594,
+      "delta_dino_vs_base": -0.1701
+    },
+    {
+      "candidate": "E14-10",
+      "n_images": 30,
+      "is_base": false,
+      "is_compare_to": false,
+      "cmmd": 103.147,
+      "dino_mmd": 0.0,
+      "clip_score": 30.7361,
+      "pick_score": 21.9098,
+      "dino_vs_base": 0.799,
+      "vlm_wins": 16,
+      "vlm_losses": 14,
+      "vlm_ties": 0,
+      "vlm_win_rate": 0.5333,
+      "vlm_weighted_win_rate": 0.5333,
+      "vlm_natural_texture": 3.933,
+      "vlm_no_artifacts": 3.633,
+      "vlm_prompt_and_structure": 4.167,
+      "vlm_mean_score": 3.911,
+      "delta_cmmd": 3.8608,
+      "delta_dino_mmd": 0.0,
+      "delta_clip_score": 0.0649,
+      "delta_pick_score": -0.4528,
+      "delta_dino_vs_base": -0.201
+    }
+  ],
+  "by_category": {
+    "cosmetic": [
+      {
+        "candidate": "V1",
+        "n_images": 6,
+        "clip_score": 28.3627,
+        "pick_score": 21.9859,
+        "dino_vs_base": 1.0
+      },
+      {
+        "candidate": "E08-10",
+        "n_images": 6,
+        "clip_score": 30.3603,
+        "pick_score": 21.4325,
+        "dino_vs_base": 0.7778
+      },
+      {
+        "candidate": "E10-10",
+        "n_images": 6,
+        "clip_score": 30.9596,
+        "pick_score": 21.4693,
+        "dino_vs_base": 0.7974
+      },
+      {
+        "candidate": "E12-10",
+        "n_images": 6,
+        "clip_score": 29.153,
+        "pick_score": 21.2862,
+        "dino_vs_base": 0.8096
+      },
+      {
+        "candidate": "E14-06",
+        "n_images": 6,
+        "clip_score": 29.9544,
+        "pick_score": 21.6369,
+        "dino_vs_base": 0.7484
+      },
+      {
+        "candidate": "E14-10",
+        "n_images": 6,
+        "clip_score": 28.908,
+        "pick_score": 21.1362,
+        "dino_vs_base": 0.7335
+      }
+    ],
+    "food": [
+      {
+        "candidate": "V1",
+        "n_images": 6,
+        "clip_score": 31.4712,
+        "pick_score": 22.7712,
+        "dino_vs_base": 1.0
+      },
+      {
+        "candidate": "E08-10",
+        "n_images": 6,
+        "clip_score": 31.5202,
+        "pick_score": 22.7927,
+        "dino_vs_base": 0.8094
+      },
+      {
+        "candidate": "E10-10",
+        "n_images": 6,
+        "clip_score": 31.06,
+        "pick_score": 22.8125,
+        "dino_vs_base": 0.8229
+      },
+      {
+        "candidate": "E12-10",
+        "n_images": 6,
+        "clip_score": 31.7082,
+        "pick_score": 22.6838,
+        "dino_vs_base": 0.8589
+      },
+      {
+        "candidate": "E14-06",
+        "n_images": 6,
+        "clip_score": 31.3365,
+        "pick_score": 22.7587,
+        "dino_vs_base": 0.8694
+      },
+      {
+        "candidate": "E14-10",
+        "n_images": 6,
+        "clip_score": 31.4062,
+        "pick_score": 22.567,
+        "dino_vs_base": 0.8237
+      }
+    ],
+    "household": [
+      {
+        "candidate": "V1",
+        "n_images": 6,
+        "clip_score": 30.5644,
+        "pick_score": 22.4831,
+        "dino_vs_base": 1.0
+      },
+      {
+        "candidate": "E08-10",
+        "n_images": 6,
+        "clip_score": 30.9219,
+        "pick_score": 22.2061,
+        "dino_vs_base": 0.8192
+      },
+      {
+        "candidate": "E10-10",
+        "n_images": 6,
+        "clip_score": 30.2333,
+        "pick_score": 22.2295,
+        "dino_vs_base": 0.8401
+      },
+      {
+        "candidate": "E12-10",
+        "n_images": 6,
+        "clip_score": 30.5452,
+        "pick_score": 22.314,
+        "dino_vs_base": 0.8317
+      },
+      {
+        "candidate": "E14-06",
+        "n_images": 6,
+        "clip_score": 30.6429,
+        "pick_score": 22.4619,
+        "dino_vs_base": 0.869
+      },
+      {
+        "candidate": "E14-10",
+        "n_images": 6,
+        "clip_score": 30.7938,
+        "pick_score": 22.2159,
+        "dino_vs_base": 0.8322
+      }
+    ],
+    "product": [
+      {
+        "candidate": "V1",
+        "n_images": 6,
+        "clip_score": 32.4344,
+        "pick_score": 22.2115,
+        "dino_vs_base": 1.0
+      },
+      {
+        "candidate": "E08-10",
+        "n_images": 6,
+        "clip_score": 31.3055,
+        "pick_score": 21.7097,
+        "dino_vs_base": 0.857
+      },
+      {
+        "candidate": "E10-10",
+        "n_images": 6,
+        "clip_score": 30.9161,
+        "pick_score": 21.9716,
+        "dino_vs_base": 0.8509
+      },
+      {
+        "candidate": "E12-10",
+        "n_images": 6,
+        "clip_score": 31.5463,
+        "pick_score": 21.7379,
+        "dino_vs_base": 0.8588
+      },
+      {
+        "candidate": "E14-06",
+        "n_images": 6,
+        "clip_score": 31.1161,
+        "pick_score": 22.1672,
+        "dino_vs_base": 0.8669
+      },
+      {
+        "candidate": "E14-10",
+        "n_images": 6,
+        "clip_score": 31.2467,
+        "pick_score": 21.5702,
+        "dino_vs_base": 0.8633
+      }
+    ],
+    "store": [
+      {
+        "candidate": "V1",
+        "n_images": 6,
+        "clip_score": 30.5231,
+        "pick_score": 22.3615,
+        "dino_vs_base": 1.0
+      },
+      {
+        "candidate": "E08-10",
+        "n_images": 6,
+        "clip_score": 32.4393,
+        "pick_score": 21.9158,
+        "dino_vs_base": 0.7506
+      },
+      {
+        "candidate": "E10-10",
+        "n_images": 6,
+        "clip_score": 31.1656,
+        "pick_score": 21.7966,
+        "dino_vs_base": 0.8018
+      },
+      {
+        "candidate": "E12-10",
+        "n_images": 6,
+        "clip_score": 30.915,
+        "pick_score": 22.122,
+        "dino_vs_base": 0.7736
+      },
+      {
+        "candidate": "E14-06",
+        "n_images": 6,
+        "clip_score": 30.9534,
+        "pick_score": 22.4913,
+        "dino_vs_base": 0.7959
+      },
+      {
+        "candidate": "E14-10",
+        "n_images": 6,
+        "clip_score": 31.326,
+        "pick_score": 22.0599,
+        "dino_vs_base": 0.7422
+      }
+    ]
+  },
+  "vlm": {
+    "E08-10": {
+      "total": 30,
+      "wins": 7,
+      "losses": 23,
+      "ties": 0,
+      "win_rate": 0.2333,
+      "weighted_win_rate": 0.2333,
+      "candidate_means": {
+        "natural_texture": 3.4,
+        "no_artifacts": 3.5,
+        "prompt_and_structure": 4.0
+      },
+      "baseline_means": {
+        "natural_texture": 4.0,
+        "no_artifacts": 3.633,
+        "prompt_and_structure": 4.233
+      },
+      "mean_score": 3.633,
+      "baseline_mean_score": 3.956
+    },
+    "E10-10": {
+      "total": 30,
+      "wins": 16,
+      "losses": 14,
+      "ties": 0,
+      "win_rate": 0.5333,
+      "weighted_win_rate": 0.5333,
+      "candidate_means": {
+        "natural_texture": 3.833,
+        "no_artifacts": 3.667,
+        "prompt_and_structure": 4.1
+      },
+      "baseline_means": {
+        "natural_texture": 3.867,
+        "no_artifacts": 3.5,
+        "prompt_and_structure": 4.367
+      },
+      "mean_score": 3.867,
+      "baseline_mean_score": 3.911
+    },
+    "E12-10": {
+      "total": 30,
+      "wins": 15,
+      "losses": 15,
+      "ties": 0,
+      "win_rate": 0.5,
+      "weighted_win_rate": 0.5,
+      "candidate_means": {
+        "natural_texture": 3.867,
+        "no_artifacts": 3.5,
+        "prompt_and_structure": 4.0
+      },
+      "baseline_means": {
+        "natural_texture": 3.833,
+        "no_artifacts": 3.5,
+        "prompt_and_structure": 4.233
+      },
+      "mean_score": 3.789,
+      "baseline_mean_score": 3.856
+    },
+    "E14-06": {
+      "total": 30,
+      "wins": 14,
+      "losses": 16,
+      "ties": 0,
+      "win_rate": 0.4667,
+      "weighted_win_rate": 0.4667,
+      "candidate_means": {
+        "natural_texture": 3.8,
+        "no_artifacts": 3.5,
+        "prompt_and_structure": 4.133
+      },
+      "baseline_means": {
+        "natural_texture": 3.933,
+        "no_artifacts": 3.4,
+        "prompt_and_structure": 4.233
+      },
+      "mean_score": 3.811,
+      "baseline_mean_score": 3.856
+    },
+    "E14-10": {
+      "total": 30,
+      "wins": 16,
+      "losses": 14,
+      "ties": 0,
+      "win_rate": 0.5333,
+      "weighted_win_rate": 0.5333,
+      "candidate_means": {
+        "natural_texture": 3.933,
+        "no_artifacts": 3.633,
+        "prompt_and_structure": 4.167
+      },
+      "baseline_means": {
+        "natural_texture": 3.867,
+        "no_artifacts": 3.5,
+        "prompt_and_structure": 4.233
+      },
+      "mean_score": 3.911,
+      "baseline_mean_score": 3.867
+    }
+  }
+}
