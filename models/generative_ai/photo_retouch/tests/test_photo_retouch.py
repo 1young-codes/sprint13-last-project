@@ -64,7 +64,9 @@ def test_candidates_apply_only_approved_fixes_plus_look():
     plan = make_plan(found, ["exposure"], rule, {"saturation": -0.15}, "배경 산만", look=True)
     assert plan["plan"]["global"] == {"exposure_ev": 0.4} | rule["look"]
     assert plan["plan"]["background"] == {"saturation": -0.15} and plan["reasons"]["background"]["saturation"] == "배경 산만"
-    assert make_plan(found, [], category_rules("product"), None, "", look=True)["plan"] == {"global": {}}
+    product_rule = category_rules("product")
+    assert make_plan(found, [], product_rule, None, "", look=True)["plan"] == {"global": product_rule["look"]}
+    assert make_plan(found, [], product_rule, None, "", look=False)["plan"] == {"global": {}}
 
 
 def test_fidelity_passes_tone_change_but_catches_drawn_content():
@@ -145,3 +147,62 @@ def test_pale_blue_sky_outside_product_is_not_a_color_cast():
     mask[10:30, 10:30] = 1
     assert "white_balance" not in measure(image, SETTINGS["auto"], OPS, category_rules("product")["bounds"], mask)
     assert "white_balance" in measure(image, SETTINGS["auto"], OPS, category_rules("store")["bounds"])
+
+
+def test_measure_catches_moderate_cast_chroma_and_muted_vibrance():
+    # chroma ~ 0.18 (기존 0.12에서는 놓치던 색 치우침)도 무채색 후보에 포함되어 교정
+    warm_gray = np.full((48, 48, 3), [0.70, 0.66, 0.57], np.float32)  # chroma = (0.70-0.57)/0.70 = 0.186
+    found = measure(warm_gray, SETTINGS["auto"], OPS, category_rules("food")["bounds"])
+    assert "white_balance" in found and found["white_balance"]["params"]["temperature"] < 0
+    assert "vibrance" in found and found["vibrance"]["params"]["vibrance"] > 0
+
+    # 완전 흑백 무채색 상품에는 vibrance를 추가하지 않음
+    achromatic = np.full((48, 48, 3), 0.5, np.float32)
+    found_gray = measure(achromatic, SETTINGS["auto"], OPS, category_rules("product")["bounds"])
+    assert "vibrance" not in found_gray
+
+
+def test_food_look_does_not_cancel_opposite_white_balance():
+    from models.generative_ai.photo_retouch.retouch import make_plan
+
+    rule = category_rules("food")
+    found_yellow = {"white_balance": {"params": {"temperature": -0.12}, "reason": "노란 빛 교정", "finding": ""}}
+    plan_yellow = make_plan(found_yellow, ["white_balance"], rule, None, "", look=True)
+    assert plan_yellow["plan"]["global"]["temperature"] == -0.12
+    assert plan_yellow["reasons"]["global"]["temperature"] == "노란 빛 교정"
+    assert plan_yellow["plan"]["global"]["vibrance"] == rule["look"]["vibrance"]
+
+    found_blue = {"white_balance": {"params": {"temperature": 0.10}, "reason": "푸른 빛 교정", "finding": ""}}
+    plan_blue = make_plan(found_blue, ["white_balance"], rule, None, "", look=True)
+    assert np.isclose(plan_blue["plan"]["global"]["temperature"], 0.10 + rule["look"]["temperature"])
+
+
+def test_headroom_limited_exposure_compensates_with_shadows():
+    image = np.full((40, 40, 3), 0.97, np.float32)
+    image[10:30, 10:30] = 0.15
+    mask = np.zeros((40, 40), np.float32)
+    mask[10:30, 10:30] = 1.0
+    found = measure(image, SETTINGS["auto"], OPS, category_rules("product")["bounds"], mask)
+    assert "shadows" in found and found["shadows"]["params"]["shadows"] >= 0.3
+
+
+def test_shadow_lift_curve_lifts_deep_shadows_and_fixes_black_endpoint():
+    black = np.zeros((4, 4, 3), np.float32)
+    assert np.allclose(apply(black, {"shadows": 0.5}, OPS), 0.0)
+    dark = np.full((8, 8, 3), 0.05, np.float32)
+    lifted = apply(dark, {"shadows": 0.3}, OPS)
+    assert float(lifted.mean() - dark.mean()) >= 0.025
+
+
+def test_build_candidates_includes_strong_150_and_clamps_to_bounds():
+    from models.generative_ai.photo_retouch.retouch import build_candidates
+
+    image = photo()
+    rule = category_rules("food")
+    found = {"white_balance": {"params": {"temperature": 0.32}, "reason": "푸름", "finding": ""}}
+    candidates = build_candidates(image, found, None, rule, None, SETTINGS)
+    names = [c["name"] for c in candidates]
+    assert names == ["corrected_x1", "corrected_x1.5", "corrected_x0.7"]
+    x15 = candidates[1]["plan"]["global"]
+    assert x15["temperature"] <= rule["bounds"]["temperature"][1]
+    assert x15["vibrance"] <= rule["bounds"]["vibrance"][1]

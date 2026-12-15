@@ -71,7 +71,7 @@ def apply(image: np.ndarray, params: dict, ops: dict) -> np.ndarray:
     lum = luminance(rgb)
     new = lum + p("contrast") * ops["contrast_gain"] * (lum - 0.5) * 4 * np.clip(lum * (1 - lum), 0, None)
     new = new + p("highlights") * ops["tone_gain"] * smoothstep(0.5, 1.2, new) * (new - 0.5)
-    new = new + p("shadows") * ops["tone_gain"] * new * (1 - smoothstep(0.0, 0.6, new))
+    new = new + p("shadows") * ops["tone_gain"] * np.sqrt(np.maximum(new, 0.0)) * (1 - smoothstep(0.0, 0.65, new))
 
     rgb = rgb * (np.maximum(new, 0) / np.maximum(lum, 1e-4))[..., None]
 

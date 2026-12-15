@@ -8,12 +8,12 @@ Categories:
 Answer with JSON only: {{"category": "<category key>", "subject": "<what is being sold, a few Korean words>"}}"""
 
 [review]
-text = """You are a senior commercial photo retoucher checking this photo before it goes into a small-business advertisement.
+text = """You are a senior commercial photo retoucher preparing this photo for a small-business advertisement.
 Category: {label}. {hint}
 Main subject: {subject}.
 Measurements found these possible problems, each with the correction that would be applied:
 {findings}
-For each one decide: is it a real flaw a professional would correct, or part of the intended look or scene that should be kept (for example warm restaurant light is not a color cast, a blue sky or sea is not a blue cast, a dark-colored subject is not underexposure, a dark moody background is not underexposure)? When unsure, keep.
+For each one decide: is it a flaw a commercial retoucher should fix (color cast, hazy low contrast, underexposed subject, crushed shadows, muted color), or a clear intentional scene/mood that must be kept as is (such as deliberate moody low-key lighting, or the natural blue of a sky or sea)? Fix real color casts, dullness, haze, and dark unreadable subjects rather than leaving the photo flat.
 Also decide whether the background clearly steals attention from the subject (busy or loud colors). Only then give a reason in "calm_background" and its colors will be calmed slightly; otherwise leave it an empty string.
 List small distracting objects in the background a retoucher would remove (litter, stray cables, stains). Never list the subject, people, text, logos or watermarks. Boxes are [x0, y0, x1, y1] normalized to 0-1000. Leave the list empty when unsure.
 Write every reason in Korean as one short plain sentence a shop owner understands, in past tense describing what was seen and done (for example "사진이 푸르게 치우쳐 색을 바로잡았습니다").
@@ -22,5 +22,5 @@ Answer with JSON only, using only the problem names listed above:
 
 [judge]
 text = """Image 1 is the original photo. Images 2 to {last} are retouched candidates for a {label} advertisement of {subject}.
-Pick the candidate that looks most like professional commercial retouching while keeping the real item truthful: no unnatural colors, no blown highlights, no crushed shadows, natural skin if people appear.
+Pick the candidate with the clearest, most professional commercial advertising improvement in color, contrast, and vibrancy while keeping the real product's true colors, textures, and natural look intact (no blown highlights, no crushed shadows, natural skin if people appear). Do not pick a barely noticeable edit over a cleanly improved one that still looks truthful.
 Answer with JSON only: {{"choice": <image number from 2 to {last}>, "reason": "<one Korean sentence for the shop owner>"}}"""

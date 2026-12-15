@@ -13,3 +13,25 @@ uv = "uv"                                   # 가상환경을 만드는 도구 (
 [run]
 vram_poll_seconds = 0.2                     # 그래픽 메모리 사용량을 읽는 간격 (nvidia-smi 한 번에 0.1초 안팎)
 image_suffixes = [".png", ".jpg", ".jpeg", ".webp", ".bmp"]
+
+[blur_preserve]
+enabled = true
+fine_sigma = 1.15                           # 원본 해상도에서 미세 고주파(인포커스 디테일) 추출용 가우시안 반경
+coarse_sigma = 4.5                          # 거친 경계(보케 포함) 대비용 가우시안 반경
+pool_ratio = 0.02                           # 짧은 변 대비 국소 선명도 집계 블러 반경 비율
+pool_min_px = 6                             # 국소 집계 블러 최소 반경 (px)
+pool_max_px = 24                            # 국소 집계 블러 최대 반경 (px)
+feather_ratio = 0.015                       # 마스크 경계 페더링 블러 반경 비율
+feather_min_px = 4                          # 페더링 블러 최소 반경 (px)
+feather_max_px = 16                         # 페더링 블러 최대 반경 (px)
+noise_floor = 0.0038                        # 완전 평탄/노이즈 영역 하한 (전체가 흐린 사진에서 오증폭 방지)
+low_quantile = 0.15                         # 마스크 0(완전 배경 보케) 기준 상대 분위수
+high_quantile = 0.85                        # 마스크 1(선명 피사체) 기준 상대 분위수
+low_cap_mult = 1.5                          # 전체가 선명한 사진에서 low가 너무 올라가지 않게 묶는 상한 배수
+high_floor_mult = 2.2                       # 전체가 흐린 사진에서 high가 너무 낮아지지 않게 묶는 하한 배수
+high_cap_mult = 3.0                         # 극단 고대비 일부 때문에 보통 선명 영역이 깎이지 않게 묶는 상한 배수
+min_alpha = 0.0                             # 흐린 배경에서 PixRestore 반영 하한 (0.0 = 순수 바이큐빅 유지)
+sharpness_ratio_weight = 0.5                # 절대 고주파 에너지와 (fine / coarse) 초점 비율의 결합 가중치
+ratio_eps = 0.015                           # 초점 비율 분모 안정화 상수
+ratio_scale = 0.05                          # 초점 비율을 고주파 에너지 단위에 맞추는 스케일
+energy_clip_mult = 25.0                     # Pillow 블러 양자화 손실 방지를 위한 에너지 상한 배수 (noise_floor 기준)
