@@ -7,6 +7,9 @@ from unittest.mock import patch
 from models.generative_ai.llm.product_captions import generate_product_captions
 
 
+PRODUCT = "도미입니다. 제철이에요.\n\n당일 조업했습니다. 찜으로 좋아요.\n\n한 접시에 담아 보세요. 나눠 드세요.\n\n손님이 오시나요? 도미찜을 추천해요."
+
+
 class ProductCaptionsTest(unittest.TestCase):
     @patch.dict(os.environ, clear=True)
     @patch("models.generative_ai.llm.product_captions.OpenAI")
@@ -19,7 +22,7 @@ class ProductCaptionsTest(unittest.TestCase):
             "notes": "제철 도미, 당일 조업, 원기 회복, 건강한 한 끼",
         }
         model_captions = {
-            "product_caption": "당일 조업한 제철 도미입니다.",
+            "product_caption": PRODUCT,
             "usage_caption": "기운이 빠지는 날, 따뜻한 도미찜에 쪽파를 올려 든든한 저녁을 즐겨 보세요.",
         }
         create = openai.return_value.__enter__.return_value.responses.create
@@ -60,7 +63,7 @@ class ProductCaptionsTest(unittest.TestCase):
         create = openai.return_value.__enter__.return_value.responses.create
         create.return_value.status = "completed"
         create.return_value.output_text = json.dumps(
-            {"product_caption": "제철 도미입니다.", "usage_caption": "저녁에 도미찜을 즐겨 보세요."}
+            {"product_caption": PRODUCT, "usage_caption": "저녁에 도미찜을 즐겨 보세요."}
         )
         for settings, model, effort in (
             ({"OPENAI_CAPTION_MODEL": " custom-caption-model "}, "custom-caption-model", ""),
@@ -95,7 +98,7 @@ class ProductCaptionsTest(unittest.TestCase):
             {"product_caption": "버터 스콘입니다.", "usage_caption": "주말 브런치에 곁들여 보세요."}
         )
 
-        captions = generate_product_captions("스콘", "6개입 한 상자", 18000, "주말 브런치")
+        captions = generate_product_captions("스콘", "6개입 한 상자", 18000, "주말 브런치", tone="한 줄로")
 
         self.assertEqual(captions["product_caption"], "버터 스콘입니다.\n6개입 한 상자당 18,000원")
         self.assertEqual(json.loads(create.call_args.kwargs["input"])["notes"], "")

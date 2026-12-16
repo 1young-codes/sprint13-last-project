@@ -122,9 +122,11 @@ def test_initial_caption_retries_once_after_missing_selection(client, monkeypatc
     selections = []
     hashtag_calls = []
 
+    product = "깜빠뉴입니다. 브런치로 좋아요.\n\n둘이 드시나요? 한 조각씩 나눠 보세요.\n\n늦은 아침에도 좋습니다. 가볍게 드세요.\n\n주말이 다가옵니다. 빵을 준비해 보세요."
+
     def respond(data, instructions, properties):
         selections.append(data["usage_selections"])
-        return {"product_caption": "깜빠뉴입니다.", "usage_caption": next(replies)}
+        return {"product_caption": product, "usage_caption": next(replies)}
 
     def hashtags(*args):
         hashtag_calls.append(args)
@@ -141,13 +143,28 @@ def test_initial_caption_retries_once_after_missing_selection(client, monkeypatc
     photo, usage = body["product_photo"], body["usage_example"]
     assert photo["image_url"]
     if retry_succeeds:
-        assert (photo["caption"], photo["error"]) == ("깜빠뉴입니다.\n1마리당 25,000원", None)
+        assert (photo["caption"], photo["error"]) == (product + "\n1마리당 25,000원", None)
         assert (usage["caption"], usage["error"]) == (corrected, None)
         assert hashtag_calls == [("깜빠뉴", "브런치", photo["caption"], corrected)]
     else:
         for result in (photo, usage):
             assert (result["caption"], result["hashtags"], result["error"]) == ("", [], api.CAPTION_FAILED)
         assert hashtag_calls == []
+
+
+def test_short_caption_does_not_restart_generation_after_length_retry(monkeypatch):
+    calls = []
+
+    def too_short(data, instructions, properties):
+        calls.append(list(properties))
+        return {"product_caption": "깜빠뉴입니다.", "usage_caption": "브런치로 드세요."}
+
+    monkeypatch.setattr(api, "generate_product_captions", product_captions.generate_product_captions)
+    monkeypatch.setattr(product_captions, "_request_captions", too_short)
+    _, _, error = api.make_texts("short", dict(product_name="깜빠뉴", unit="개", price_krw=5000, usage_example="브런치"))
+    assert error == api.CAPTION_FAILED
+    assert len(calls) == 3
+    assert calls[-1] == ["product_caption"]
 
 
 def test_empty_hashtags_is_not_an_error(client, monkeypatch):

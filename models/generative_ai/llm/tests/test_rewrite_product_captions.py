@@ -8,6 +8,14 @@ from openai import OpenAIError
 from models.generative_ai.llm.product_captions import generate_product_captions, rewrite_product_captions
 
 
+PRODUCT = (
+    "오늘 저녁은 도미로 어떠세요? 🐟 여럿이 드시기 좋아요.\n\n"
+    "지금이 제철입니다. 당일 조업한 도미예요.\n\n"
+    "도미찜으로 드셔 보세요. 가운데 놓고 나눠 드세요.\n\n"
+    "손님상에도 어울려요. 이번에는 도미로 차려 보세요."
+)
+
+
 class RewriteProductCaptionsTest(unittest.TestCase):
     def setUp(self):
         openai_patch = patch("models.generative_ai.llm.product_captions.OpenAI")
@@ -20,8 +28,38 @@ class RewriteProductCaptionsTest(unittest.TestCase):
     def set_response(self, **captions):
         self.create.return_value.output_text = json.dumps(captions, ensure_ascii=False)
 
+    def test_regenerates_only_product_for_missing_sentences_or_paragraphs(self):
+        for invalid in (PRODUCT.replace("\n\n", "\n"), PRODUCT.replace("여럿이 드시기 좋아요.", "🐟!!!"),
+                        PRODUCT.replace("지금이 제철입니다.", "1.5kg")):
+            with self.subTest(invalid=invalid):
+                self.create.reset_mock()
+                bad = {"product_caption": invalid, "usage_caption": "도미찜입니다."}
+                corrected = PRODUCT.replace("지금이 제철입니다.", "1.5kg입니다.") if "1.5" in invalid else PRODUCT
+                self.create.side_effect = [
+                    SimpleNamespace(status="completed", output_text=json.dumps(reply))
+                    for reply in (bad, bad, {"product_caption": corrected})
+                ]
+                out = generate_product_captions(*self.product)
+                self.assertEqual(self.create.call_count, 3)
+                self.assertEqual(out["product_caption"], corrected + "\n1kg당 25,000원")
+                self.assertEqual(out["usage_caption"], bad["usage_caption"])
+                self.assertEqual(self.create.call_args.kwargs["text"]["format"]["schema"]["required"], ["product_caption"])
+
+    def test_rejects_short_retry_and_honors_explicit_short_requests(self):
+        self.set_response(product_caption="도미입니다.", usage_caption="도미찜입니다.")
+        for request in ("", "짧게 말고 길게", "8문장으로"):
+            self.create.reset_mock()
+            with self.assertRaisesRegex(ValueError, "8문장"):
+                rewrite_product_captions(*self.product, target="product_photo", revision_request=request)
+            self.assertEqual(self.create.call_count, 3)
+        for request in ("더 짧게", "한 줄로", "3문장 이내"):
+            out = rewrite_product_captions(*self.product, target="product_photo", revision_request=request)
+            self.assertEqual(out["product_caption"], "도미입니다.\n1kg당 25,000원")
+        generate_product_captions(*self.product, tone="짧게")
+        generate_product_captions(*self.product[:4], notes="두 문장으로")
+
     def test_tone_reaches_both_requests_and_revision_is_separate(self):
-        text = "오늘 저녁은 도미로 어떠세요? 🐟\n\n당일 조업한 제철 도미를 소개해요!"
+        text = PRODUCT
         self.set_response(product_caption=text + "\n1kg당 25,000원", usage_caption="도미찜을 준비해 보세요!")
         initial = generate_product_captions(*self.product, tone=" 밝고 활기차게 ")
         self.assertEqual(initial["product_caption"], text + "\n1kg당 25,000원")
@@ -38,17 +76,17 @@ class RewriteProductCaptionsTest(unittest.TestCase):
             SimpleNamespace(status="completed", output_text=json.dumps({
                 "product_caption": "오늘의 주인공, 도미입니다.", "usage_caption": "찜으로 드세요."})),
             SimpleNamespace(status="completed", output_text=json.dumps({
-                "product_caption": "당일 조업한 제철 도미입니다.", "usage_caption": "도미찜으로 드세요."})),
+                "product_caption": PRODUCT, "usage_caption": "도미찜으로 드세요."})),
         ]
         result = generate_product_captions(*self.product, usage_selections=["도미찜"], tone="단골처럼")
-        self.assertEqual(result["product_caption"], "당일 조업한 제철 도미입니다.\n1kg당 25,000원")
+        self.assertEqual(result["product_caption"], PRODUCT + "\n1kg당 25,000원")
         self.assertEqual(result["usage_caption"], "도미찜으로 드세요.")
         for call in self.create.call_args_list:
             self.assertIn("단골에게 말하듯", call.kwargs["instructions"])
             self.assertNotIn("밝고 활기찬 말투", call.kwargs["instructions"])
 
     def test_review_failure_or_lost_details_preserve_valid_draft(self):
-        draft = {"product_caption": "제철 도미로 찜을 해 보세요.", "usage_caption": "도미찜은 10분 익혀요."}
+        draft = {"product_caption": PRODUCT, "usage_caption": "도미찜은 10분 익혀요."}
         for outcome in (OpenAIError("연결 실패"), {"product_caption": "도미입니다.", "usage_caption": "도미찜은 10초 익혀요."},
                         {"product_caption": draft["product_caption"], "usage_caption": "찜은 10분 익혀요."},
                         {"product_caption": "오늘의 주인공, 제철 도미입니다.", "usage_caption": draft["usage_caption"]}):
@@ -63,13 +101,13 @@ class RewriteProductCaptionsTest(unittest.TestCase):
                 self.assertEqual(result["product_caption"], draft["product_caption"] + "\n1kg당 25,000원")
 
     def test_revision_tone_overrides_saved_tone_but_length_only_keeps_it(self):
-        self.set_response(product_caption="조업 당일에 소개하는 도미입니다.")
+        self.set_response(product_caption=PRODUCT)
         for request, marker in [("신뢰감 있게", "차분하고 신뢰감"), ("더 짧게", "밝고 활기찬 말투")]:
             rewrite_product_captions(*self.product, tone="밝게", revision_request=request, target="product_photo")
             self.assertIn(marker, self.create.call_args.kwargs["instructions"])
 
     def test_style_uses_only_requested_examples(self):
-        self.set_response(product_caption="제철 도미로 찜을 해 보세요.", usage_caption="도미찜을 권합니다.")
+        self.set_response(product_caption=PRODUCT, usage_caption="도미찜을 권합니다.")
         styles = {"밝고 활기차게": "밝고 활기찬 말투", "단골처럼": "단골에게 말하듯",
                   "차분하게": "차분하고 신뢰감", "간결하게": "담백한 말투", "": "자연스러운 가게 말투"}
         for tone, marker in styles.items():
@@ -81,9 +119,9 @@ class RewriteProductCaptionsTest(unittest.TestCase):
                 self.assertEqual([s for s in styles.values() if s in instructions], [marker])
 
     def test_rewrites_only_product_without_revision(self):
-        self.set_response(product_caption="당일 조업한 제철 도미입니다.")
+        self.set_response(product_caption=PRODUCT)
         result = rewrite_product_captions(*self.product, target="product_photo")
-        self.assertEqual(result, {"product_caption": "당일 조업한 제철 도미입니다.\n1kg당 25,000원"})
+        self.assertEqual(result, {"product_caption": PRODUCT + "\n1kg당 25,000원"})
         self.assertEqual(self.create.call_count, 2)
         request = self.create.call_args_list[0].kwargs
         self.assertEqual(request["text"]["format"]["schema"]["required"], ["product_caption"])
@@ -110,7 +148,7 @@ class RewriteProductCaptionsTest(unittest.TestCase):
         })
 
     def test_removes_price_from_draft_and_rewritten_product_caption(self):
-        body = "제철 도미입니다."
+        body = PRODUCT
         price = "1kg당 25,000원"
         for model_caption in (body, f"{body}\n{price}", f"{body}\n{price}\n\n{price}\n"):
             with self.subTest(model_caption=model_caption):
@@ -135,7 +173,7 @@ class RewriteProductCaptionsTest(unittest.TestCase):
                 self.set_response(product_caption=body)
 
                 result = rewrite_product_captions(
-                    *self.product, target="product_photo", current_captions={"product_caption": body}
+                    *self.product, target="product_photo", revision_request="짧게", current_captions={"product_caption": body}
                 )
 
                 request = json.loads(self.create.call_args.kwargs["input"])
@@ -143,7 +181,7 @@ class RewriteProductCaptionsTest(unittest.TestCase):
                 self.assertEqual(result["product_caption"], f"{body}\n1kg당 25,000원")
 
     def test_rewrites_both_with_price_line_only_on_product_caption(self):
-        product_body = "당일 조업한 도미입니다."
+        product_body = PRODUCT
         usage_body = "따뜻한 도미찜을 내어 보세요."
         price = "한 마리당 25,000원"
         stored_product = f"{product_body}\r\n{price}"
@@ -166,7 +204,7 @@ class RewriteProductCaptionsTest(unittest.TestCase):
             rewrite_product_captions(*self.product, target="product_photo")
 
     def test_rewrites_both_with_one_common_revision(self):
-        self.set_response(product_caption="제철 도미입니다.", usage_caption="저녁에는 도미찜을 내어 보세요.")
+        self.set_response(product_caption=PRODUCT, usage_caption="저녁에는 도미찜을 내어 보세요.")
         result = rewrite_product_captions(*self.product, target="both", revision_request="담백한 말투로")
         self.assertEqual(set(result), {"product_caption", "usage_caption"})
         self.assertEqual(self.create.call_count, 2)
@@ -186,7 +224,7 @@ class RewriteProductCaptionsTest(unittest.TestCase):
                     caption = f"저녁에는 {generated_menu}을 내어 보세요."
                     response = {"usage_caption": caption}
                     if target == "both":
-                        response["product_caption"] = "제철 도미입니다."
+                        response["product_caption"] = PRODUCT
                     self.set_response(**response)
 
                     result = rewrite_product_captions("도미", "kg", 25000, menu, target=target)
@@ -200,7 +238,7 @@ class RewriteProductCaptionsTest(unittest.TestCase):
                 with self.subTest(target=target, caption=caption):
                     response = {"usage_caption": caption}
                     if target == "both":
-                        response["product_caption"] = "제철 도미입니다."
+                        response["product_caption"] = PRODUCT
                     self.set_response(**response)
 
                     with self.assertRaisesRegex(ValueError, "확정한 활용 예시"):
@@ -214,7 +252,7 @@ class RewriteProductCaptionsTest(unittest.TestCase):
                 ("회，，도미 찜、", "도미찜과 회로 즐겨 보세요."),
             ):
                 with self.subTest(target=target, uses=uses):
-                    self.set_response(product_caption="제철 도미입니다.", usage_caption=caption)
+                    self.set_response(product_caption=PRODUCT, usage_caption=caption)
 
                     result = rewrite_product_captions("도미", "kg", 25000, uses, target=target)
 
@@ -229,7 +267,7 @@ class RewriteProductCaptionsTest(unittest.TestCase):
         for target in ("usage_example", "both"):
             for uses in ("회, 구이", "회·초밥", ",， 、·"):
                 with self.subTest(target=target, uses=uses):
-                    self.set_response(product_caption="제철 도미입니다.", usage_caption="회로 즐겨 보세요.")
+                    self.set_response(product_caption=PRODUCT, usage_caption="회로 즐겨 보세요.")
 
                     with self.assertRaisesRegex(ValueError, "확정한 활용 예시"):
                         rewrite_product_captions("도미", "kg", 25000, uses, target=target)
@@ -265,7 +303,7 @@ class RewriteProductCaptionsTest(unittest.TestCase):
             ):
                 with self.subTest(function=generate.__name__, options=options, product=product, selections=selections):
                     usage = ", ".join(part for part in [note, *selections] if part)
-                    self.set_response(product_caption=f"{product}입니다.", usage_caption=caption)
+                    self.set_response(product_caption=PRODUCT.replace("도미", product), usage_caption=caption)
 
                     result = generate(
                         product, "한 개", 6500, usage, usage_selections=selections, usage_note=note, **options

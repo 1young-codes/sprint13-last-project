@@ -22,6 +22,10 @@ REWRITE_FIELDS = {
 }
 
 
+class CaptionLengthError(ValueError):
+    """상품 소개 분량을 맞추기 위한 재시도까지 끝났다."""
+
+
 def generate_product_captions(
     product_name: str,
     unit: str,
@@ -104,6 +108,27 @@ def _style(data: dict) -> str:
     return "default"
 
 
+def _short_requested(data: dict) -> bool:
+    for key in ("revision_request", "tone", "notes"):
+        text = data.get(key, "")
+        if re.search(r"길게|자세히|늘려|짧게\s*(?:말고|하지\s*마)|(?:[89]|\d{2,})\s*문장", text):
+            return False
+        if re.search(r"짧게|짧은\s*(?:글|문구|소개|게시글)|줄여|요약|간략하게|"
+                     r"(?<!\d)(?:[1-7]|한|두|세|네|다섯|여섯|일곱)\s*(?:문장|줄)(?!\s*(?:이상|씩|포장|판매|구매|단위))|"
+                     r"\d+\s*(?:자|글자)\s*(?:이내|이하|미만|로|만)", text):
+            return True
+    return False
+
+
+def _has_four_paragraphs(body: str) -> bool:
+    paragraphs = re.split(r"\n\s*\n", body.strip())
+    # 연속 문장 부호와 소수점은 별도의 문장으로 세지 않는다.
+    return len(paragraphs) == 4 and all(
+        len(re.findall(r"[가-힣A-Za-z0-9][^.!?。！？]*[.!?。！？]+(?!\d)", p)) >= 2
+        for p in paragraphs
+    )
+
+
 def _write_captions(data: dict, properties: dict) -> dict[str, str]:
     parts = [
         PROMPT_PATH.read_text(encoding="utf-8"),
@@ -111,6 +136,9 @@ def _write_captions(data: dict, properties: dict) -> dict[str, str]:
     ]
     if "target" in data:
         parts.append(REWRITE_PROMPT_PATH.read_text(encoding="utf-8"))
+    long_form = "product_caption" in properties and not _short_requested(data)
+    if "product_caption" in properties and not long_form:
+        parts.append("이번 상품 소개는 명시적인 단문 요청이 있으므로 4문단과 8문장 규칙을 해제하고 요청한 분량을 지킨다.")
     instructions = "\n\n".join(parts)
     # 가격과 판매 단위는 마지막 한 줄에서만 쓴다. 모델이 본문에 중복해서 넣지 않게 한다.
     price = _format_price_line(data["unit"], data["price_krw"])
@@ -118,6 +146,7 @@ def _write_captions(data: dict, properties: dict) -> dict[str, str]:
     draft = _request_captions(data, instructions, properties)
     if "product_caption" in draft:
         draft["product_caption"] = _strip_trailing_price(draft["product_caption"], price)
+    review = ""
     try:
         review = PROMPT_PATH.with_name("caption_review.md").read_text(encoding="utf-8")
         edited = _request_captions({**data, "draft": draft}, instructions + "\n\n" + review, properties)
@@ -127,6 +156,8 @@ def _write_captions(data: dict, properties: dict) -> dict[str, str]:
         logging.getLogger(__name__).warning("게시글 검수 실패, 원래 문구를 확인합니다.")
         edited = {}
     for key in properties:
+        if key == "product_caption" and long_form and not _has_four_paragraphs(edited.get(key, "")):
+            edited.pop(key, None)
         if key in edited and _keeps_details(draft[key], edited[key], data["product_name"]):
             try:
                 _check_body(key, edited[key], data)
@@ -136,6 +167,16 @@ def _write_captions(data: dict, properties: dict) -> dict[str, str]:
                 draft[key] = edited[key]
                 continue
         _check_body(key, draft[key], data)
+    if long_form and not _has_four_paragraphs(draft["product_caption"]):
+        retry = _request_captions(
+            {**data, "draft": draft},
+            instructions + "\n\n" + review + "\n상품 소개 분량 미달. 빈 줄로 구분한 4문단, 각 2문장 이상으로 다시 쓴다.",
+            {"product_caption": CAPTION_PROPERTIES["product_caption"]},
+        )
+        body = _strip_trailing_price(retry["product_caption"], price)
+        if not _has_four_paragraphs(body) or not _keeps_details(draft["product_caption"], body, data["product_name"]):
+            raise CaptionLengthError("product_caption에 상품 정보를 유지한 4문단, 최소 8문장이 필요합니다.")
+        draft["product_caption"] = body
     if "product_caption" in draft:
         draft["product_caption"] = _append_price(draft["product_caption"], price)
     return {key: draft[key] for key in properties}
