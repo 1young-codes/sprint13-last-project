@@ -532,7 +532,9 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 }
 ```
 
-`candidates`는 `ready`일 때만 채워지고 Qwen 다음 MOSS 순서입니다. 서버를 다시 켜도 다 만든 로고는 `ready`로 나옵니다(`created`는 `null`). 만들던 중이던 작업은 `404`입니다.
+`running`일 때부터 `candidates`에 저장을 마친 후보가 Qwen 다음 MOSS 순서로 추가됩니다. 각 후보의 `image_url`은 바로 사용할 수 있습니다.
+`elapsed_seconds`는 대기를 제외한 경과 초입니다. `progress.stage`는 구상(`planning`), 준비(`loading`), 생성(`drawing`), 배경 분리(`cutout`), 마무리(`finishing`)입니다. `progress.total`은 전체 후보 수이고 생성 중에는 `progress.step`과 `progress.steps`가 현재 후보의 진행 횟수와 전체 횟수를 나타냅니다.
+ 서버를 다시 켜도 다 만든 로고는 `ready`로 나옵니다(`created`는 `null`). 만들던 중이던 작업은 `404`입니다.
 
 ### POST /logos/{logo_id}/cancel
 
