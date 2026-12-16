@@ -37,7 +37,7 @@ export default function AdStudio() {
   if (studio.view === 'form') return <AdForm studio={studio} />
   const { ad } = studio
   if (ad?.status === 'awaiting' || (isCreating(ad?.status) && ['slogan', 'lettering'].includes(ad.phase))) {
-    return <AdApproval key={ad.ad_id + ':' + ad.revision} studio={studio}
+    return <AdApproval key={ad.ad_id + ':' + ad.revision + ':' + ad.status} studio={studio}
       elapsed={<Elapsed since={studio.createStartedAt} />} />
   }
   return <AdWork studio={studio} />
