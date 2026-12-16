@@ -2404,7 +2404,13 @@ def review_visual(ai, photo, image, concept, texts, rule, *, stage, previous=Non
         if closeup is not None:
             images.append(closeup)
             facts["last_image_is_detail"] = True
-    prompt = rule[f"{stage}_review_prompt"] + "\n" + rule["review_output"] + json.dumps(facts, ensure_ascii=False)
+    prompt = rule[f"{stage}_review_prompt"]
+    if rule.get("owner_direction"):
+        facts["owner_brief"] = rule["owner_direction"]
+        if stage == "plate":
+            prompt += ("\nCheck explicit framing requirements in owner_brief against the actual edges, including "
+                       "props requested in full. Choose photo for any such crop. Ignore lettering at this stage.")
+    prompt += "\n" + rule["review_output"] + json.dumps(facts, ensure_ascii=False)
     try:
         review = parse_json(ai.ask(f"{stage}_review", [to_float(im) for im in images],
                                    prompt, model=rule["check_model"]))
