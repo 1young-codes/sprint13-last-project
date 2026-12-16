@@ -51,7 +51,15 @@ function queueText(position) {
 // 광고 만들기 상태 → 안내 문장
 export function createProgressText(ad) {
   if (ad?.status === 'queued') return queueText(ad.queue_position)
-  return STAGE_TEXT[ad?.stage] ?? '광고를 준비하는 중입니다'
+  const detail = {
+    poster_material: '상품에 맞는 질감으로 제목을 새로 그리고 있어요',
+    poster_commercial: '완성본을 실제 광고와 비교해 검수하고 있어요',
+    poster_recompose: '검수 결과에 맞춰 배경과 글자 배치를 다시 디자인하고 있어요',
+    poster_blind_review: '실제 광고와 나란히 놓고 한 번 더 비교하고 있어요',
+    poster_price_colour: '가격이 또렷하게 보이도록 색을 조정하고 있어요',
+    poster_support_options: '상품명과 가격을 읽기 좋은 자리에 배치하고 있어요',
+  }
+  return detail[ad?.progress?.step] ?? STAGE_TEXT[ad?.stage] ?? '광고를 준비하는 중입니다'
 }
 
 // 광고 고치기 상태 → 안내 문장 (고치기 응답에는 stage가 없다)

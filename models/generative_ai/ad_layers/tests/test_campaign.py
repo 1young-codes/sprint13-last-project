@@ -127,3 +127,29 @@ def test_borderline_requires_independent_approval(monkeypatch, release):
     result = campaign.critique(None, image, image, texts, [], "")
     assert calls == ["poster_commercial", "poster_blind_review"]
     assert result["finding"] == ("ready" if release else "redesign")
+
+
+def test_only_lettering_retries_with_larger_margin(tmp_path, monkeypatch):
+    from models.generative_ai.ad_layers import poster_ad
+
+    for file in ("input.png", "base.png"):
+        Image.new("RGB", (100, 120), "white").save(tmp_path / file)
+    Image.new("RGBA", (60, 20), "black").save(tmp_path / "tile.png")
+    layout = dict(background=dict(file="base.png"), texts=[
+        dict(role=role, file="tile.png", text="글", x=5, y=25*i)
+        for i, role in enumerate(("headline", "product_name", "price"))])
+    calls = []
+
+    def lettering(model, tile, text, material, seed, *, inset=48):
+        calls.append(inset)
+        if len(calls) == 1:
+            raise ValueError("잘림")
+        return tile.copy()
+
+    monkeypatch.setattr(campaign, "letter", lettering)
+    monkeypatch.setattr(campaign, "design", lambda *a: {"material": "red"})
+    monkeypatch.setattr(campaign, "critique", lambda *a: {"finding": "ready"})
+    monkeypatch.setattr(poster_ad, "_review_phone", lambda *a: {"finding": "ready"})
+    assert campaign.finish(tmp_path, layout, None, None, "test")["finding"] == "ready"
+    assert calls == [48, 96]
+    assert (tmp_path / "print.png").exists()

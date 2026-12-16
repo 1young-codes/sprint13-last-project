@@ -12,7 +12,7 @@ from .layers import compose, to_float
 
 SIZES = {"1:1": (1024, 1024), "4:5": (896, 1120), "9:16": (720, 1280)}
 DIRECTIONS = (
-    "Hero close-up. Bold asymmetrical lettering, tactile relief inspired by the product, a strong price accent.",
+    "Hero portrait with breathing room at the edges. Bold asymmetrical lettering, tactile relief inspired by the product, a strong price accent.",
     "Editorial still life. Wide framing, deep contrasting ground, fine crafted lettering and a quiet price lockup.",
     "Graphic print. Diagonal motion, unexpected crop, contrasting outlined or layered lettering, integrated price seal.",
 )
@@ -74,17 +74,19 @@ the isolated title on white, including ink colours and edge treatment), rational
                      dict(copy=texts, direction=direction, request=request), [to_float(image)])
 
 
-def letter(model, tile, text, material, seed):
+def letter(model, tile, text, material, seed, *, inset=48):
     """생성한 글자 가장자리의 백색 매트를 제거한다. 원래 글자 상자 안에서 종횡비를 유지한다."""
     size = (1024, 512) if tile.width > 1.6 * tile.height else (896, 896)
     guide = Image.new("RGB", size, "white")
-    mask = ImageOps.contain(tile.getchannel("A"), (size[0]-96, size[1]-96), Image.Resampling.LANCZOS)
+    mask = ImageOps.contain(tile.getchannel("A"), (size[0] - 2*inset, size[1] - 2*inset), Image.Resampling.LANCZOS)
     guide.paste("black", ((size[0]-mask.width)//2, (size[1]-mask.height)//2,
                           (size[0]+mask.width)//2, (size[1]+mask.height)//2), mask)
     prompt = (f'Redesign only the existing exact Korean lettering "{text}". Keep every syllable, spacing, line '
               'break and counter readable. Professional custom illustration. ' + material +
               ' Use texture, outlines, highlights, shading or relief as directed within the lettering. '
               'Isolated on pure white, crisp nonwhite outer edges. No extra words, objects, frames or logos.')
+    if inset > 48:
+        prompt += " Shrink the whole wordmark into the centre. Leave all four outer margins completely white."
     raw = model.edit(guide, prompt, seed, 25, size=size).convert("RGB")
     pixels = np.asarray(raw, dtype=np.float32)
     from scipy.ndimage import find_objects, label, maximum_filter
@@ -93,8 +95,9 @@ def letter(model, tile, text, material, seed):
     # 흰 배경의 한 줄짜리 테두리와 점 잡음은 글자의 잘림으로 판정하지 않는다.
     labels, count = label(raw_alpha > .5)
     keep = np.zeros(count + 1, dtype=bool)
+    areas = np.bincount(labels.ravel())
     for i, (rows, cols) in enumerate(find_objects(labels), 1):
-        if min(rows.stop - rows.start, cols.stop - cols.start) < 3:
+        if areas[i] < raw.width * raw.height * .00004 or min(rows.stop - rows.start, cols.stop - cols.start) < 3:
             continue
         if min(rows.start, cols.start, raw.height - rows.stop, raw.width - cols.stop) < 2:
             raise ValueError("레터링의 가장자리가 잘렸습니다.")
@@ -313,7 +316,12 @@ def finish(folder, layout, model, ai, direction, request="", previous=(), seed=1
         if line["role"] != "headline":
             continue
         with Image.open(folder / line["file"]) as tile:
-            styled = letter(model, tile, line["text"], material, seed+i)
+            try:
+                styled = letter(model, tile, line["text"], material, seed + i)
+            except ValueError as problem:
+                record["lettering_retry"] = str(problem)
+                print(f"제목 여백을 넓혀 다시 생성: {problem}", flush=True)
+                styled = letter(model, tile, line["text"], material, seed + i + 100, inset=96)
         line["file"] = f"campaign_{i}.png"
         styled.save(folder / line["file"])
     record["checks"] = []

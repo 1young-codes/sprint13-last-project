@@ -34,7 +34,11 @@ class Progress:
         elif stage == "compose":
             value = 99
         else:
-            fraction = 1 if details.get("finding") in ("accepted", "failed", "rejected") else within[stage]
+            late = {"poster_material": .88, "poster_commercial": .91, "poster_recompose": .93,
+                    "poster_blind_review": .96}
+            fraction = late.get(details.get("step"), within[stage])
+            if details.get("finding") in ("accepted", "failed", "rejected"):
+                fraction = 1
             value = 10 + 87 * (self.index - 1 + fraction) / self.count
         self.percent = max(self.percent, round(value))
         print(json.dumps(dict(stage=stage, candidate=self.index, total=self.count, percent=self.percent,
@@ -110,6 +114,7 @@ def run(photo_path, fields_path, output, idea="", count=3, ratio="1:1"):
     settings = campaign.configure(load_settings(), ratio, count)
     size = campaign.SIZES[ratio]
     rule = settings["poster"]
+    rule["owner_direction"] = idea
     fields = load_fields(fields_path)
     photo = ImageOps.exif_transpose(Image.open(photo_path)).convert("RGB")
     stage = output.parent / ".tmp" / f"{output.name}.staging"

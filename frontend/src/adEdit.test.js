@@ -11,6 +11,8 @@ test('생성 예상 시간은 시안 수와 경과 시간에 따라 바뀐다', 
   assert.notEqual(createEstimate(2, 60), createEstimate(2, 180))
   assert.match(createEstimate(2, 9000), /오래/)
   assert.match(createProgressText({ stage: 'mobile' }), /휴대폰/)
+  assert.match(createProgressText({ stage: 'review', progress: { step: 'poster_commercial' } }), /실제 광고/)
+  assert.match(createProgressText({ stage: 'typeset', progress: { step: 'poster_material' } }), /질감/)
 })
 
 test('미통과 시안 번호를 건너뛰어도 수정 횟수는 따로 센다', () => {
