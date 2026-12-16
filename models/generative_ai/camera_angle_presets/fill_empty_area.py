@@ -2,6 +2,7 @@
 
 import numpy as np
 from PIL import Image, ImageFilter
+from scipy.ndimage import binary_dilation, distance_transform_edt
 
 from .camera_math import to_uint8_image
 from .settings import load_settings
@@ -30,6 +31,30 @@ def match_colors_to_original(generated: np.ndarray, original: np.ndarray, known:
     return np.clip(generated + offset * reach, 0, 1)
 
 
+def invalid_fill(rgb: np.ndarray, alpha: np.ndarray, missing: np.ndarray, edge: np.ndarray) -> bool:
+    """새 영역의 투명 배경 또는 원본 경계에 없던 넓은 단색 판을 찾는다."""
+    if (alpha[missing] < 230).mean() > .05:
+        return True
+    pixels = rgb[missing]
+    color = np.median(pixels, axis=0).astype(np.float32)
+    # 정상적인 단색 배경(흰 스튜디오, 보라색 천 등)은 경계에도 같은 색이 있다.
+    flat = (np.abs(pixels - color).max(axis=1) < 30).mean()
+    return flat > .55 and (np.abs(edge - color).max(axis=1) < 55).mean() < .05
+
+
+def extend_background(image: Image.Image, missing: np.ndarray, edge: np.ndarray) -> Image.Image:
+    """경계 근처는 가까운 픽셀을 따르고 멀어질수록 경계의 대표색으로 부드럽게 이어간다."""
+    distance, nearest = distance_transform_edt(missing, return_indices=True)
+    extended = Image.fromarray(np.asarray(image)[tuple(nearest)])
+    radius = max(1, min(image.size) / 60)
+    # 원본에 닿는 첫 줄은 경계색 그대로 두어 반사광 등에 직선 이음새가 생기지 않게 한다.
+    blur_weight = to_uint8_image(np.clip((distance - 1) / radius, 0, 1))
+    smooth = Image.composite(extended.filter(ImageFilter.GaussianBlur(radius)), extended, blur_weight)
+    weight = to_uint8_image(np.clip((distance - 1) / (radius * 8), 0, 1))
+    background = Image.new("RGB", image.size, tuple(np.median(edge, axis=0).astype(int)))
+    return Image.composite(background, smooth, weight)
+
+
 def fill_empty_area(model, image: Image.Image, empty_mask: Image.Image, scene_description: str,
                     seed: int, steps: int) -> Image.Image:
     """빈 곳만 생성 결과로 바꾸고, 원본 픽셀은 그대로 둡니다. 빈 곳이 없으면 생성하지 않습니다."""
@@ -38,15 +63,39 @@ def fill_empty_area(model, image: Image.Image, empty_mask: Image.Image, scene_de
         return image
     model.use_lora(None, 0)
     prompt = settings["fill_prompt"].format(scene=scene_description).strip()
-    filled = model.edit(image, prompt, seed, steps).resize(image.size, Image.Resampling.LANCZOS)
-    empty = np.asarray(empty_mask.convert("L"), dtype=np.float32) / 255
-    original = np.asarray(image.convert("RGB"), dtype=np.float32) / 255
-    generated = np.asarray(filled.convert("RGB"), dtype=np.float32) / 255
+    image = image.convert("RGB")
+    missing = np.asarray(empty_mask.convert("L")) > 0
+    edge = np.asarray(image)[binary_dilation(missing) & ~missing]
+    if not edge.size:
+        raise ValueError("배경을 이어 그릴 원본 영역이 없습니다.")
+    guide = image
+    background = None
+    for attempt in range(2):
+        # 투명 픽셀의 RGB는 실제 배경색이 아니다. 알파를 확인한 뒤에만 사진으로 사용한다.
+        result = model.edit(guide, prompt, seed + attempt, steps, preserve_alpha=True).convert("RGBA")
+        result = result.resize(image.size, Image.Resampling.LANCZOS)
+        rgba = np.asarray(result)
+        if not invalid_fill(rgba[..., :3], rgba[..., 3], missing, edge):
+            filled = result.convert("RGB")
+            if rgba[..., 3].min() < 255:
+                if background is None:
+                    background = extend_background(image, missing, edge)
+                filled = Image.composite(filled, background, result.getchannel("A"))
+            break
+        if attempt == 0:
+            background = extend_background(image, missing, edge)
+            guide = Image.composite(background, image, Image.fromarray(missing))
+            prompt = settings["retry_prompt"].format(scene=scene_description).strip()
+    else:
+        return guide
+
+    original = np.asarray(image, dtype=np.float32) / 255
+    generated = np.asarray(filled, dtype=np.float32) / 255
     radius = max(1, round(settings["color_match_ratio"] * image.width / 3))  # 상자 세 번 ≈ 이 폭의 흐림
-    filled = to_uint8_image(match_colors_to_original(generated, original, (empty < .5).astype(np.float32), radius))
+    filled = to_uint8_image(match_colors_to_original(generated, original, (~missing).astype(np.float32), radius))
     # 빈 곳을 조금 넓힌 뒤 흐리게 해서, 원본과 생성 영역의 경계선이 보이지 않게 섞습니다
     feather = settings["feather_px"]
     mask = empty_mask.convert("L")
     if feather > 0:
         mask = mask.filter(ImageFilter.MaxFilter(2 * feather + 1)).filter(ImageFilter.GaussianBlur(feather / 2))
-    return Image.composite(filled, image.convert("RGB"), mask)
+    return Image.composite(filled, image, mask)

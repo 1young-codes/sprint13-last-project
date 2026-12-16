@@ -11,6 +11,7 @@ from PIL import Image, ImageDraw
 
 from models.generative_ai.camera_angle_presets.camera_math import CameraView, rotation_matrix_from_angles
 from models.generative_ai.camera_angle_presets.change_camera_angle import change_camera_angle, output_camera
+from models.generative_ai.camera_angle_presets.fill_empty_area import fill_empty_area
 from models.generative_ai.camera_angle_presets.move_camera_in_3d import orbit_camera_pose, render_from_moved_camera
 from models.generative_ai.camera_angle_presets.rotate_camera import render_rotated_view
 from models.generative_ai.camera_angle_presets.settings import load_angle_presets
@@ -196,8 +197,56 @@ class EchoModel:
     def use_lora(self, model_key, strength):
         pass
 
-    def edit(self, image, prompt, seed, steps):
+    def edit(self, image, prompt, seed, steps, *, preserve_alpha):
         return image.convert("RGB")
+
+
+class FillModel(EchoModel):
+    def __init__(self, *colors):
+        self.colors = iter(colors)
+        self.calls = []
+
+    def edit(self, image, prompt, seed, steps, *, preserve_alpha):
+        assert preserve_alpha
+        self.calls.append((image, prompt, seed))
+        result = image.convert("RGBA")
+        result.paste(next(self.colors), (0, 64, 96, 96))
+        return result
+
+
+def fill_sample(model, background=(18, 18, 20)):
+    image = Image.new("RGB", (96, 96), background)
+    image.paste((150, 20, 20), (20, 5, 70, 40))
+    image.putpixel((2, 63), (220, 220, 220))
+    image.paste((0, 255, 0), (0, 64, 96, 96))
+    mask = Image.new("L", image.size)
+    mask.paste(255, (0, 64, 96, 96))
+    return fill_empty_area(model, image, mask, "table", 7, 25)
+
+
+def test_transparent_fill_retries_with_background_and_new_seed():
+    model = FillModel((162, 55, 207, 0), (27, 26, 25, 255))
+    result = fill_sample(model)
+    first, retry = model.calls
+    assert first[2] == 7 and retry[2] == 8 and first[1] != retry[1]
+    assert retry[0].getpixel((48, 90)) == (18, 18, 20)
+    assert result.getpixel((48, 90)) == (27, 26, 25)
+
+
+def test_repeated_foreign_solid_fill_uses_original_edge_without_repainting_subject():
+    model = FillModel((165, 57, 209, 255), (0, 255, 0, 255))
+    result = fill_sample(model)
+    assert len(model.calls) == 2
+    assert result.getpixel((2, 64)) == (220, 220, 220)
+    assert np.array_equal(np.asarray(result)[:64], np.asarray(model.calls[0][0])[:64])
+    assert result.getpixel((48, 90)) == (18, 18, 20)
+
+
+def test_real_purple_background_is_kept_without_retry():
+    purple = (165, 57, 209)
+    model = FillModel((*purple, 255))
+    result = fill_sample(model, purple)
+    assert len(model.calls) == 1 and result.getpixel((48, 90)) == purple
 
 
 def test_far_wider_views_are_filled_in_stages():
@@ -208,7 +257,7 @@ def test_far_wider_views_are_filled_in_stages():
     seen_shares = []
 
     class RecordingModel(EchoModel):
-        def edit(self, image, prompt, seed, steps):
+        def edit(self, image, prompt, seed, steps, *, preserve_alpha):
             a = np.asarray(image.convert("RGB")).copy()
             green = (a[..., 1] > 200) & (a[..., 0] < 60) & (a[..., 2] < 60)
             seen_shares.append(1 - green.mean())
