@@ -32,6 +32,12 @@ class StoreBiosTest(unittest.TestCase):
         self.set_bios(["가" * (MAX_BIO_LENGTH + 1), exact, "소개 하나", "소개  하나", "", "소개 둘", "소개 셋"])
         self.assertEqual(generate_store_bios("바다수산", category="수산물 가게"), [exact, "소개 하나", "소개 둘"])
 
+    def test_skips_owner_draft_with_only_store_name_or_punctuation_added(self):
+        original = "생선 파는 가게입니다."
+        rewritten = "오늘 저녁은 생선 어때요? 바다수산"
+        self.set_bios([original, "바다수산은 생선 파는 가게입니다.", "생선 파는 가게입니다 | 바다수산", rewritten])
+        self.assertEqual(generate_store_bios("바다수산", note=original), [rewritten])
+
     def test_name_only_returns_one_bio_without_calling_the_model(self):
         self.assertEqual(generate_store_bios("동네빵집"), ["동네빵집입니다."])
         self.assertEqual(
