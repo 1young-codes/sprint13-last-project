@@ -1137,6 +1137,76 @@ input[aria-invalid='true'] {
   font-size: 16px;
 }
 
+.logo-progress {
+  margin-top: 20px;
+}
+
+.logo-progress-head {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.logo-progress-head span, .logo-phases .done, .logo-phases [aria-current] {
+  color: var(--accent);
+}
+
+.logo-phases {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  list-style: none;
+  padding: 0;
+  margin: 16px 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.logo-phases li {
+  padding: 6px 0;
+  border-top: 4px solid var(--line);
+}
+
+.logo-phases .done {
+  border-color: var(--accent);
+}
+
+.logo-phases [aria-current] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 700;
+}
+
+.logo-progress progress {
+  display: block;
+  width: 100%;
+  height: 14px;
+  margin: 10px 0;
+  accent-color: var(--accent);
+}
+
+.logo-progress .footer {
+  margin-top: 8px;
+}
+
+.logo-choice.pending {
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.logo-choice.pending span {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--bg);
+  width: min(120px, 100%);
+  aspect-ratio: 1;
+  font-size: 20px;
+}
+
 .logo-options {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));

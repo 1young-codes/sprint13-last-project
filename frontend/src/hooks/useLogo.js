@@ -24,8 +24,10 @@ export function useLogo() {
         if (!['running', 'queued', 'ready', 'failed', 'cancelled'].includes(result.status)) {
           throw new Error('로고 작업 상태를 확인할 수 없습니다.')
         }
-        if (result.status === 'ready') result.paths = logoPaths(result)
-        setJob(result)
+        if (result.status === 'ready' || (result.status === 'running' && result.candidates?.length)) {
+          result.paths = logoPaths(result)
+        }
+        setJob({ ...result, checkedAt: Date.now() })
         if (['running', 'queued'].includes(result.status)) timer = setTimeout(check, POLL_MS)
         else {
           setAction('')

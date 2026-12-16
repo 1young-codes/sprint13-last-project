@@ -21,28 +21,30 @@ export default function ProfileResultStep({ logo, store, onSave, onUseBio, onBac
 
       {!USE_SAMPLE && <LogoGenerator key={store.name} store={store} onSave={onSave} logo={logo} />}
 
-      <div className="card profile-card">
-        <h2>글자 로고</h2>
-        <p className="hint">마음에 드는 색을 고르세요. 인스타그램은 프로필 사진을 동그랗게 잘라 보여 줍니다.</p>
-        <div className="logo-choices" role="group" aria-label="로고 색">
-          {logos.map((logo) => (
-            <button
-              key={logo.id}
-              type="button"
-              aria-pressed={(USE_SAMPLE || !store.logoPath) && logo.id === chosen}
-              className={`logo-choice${(USE_SAMPLE || !store.logoPath) && logo.id === chosen ? ' on' : ''}`}
-              onClick={() => chooseLogo(logo.id)}
-            >
-              <img src={logo.url} alt={`${logo.label} 로고 미리보기`} />
-              <span>{logo.label}</span>
-            </button>
-          ))}
+      {USE_SAMPLE && (
+        <div className="card profile-card">
+          <h2>글자 로고</h2>
+          <p className="hint">마음에 드는 색을 고르세요. 인스타그램은 프로필 사진을 동그랗게 잘라 보여 줍니다.</p>
+          <div className="logo-choices" role="group" aria-label="로고 색">
+            {logos.map((logo) => (
+              <button
+                key={logo.id}
+                type="button"
+                aria-pressed={(USE_SAMPLE || !store.logoPath) && logo.id === chosen}
+                className={`logo-choice${(USE_SAMPLE || !store.logoPath) && logo.id === chosen ? ' on' : ''}`}
+                onClick={() => chooseLogo(logo.id)}
+              >
+                <img src={logo.url} alt={`${logo.label} 로고 미리보기`} />
+                <span>{logo.label}</span>
+              </button>
+            ))}
+          </div>
+          <div className="footer">
+            <span className="hint">가게 이름 글자로 만든 1080×1080 그림 파일(PNG)입니다.</span>
+            <button type="button" className="primary" onClick={download}>글자 로고 내려받기</button>
+          </div>
         </div>
-        <div className="footer">
-          <span className="hint">가게 이름 글자로 만든 1080×1080 그림 파일(PNG)입니다.</span>
-          <button type="button" className="primary" onClick={download}>글자 로고 내려받기</button>
-        </div>
-      </div>
+      )}
 
       <div className="card profile-card">
         <h2>소개글</h2>
