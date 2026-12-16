@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { USE_SAMPLE } from '../../api/postApi.js'
 import { downloadAd } from '../../api/adApi.js'
 import {
-  CREATE_ESTIMATE,
+  createEstimate,
+  designLabel,
   CREATE_FAILED,
   FAST_ESTIMATE,
   MAX_REQUEST,
@@ -37,19 +38,32 @@ export default function AdStudio() {
 }
 
 // 광고 하나
+const posterStages = [
+  ['brief', '광고 문구와 구도 기획'],
+  ['scene', '상품 사진과 배경 생성'],
+  ['typeset', '제목과 가격 배치'],
+  ['review', '완성본 검수와 보정'],
+  ['mobile', '휴대폰 화면 확인'],
+  ['compose', '최종 시안 저장'],
+]
+
 function AdWork({ studio }) {
   const { ad, createStartedAt, cancelCreate, backToForm, showList, versions, revert, edit, error, notes } = studio
   const [saveError, setSaveError] = useState('')
   const productName = ad?.fields?.product_name ?? ''
   const creating = isCreating(ad?.status)
   const ready = ad?.status === 'ready'
+  const options = versions?.versions ?? []
+  const designs = options.filter((item) => item.candidate)
+  const current = options.find((item) => item.id === ad?.current)
+  const progress = ad?.progress
   const busy = Boolean(edit) || studio.editPhase !== 'idle'
 
   async function save() {
     setSaveError('')
     const ext = USE_SAMPLE ? 'jpg' : 'png'
     // 파일 이름은 화면의 버전 이름과 같게 한국어로 쓴다. 예: 참도미-처음광고, 참도미-2번째수정
-    const saved = await downloadAd(ad.image_url, `${productName || '광고'}-${versionName(ad.current ?? 'original').replace(/\s/g, '')}.${ext}`)
+    const saved = await downloadAd(ad.image_url, `${productName || '광고'}-${(current ? designLabel(current, options) : versionName(ad.current ?? 'original')).replace(/\s/g, '')}.${ext}`)
     if (!saved) setSaveError('광고 사진을 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.')
   }
 
@@ -66,6 +80,16 @@ function AdWork({ studio }) {
           <div className="card ad-picture">
             {ad?.image_url ? (
               <img src={ad.image_url} alt={`${productName} 광고`} />
+            ) : ad?.status === 'running' && progress && !USE_SAMPLE ? (
+              <ol className="poster-stages" aria-label="광고 제작 순서">
+                {posterStages.map(([stage, label], index) => (
+                  <li key={stage} aria-current={ad.stage === stage ? 'step' : undefined}>
+                    <span>{index + 1}</span>
+                    {label}
+                    {ad.stage === stage && <small>진행 중</small>}
+                  </li>
+                ))}
+              </ol>
             ) : (
               <span className="ad-empty">{creating || !ad ? '광고를 만드는 중' : '광고 없음'}</span>
             )}
@@ -76,9 +100,15 @@ function AdWork({ studio }) {
               {saveError && <p className="error">{saveError}</p>}
             </div>
           )}
-          {ready && versions?.versions?.length > 1 && (
+          {ready && designs.length > 0 && (
+            <p className="hint" role="status">
+              {versions.requested ? `요청한 ${versions.requested}개 중 ` : ''}시안 {designs.length}개가 검수를 통과했어요.
+              {versions.generation_seconds > 0 && ` 생성과 검수에 ${formatElapsed(versions.generation_seconds * 1000)} 걸렸어요.`}
+            </p>
+          )}
+          {ready && options.length > 1 && (
             <div className="ad-versions">
-              <span className="field-label">버전</span>
+              <span className="field-label">{designs.length ? '시안과 수정 내역' : '버전'}</span>
               <ul>
                 {versions.versions.map((item) => (
                   <li key={item.id}>
@@ -91,12 +121,12 @@ function AdWork({ studio }) {
                       onClick={() => revert(item.id)}
                     >
                       <img src={item.image_url} alt="" />
-                      <span>{versionName(item.id)}</span>
+                      <span>{designLabel(item, options)}</span>
                     </button>
                   </li>
                 ))}
               </ul>
-              <p className="hint">{busy ? '고치는 동안에는 되돌릴 수 없어요.' : '누르면 그 버전으로 돌아가요. 지워지는 버전은 없어요.'}</p>
+              <p className="hint">{busy ? '고치는 동안에는 되돌릴 수 없어요.' : '선택한 디자인으로 고치거나 내려받을 수 있어요. 다른 버전도 남아 있어요.'}</p>
             </div>
           )}
         </div>
@@ -106,9 +136,21 @@ function AdWork({ studio }) {
             <div className="card status" role="status">
               <span className="spinner" aria-hidden="true" />
               <span className="status-text">
+                {creating && progress && !USE_SAMPLE && (
+                  <span className="ad-stage">
+                    {progress.candidate ? `시안 ${progress.candidate} / ${progress.total}` : `시안 ${progress.total}개 준비 중`}
+                    {progress.attempt > 1 && ` · 같은 단계 ${progress.attempt}번째 확인`}
+                    {progress.percent > 0 && ` · ${progress.percent}%`}
+                    <progress aria-label="광고 생성 진행률" max="100" value={progress.percent} />
+                  </span>
+                )}
                 {ad ? createProgressText(ad) : '광고를 불러오는 중입니다'}
-                {ad && createStartedAt && <Elapsed since={createStartedAt} />}
-                {ad && <span className="elapsed">{CREATE_ESTIMATE} 다른 탭에 다녀와도 계속 만들어요.</span>}
+                {progress?.elapsed > 0
+                  ? <span className="elapsed">{formatElapsed(progress.elapsed * 1000)} 지남</span>
+                  : ad && createStartedAt && <Elapsed since={createStartedAt} />}
+                {ad && progress && !USE_SAMPLE && (
+                  <span className="elapsed">{createEstimate(progress.total, progress.elapsed)} · 재검수 시 더 걸릴 수 있어요.</span>
+                )}
               </span>
               {ad && <button type="button" className="secondary" onClick={cancelCreate}>그만두기</button>}
             </div>

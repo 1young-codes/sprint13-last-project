@@ -1,9 +1,21 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { checkAdForm, createProgressText, editProgressText, readPlan, versionName } from './adEdit.js'
+import { createEstimate, designLabel, checkAdForm, createProgressText, editProgressText, readPlan, versionName } from './adEdit.js'
 
 // 계약 문서(#80) 3-2의 수정 계획 예시
 const step = (branch, layer, summary) => ({ branch, label: branch, layer, summary, arguments: {} })
+test('생성 예상 시간은 시안 수와 경과 시간에 따라 바뀐다', () => {
+  assert.notEqual(createEstimate(1), createEstimate(3))
+  assert.notEqual(createEstimate(2, 60), createEstimate(2, 180))
+  assert.match(createEstimate(2, 9000), /오래/)
+  assert.match(createProgressText({ stage: 'mobile' }), /휴대폰/)
+})
+
+test('미통과 시안 번호를 건너뛰어도 수정 횟수는 따로 센다', () => {
+  const options = [{ id: 'original', candidate: 1 }, { id: 'v1', candidate: 3 }, { id: 'v2' }]
+  assert.deepEqual(options.map((item) => designLabel(item, options)), ['시안 1', '시안 3', '1번째 수정'])
+})
+
 const planned = {
   plan_id: '3f9a1c2b7d10',
   status: 'planned',

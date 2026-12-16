@@ -1,5 +1,6 @@
 import PhotoDrop from '../../components/PhotoDrop.jsx'
-import { CREATE_ESTIMATE, LIMITS } from '../../adEdit.js'
+import { USE_SAMPLE } from '../../api/postApi.js'
+import { createEstimate, LIMITS } from '../../adEdit.js'
 
 // 광고 탭 ② 만들기 칸: 사진과 상품 정보. 필수는 사진·품목·가격 (계약 안건 2)
 //   studio: useAdStudio()가 돌려준 값
@@ -53,6 +54,19 @@ export default function AdForm({ studio }) {
           </div>
         </div>
 
+        {!USE_SAMPLE && (
+          <fieldset className="ad-designs">
+            <legend className="field-label">디자인 시안 수</legend>
+            <div className="chips">
+              {[1, 2, 3].map((count) => (
+                <button key={count} type="button" aria-pressed={form.designs === count}
+                  className={form.designs === count ? 'chip on' : 'chip'}
+                  onClick={() => setField('designs', count)}>{count}개</button>
+              ))}
+            </div>
+            <p className="hint">{createEstimate(form.designs)}. 검수에 통과한 시안만 보여드려요.</p>
+          </fieldset>
+        )}
         {textField('idea', '원하는 분위기', '예: 햇살 드는 나무 식탁 위', { optional: true })}
         <p className="hint">광고 배경과 느낌을 한 줄로 적어주세요. 비워 두면 알아서 정합니다.</p>
         {textField('usageExample', '활용 예시 또는 한 줄 소개', '예: 회, 소금구이', { optional: true, multiline: true })}
@@ -62,7 +76,7 @@ export default function AdForm({ studio }) {
       <div className="footer">
         <span className="hint">
           {check.canStart
-            ? `광고 만들기를 누르면 바로 시작합니다. ${CREATE_ESTIMATE}`
+            ? '광고 만들기를 누르면 바로 시작합니다.'
             : check.missing.length > 0
               ? `아직 안 넣은 칸: ${check.missing.join(', ')}`
               : check.tooLong.length > 0

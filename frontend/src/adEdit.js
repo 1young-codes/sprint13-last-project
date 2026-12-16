@@ -13,7 +13,19 @@ export const SERVER_RESTARTED = '서버가 다시 켜져 작업을 찾을 수 �
 export const PLAN_LOST = '수정 요청을 다시 입력해 주세요.'
 
 // 예상 시간 (계약 2장. VM에서 재 보고 바꾼다)
-export const CREATE_ESTIMATE = '보통 6분쯤 걸려요.'
+// 기획·모델 준비 시간과 시안별 생성 시간을 분리한다. 대기열은 포함하지 않는다.
+export function createEstimate(total = 3, elapsed = 0) {
+  const minutes = Math.ceil((120 + total * 900 - elapsed) / 60)
+  if (minutes <= 0) return '예상보다 오래 걸리고 있어요'
+  return elapsed ? `약 ${minutes}분 남음` : `예상 약 ${minutes}분 · 대기 시간 제외`
+}
+
+export function designLabel(item, versions) {
+  if (item.candidate) return `시안 ${item.candidate}`
+  if (!versions.some((v) => v.candidate)) return versionName(item.id)
+  const edits = versions.filter((v) => !v.candidate)
+  return `${edits.findIndex((v) => v.id === item.id) + 1}번째 수정`
+}
 export const FAST_ESTIMATE = '30초쯤 걸려요.'
 export const SLOW_ESTIMATE = '사진을 고치는 수정이라 2~3분쯤 걸려요.'
 
@@ -22,6 +34,8 @@ const STAGE_TEXT = {
   brief: '광고 문구와 구도를 기획하는 중입니다',
   scene: '상품에 맞는 배경 사진을 만드는 중입니다',
   typeset: '잘 읽히는 자리에 글자를 배치하는 중입니다',
+  review: '상품과 글자, 배치를 검수하고 있어요',
+  mobile: '휴대폰 크기에서도 잘 읽히는지 확인하고 있어요',
   compose: '광고를 마무리하는 중입니다',
 }
 

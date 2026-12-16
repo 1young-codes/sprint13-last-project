@@ -60,6 +60,7 @@ export async function createAd({ photo, form }) {
     usage_example: form.usageExample.trim(),
     notes: form.notes.trim(),
     idea: form.idea.trim(),
+    designs: String(form.designs ?? 3),
   }
   if (USE_SAMPLE) return sample.createAd({ photo, fields })
   const data = new FormData()
