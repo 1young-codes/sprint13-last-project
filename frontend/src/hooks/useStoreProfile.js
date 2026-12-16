@@ -24,7 +24,7 @@ export function useStoreProfile({ store, onSave }) {
   )
 
   function chooseLogo(id) {
-    onSave({ ...store, logoStyle: id, logoPath: null })
+    onSave({ ...store, logoStyle: id })
   }
 
   function download() {

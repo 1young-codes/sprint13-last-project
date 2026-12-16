@@ -1,4 +1,3 @@
-import LogoGenerator from './LogoGenerator.jsx'
 import { MAX_STORE_BIO } from '../../api/storeApi.js'
 import { USE_SAMPLE } from '../../api/postApi.js'
 import { useStoreProfile } from '../../hooks/useStoreProfile.js'
@@ -19,18 +18,17 @@ export default function ProfileResultStep({ store, onSave, onUseBio, onBack }) {
       </p>
       {USE_SAMPLE && <p className="hint">지금은 서버 없이 예시 소개글을 보여줍니다.</p>}
 
-      {!USE_SAMPLE && <LogoGenerator key={store.name} store={store} onSave={onSave} onBack={onBack} />}
-
       <div className="card profile-card">
-        <h2>글자 로고</h2>
+        <h2>프로필 사진 (로고)</h2>
         <p className="hint">마음에 드는 색을 고르세요. 인스타그램은 프로필 사진을 동그랗게 잘라 보여 줍니다.</p>
-        <div className="logo-choices" role="group" aria-label="로고 색">
+        <div className="logo-choices" role="radiogroup" aria-label="로고 색">
           {logos.map((logo) => (
             <button
               key={logo.id}
               type="button"
-              aria-pressed={(USE_SAMPLE || !store.logoPath) && logo.id === chosen}
-              className={`logo-choice${(USE_SAMPLE || !store.logoPath) && logo.id === chosen ? ' on' : ''}`}
+              role="radio"
+              aria-checked={logo.id === chosen}
+              className={`logo-choice${logo.id === chosen ? ' on' : ''}`}
               onClick={() => chooseLogo(logo.id)}
             >
               <img src={logo.url} alt={`${logo.label} 로고 미리보기`} />
@@ -40,7 +38,7 @@ export default function ProfileResultStep({ store, onSave, onUseBio, onBack }) {
         </div>
         <div className="footer">
           <span className="hint">가게 이름 글자로 만든 1080×1080 그림 파일(PNG)입니다.</span>
-          <button type="button" className="primary" onClick={download}>글자 로고 내려받기</button>
+          <button type="button" className="primary" onClick={download}>로고 내려받기</button>
         </div>
       </div>
 

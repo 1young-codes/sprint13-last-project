@@ -1,4 +1,3 @@
-import StoreAvatar from './StoreAvatar.jsx'
 import { useEffect, useRef, useState } from 'react'
 
 // 가게 프로필과 게시글 격자. 게시 뒤 화면과 "내 피드" 탭이 같이 쓴다.
@@ -20,7 +19,7 @@ function photoRatio(width, height) {
 export function ProfileHead({ storeName, bio, count }) {
   return (
     <header className="profile-head">
-      <StoreAvatar large />
+      <span className="avatar large">로고</span>
       <div>
         <strong>{storeName}</strong>
         {bio && <p className="profile-bio">{bio}</p>}
@@ -101,7 +100,7 @@ export function FeedPostView({ post, storeName, onClose }) {
       </div>
       <div className="post-body">
         <header className="post-head">
-          <StoreAvatar />
+          <span className="avatar">로고</span>
           <strong>{storeName}</strong>
           <span className={`badge ${post.kind}`}>{label}</span>
         </header>

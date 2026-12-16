@@ -37,7 +37,7 @@ export function useStoreForm({ store, onSave }) {
   }
 
   function save() {
-    onSave({ ...store, logoPath: trimmed === store.name ? store.logoPath : null, name: trimmed, bio: bio.trim(), category: category.trim(), mood: mood.trim() })
+    onSave({ ...store, name: trimmed, bio: bio.trim(), category: category.trim(), mood: mood.trim() })
     setSaved(true)
   }
 
