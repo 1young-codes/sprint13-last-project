@@ -12,7 +12,7 @@ CAPTION_PROPERTIES = {
     "usage_caption": {"type": "string"},
 }
 
-DEFAULT_MODEL = "gpt-6-luna"
+DEFAULT_MODEL = "gpt-6.1-terra"
 PROMPT_PATH = Path(__file__).resolve().parent / "prompts" / "product_captions.md"
 REWRITE_PROMPT_PATH = PROMPT_PATH.with_name("rewrite_product_captions.md")
 REWRITE_FIELDS = {

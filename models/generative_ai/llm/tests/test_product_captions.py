@@ -42,7 +42,7 @@ class ProductCaptionsTest(unittest.TestCase):
         request, review = (call.kwargs for call in create.call_args_list)
         self.assertEqual(json.loads(review["input"])["draft"], model_captions)
         self.assertIn("최종 교정", review["instructions"])
-        self.assertEqual(request["model"], "gpt-6-luna")
+        self.assertEqual(request["model"], "gpt-6.1-terra")
         self.assertNotIn("reasoning", request)
         prompt = Path(__file__).resolve().parents[1] / "prompts" / "product_captions.md"
         self.assertTrue(request["instructions"].startswith(prompt.read_text(encoding="utf-8")))
@@ -63,8 +63,8 @@ class ProductCaptionsTest(unittest.TestCase):
             {"product_caption": "제철 도미입니다.", "usage_caption": "저녁에 도미찜을 즐겨 보세요."}
         )
         for settings, model, effort in (
-            ({"OPENAI_CAPTION_MODEL": " gpt-6.1-terra "}, "gpt-6.1-terra", ""),
-            ({"OPENAI_CAPTION_REASONING_EFFORT": "low"}, "gpt-6-luna", "low"),
+            ({"OPENAI_CAPTION_MODEL": " custom-caption-model "}, "custom-caption-model", ""),
+            ({"OPENAI_CAPTION_REASONING_EFFORT": "low"}, "gpt-6.1-terra", "low"),
             (
                 {
                     "OPENAI_CAPTION_MODEL": "gpt-6.1-terra",
@@ -79,7 +79,8 @@ class ProductCaptionsTest(unittest.TestCase):
                 captions = generate_product_captions("도미", "kg", 25000, "도미찜")
                 self.assertEqual(create.call_count, 2)
                 request = create.call_args.kwargs
-                self.assertEqual(request["model"], model)
+                for call in create.call_args_list:
+                    self.assertEqual(call.kwargs["model"], model)
                 if effort:
                     self.assertEqual(request["reasoning"], {"effort": effort})
                 else:
