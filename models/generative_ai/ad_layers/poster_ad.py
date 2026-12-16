@@ -330,7 +330,16 @@ def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict,
         texts=", ".join(f'"{text}"' for text in texts),
         direction_briefs=_format_direction_briefs(directions),
     )
-    response = parse_json(ai.ask("poster_concepts", [to_float(photo)], request, model=MODEL))
+    images = [to_float(photo)]
+    if rule.get("campaign"):
+        from .campaign import BENCHMARK, references
+
+        images += references()
+        request += ("\nOnly image 1 is the actual product. Later images are print benchmarks. " + BENCHMARK
+                    + " " + rule["campaign"] + " Integrate the product silhouette, headline material, name and price "
+                    "as one idea. Assign these distinct art directions IN ORDER, one per concept: "
+                    + json.dumps(rule["directions"], ensure_ascii=False))
+    response = parse_json(ai.ask("poster_concepts", images, request, model=MODEL))
     concepts = response.get("concepts")
     if not isinstance(concepts, list) or not concepts or not all(isinstance(c, dict) for c in concepts):
         raise ValueError("디자인 콘셉트를 받지 못했습니다")
@@ -350,7 +359,9 @@ def plan_concepts(ai, photo: Image.Image, fields: dict, brief: dict, rule: dict,
         return by_slot[slot]
 
     used = {axis: set() for axis in STYLE_OPTIONS}
-    for concept in concepts[:rule["concepts"]]:
+    for slot, concept in enumerate(concepts[:rule["concepts"]]):
+        if rule.get("campaign"):
+            concept["campaign"] = rule["directions"][slot] + " " + rule["campaign"]
         concept.pop("input_conflict", None)
         # 기획 모델이 판매자의 확정 문구를 수정 대상으로 지정할 수 없게 합니다.
         concept.pop("auto_copy", None)
@@ -383,6 +394,8 @@ def _plan_ground(ai, photo, concept, palette, rule, *, previous=None, feedback=N
                                                "headline_lines", "type_layout", "open_field", "big_idea", "creative_axes")}
     world = (concept.get("creative_axes") or {}).get("backdrop_world")
     brief["set_direction"] = dict(BACKDROP_WORLDS).get(world, concept.get("backdrop"))
+    if concept.get("campaign"):
+        brief["campaign"] = concept["campaign"]
     brief["swatches"] = palette
     if previous is not None:
         images.append(previous)
@@ -711,6 +724,10 @@ def plan_guide_boxes(ai, plate: Image.Image, concept: dict, texts: list[str], ru
             headline=texts[0], product=texts[1], price=texts[2], roles=" | ".join(map(json.dumps, roles)),
             layout=concept.get("type_layout") or concept.get("layout", ""), style=_typography_summary(concept),
         )
+        if concept.get("campaign"):
+            prompt += ("\nCampaign direction: " + concept["campaign"] +
+                       " Link the name and price to the headline with a shared edge, rhythm and sampled accent. "
+                       "Give them a deliberate lockup that follows the product, never two unrelated captions.")
         parsed = parse_json(ai.ask("poster_guide_boxes", images, prompt, model=rule["check_model"]))
         raw_items = parsed.get("items") if isinstance(parsed, dict) else []
     except ValueError:
@@ -3037,7 +3054,10 @@ def make_poster(model, ai, photo: Image.Image, concept: dict, texts: list[str], 
             previous = rejected.convert("RGB")
     else:
         try:
-            alternative = plan_concepts(ai, photo, fields, brief, {**rule, "concepts": 1},
+            retry = {**rule, "concepts": 1}
+            if rule.get("campaign"):
+                retry["directions"] = [concept["campaign"]]
+            alternative = plan_concepts(ai, photo, fields, brief, retry,
                                         diversity_seed=generation["seed"], avoid_layout=layout)[0]
         except ValueError:
             return False

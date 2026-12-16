@@ -23,7 +23,8 @@ nohup /data/venv/bin/python serving/api.py >> /data/outputs/na_sanghun/api.log 2
 - `API_AD_DIR`: 레이어 광고 폴더 상위 경로(기본값 `/data/outputs/ads`). 각 광고 폴더(`layout.json`, `ad.png` 포함) 이름이 주소의 `{ad_id}`가 됩니다. 만드는 중인 사진·입력값과 스테이징 폴더는 `.tmp/`에 두고 서버를 켤 때 비웁니다. 광고 생성 기록은 `.logs/{ad_id}.log`에 남습니다.
 - `USAGE_EXAMPLES_LORA_DIR`: 음식 질감 LoRA(`style-project.safetensors`) 폴더. VM에는 `/data/models/lora`(단수)에 있습니다(12/9 확인). 빠지면 후수정의 음식 질감 수정이 파일을 못 찾아 실패합니다.
 - `HF_TOKEN_PATH`: 공용 캐시의 `/data/models/hf_cache/token`은 다른 계정만 읽을 수 있어서, 빠지면 모델을 불러오다 권한 오류로 켜지지 않습니다. 없는 파일을 가리켜 토큰 없이 공개 모델을 받게 합니다.
-- 광고 만들기(`POST /ads`)는 모델 담당의 생성 명령(`python -m models.generative_ai.ad_layers.poster_service`)을 별도 프로세스로 돌립니다. 그동안 서버 모델을 내리고, 최대 대기 시간은 요청한 시안 수에 40분을 곱합니다. 광고별 기록은 광고 저장 폴더 아래 `.logs/{ad_id}.log`에 남깁니다. 시안별 검수와 부분 수정 내역은 각 버전의 `poster.json`에 남깁니다. `--no-models`로 켜면 `409`로 거절합니다.
+- 광고 만들기(`POST /ads`)는 모델 담당의 생성 명령(`python -m models.generative_ai.ad_layers.poster_service`)을 별도 프로세스로 돌립니다. 그동안 서버 모델을 내리고, 최대 대기 시간은 요청한 시안 수에 60분을 곱합니다. 광고별 기록은 광고 저장 폴더 아래 `.logs/{ad_id}.log`에 남깁니다. 시안별 검수와 부분 수정 내역은 각 버전의 `poster.json`에 남깁니다. `campaign.json`에는 최종 레터링과 비교 검수 결과를 기록합니다. `ad.png`는 편집용이며 내려받기는 2배 확대와 선명도 보정을 거친 `print.png`를 우선합니다.
+- 광고 기획과 독립 검수에 [엽기떡볶이](https://maily.so/trendaword/posts/2x1zgl29rqg)와 [맥도날드](https://mobile.newsis.com/view/NISX20190514_0000649804)의 인쇄 광고를 참고합니다. 외부 이미지 다운로드가 막히거나 원본이 바뀌면 광고의 구성 분석만 사용합니다. `review.references`에 실제 참고 이미지 수를 남깁니다. 생성 모델에는 위 참고 이미지를 전달하지 않습니다. `--no-models`로 켜면 `409`로 거절합니다.
 - `CAMERA_ANGLE_CODE_DIR`: 깊이 모델(MoGe) 코드 위치. 빠지면 모델을 못 불러와 서버가 켜지지 않습니다.
 - `set -a` 줄: 서빙 담당 홈의 키 파일(본인만 읽기)을 환경 변수로 불러옵니다. 키는 저장소와 `/data`에 두지 않습니다. 빠지면 서버는 켜지지만 로그에 경고가 남고, 문구는 모두 "문구를 만들지 못했습니다."로, 해시태그는 빈 목록으로 나갑니다.
 - `~/.instagram.env`: 인스타그램 게시용입니다. `INSTAGRAM_ACCESS_TOKEN`(토큰)과 `INSTAGRAM_USER_ID`(시연 계정 번호) 두 줄이 있어야 합니다. 토큰은 만료가 없고 권한이 넓어서 이 파일(본인만 읽기) 밖에 적지 않습니다. 빠지면 서버는 켜지지만 게시(`POST /jobs/{job_id}/publish`)만 `502`로 거절합니다.

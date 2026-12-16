@@ -17,7 +17,8 @@ def poster(tmp_path, monkeypatch):
     fields.write_text(json.dumps({"product_name": "떡볶이", "price_krw": 10000}), encoding="utf-8")
     monkeypatch.setattr(interpret, "Interpreter", object)
     monkeypatch.setattr(service.poster_ad, "plan_poster_copy", lambda *args: {"headline": "길쭉한 떡"})
-    monkeypatch.setattr(service.poster_ad, "plan_concepts", lambda *args: [{"i": i} for i in range(3)])
+    monkeypatch.setattr(service.poster_ad, "plan_concepts", lambda *args, **kw: [dict(i=i, campaign="editorial", creative_axes={"macro_layout": "top"}) for i in range(3)])
+    monkeypatch.setattr(service.campaign, "finish", lambda *a, **kw: {"finding": "ready"})
     monkeypatch.setattr(service.poster_ad, "_load_renderers", lambda: (None, None))
     monkeypatch.setattr(service.poster_ad, "_review_phone", lambda *args: {"finding": "ready"})
 
@@ -91,3 +92,18 @@ def test_progress_never_reverses_on_repairs(capsys):
     report.report("compose")
     values = [json.loads(line)["percent"] for line in capsys.readouterr().out.splitlines()]
     assert values == sorted(values) and values[-1] == 99
+
+
+def test_replan_only_after_independent_review(poster, monkeypatch):
+    findings = iter(["redesign", "ready"])
+    monkeypatch.setattr(service.campaign, "finish", lambda *a, **kw: {"finding": next(findings), "fix": "reframe"})
+    service.run(*poster, count=1, ratio="4:5")
+    assert load_history(poster[-1])["ratio"] == "4:5"
+    assert (poster[-1].parent / ".tmp" / "out.staging" / "redesign-1").is_dir()
+
+
+def test_no_unapproved_fallback(poster, monkeypatch):
+    monkeypatch.setattr(service.campaign, "finish", lambda *a, **kw: {"finding": "redesign"})
+    with pytest.raises(service.UserFacingError):
+        service.run(*poster, count=1)
+    assert not poster[-1].exists()

@@ -891,3 +891,11 @@ def test_die_with_parent_sets_pdeathsig_on_linux(monkeypatch):
     with pytest.raises(SystemExit) as exited:
         run.die_with_parent()
     assert exited.value.code == 1
+
+
+def test_commercial_request_cannot_silently_become_font_swap(poster):
+    ai = FakeAI({"post_edit_select": {"steps": [
+        {"part": 0, "branch": "text_font", "arguments": {"tone": "handwritten"}}]}})
+    plan = router.plan_parts(ai, router.Retriever(token_embed), poster, [{"text": "텍스트를 실제 광고 포스터처럼 바꿔줘."}])
+    assert not plan["steps"]
+    assert [c["branch"] for c in plan["clarify"][0]["choices"]] == ["text_lettering"]

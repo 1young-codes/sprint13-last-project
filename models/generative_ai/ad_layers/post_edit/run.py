@@ -28,7 +28,26 @@ from .router import branch_card, dynamic_choices, load_branches, valid_arguments
 from .text_edits import EDITS as TEXT_EDITS, collides, contrast_of, ink_box, lines_of, retext, under_ink
 
 ORIGINAL = "original"
-EDITS = IMAGE_EDITS | TEXT_EDITS
+
+
+def regenerate_lettering(stage, layout, arguments, tools):
+    from ..campaign import finish
+
+    request = arguments["request"]
+    redesign = any(word in request for word in ("광고", "포스터", "상업"))
+    model = tools.model("qwen")
+    model.use_lora(None, 0)
+    direction = "Custom commercial lettering"
+    for attempt in range(2):
+        verdict = finish(stage, layout, model, tools.ai, direction, request, seed=1 + attempt, redesign=redesign)
+        if verdict["finding"] == "ready":
+            return
+        direction = "Correct the lettering issue: " + str(verdict.get("fix", ""))
+        (stage / "campaign.json").replace(stage / f"lettering_review_{attempt}.json")
+    raise ValueError("레터링 검수를 통과하지 못해 원본을 유지했어요. 다른 분위기를 지정해 주세요.")
+
+
+EDITS = IMAGE_EDITS | TEXT_EDITS | {"text_lettering": regenerate_lettering}
 NO_GPU = {"image_tone", *TEXT_EDITS}  # 그래픽 카드 없이 도는 분기
 FAILED = "실패: "
 
@@ -107,7 +126,8 @@ def apply_plan(folder: Path, steps: list[dict], tools: Tools | None = None, requ
         layout = load_layout(stage)
         before = np.asarray(compose(layout | {"texts": []}, stage).convert("RGB"))
         for step in steps:
-            notes += EDITS[step["branch"]](stage, layout, step["arguments"], tools) or []
+            args = {"request": request} if step["branch"] == "text_lettering" else step["arguments"]
+            notes += EDITS[step["branch"]](stage, layout, args, tools) or []
         branches = [step["branch"] for step in steps]
         layers = {load_branches()[branch]["layer"] for branch in branches}
         # 시점 교체는 글자 레이어를 다시 그려야 합니다. 나머지 서비스 요청은 실제 합성본부터 봅니다.
@@ -125,13 +145,18 @@ def apply_plan(folder: Path, steps: list[dict], tools: Tools | None = None, requ
                 except ValueError:
                     raise no_room from None
                 notes += ["새 시점 사진에 제목 자리가 없어 사진을 조금 줄였어요.", *retext(stage, layout)]
-        if tools.review:
+        if tools.review and "text_lettering" not in branches:
             from .visual_review import verify_edit
 
             checks, changes = verify_edit(tools.ai, source, stage, layout, steps)
             notes.extend(changes)
             (stage / "review.json").write_text(json.dumps(checks, ensure_ascii=False, indent=2), encoding="utf-8")
-        compose(layout, stage).save(stage / "ad.png")
+        image = compose(layout, stage)
+        image.save(stage / "ad.png")
+        if "text_lettering" not in branches and (stage / "print.png").exists():
+            from ..campaign import export
+
+            export(image, stage)
         save_layout(layout, stage)
         stage.rename(folder / "edits" / new_id)
     history["versions"].append({"id": new_id, "parent": history["current"], "request": request, "steps": steps,

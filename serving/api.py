@@ -62,7 +62,7 @@ POSTS = ("product_photo", "usage_example")
 AD_DIR = Path(os.environ.get("API_AD_DIR", "/data/outputs/ads"))  # 레이어 광고 결과 폴더(layout.json, ad.png)
 EDIT_FAILED = "광고를 고치지 못했습니다. 이전 광고는 그대로입니다."
 EDIT_TIMEOUT = 1200  # 각도 분기는 광고 전체를 다시 만든다
-AD_CREATE_TIMEOUT = 2400  # 시안당 상한. 촬영·레터링 재시도와 재기획 포함
+AD_CREATE_TIMEOUT = 3600  # 시안당 상한. 촬영·레터링 재시도와 재기획 포함
 AD_FAILED = "광고를 만들지 못했습니다. 다시 시도해 주세요."
 AD_CANCELLED = "광고 만들기를 그만두었습니다."
 AD_STAGES = ("brief", "scene", "typeset", "review", "mobile", "compose")
@@ -258,7 +258,7 @@ def plan_edit(folder: Path, request: str) -> dict:
                 and any(word in part for word in ("세련", "고급", "깔끔", "귀엽", "부드럽", "힘 있게"))):
             question["question"] = "어떤 글꼴이나 배치로 바꿀까요?"
             question["choices"] = font_question(part)["choices"] + [
-                choice for choice in question["choices"] if choice["branch"] != "text_font"
+                choice for choice in question["choices"] if choice["branch"] not in ("text_font", "text_lettering")
             ]
     return result
 
@@ -268,12 +268,17 @@ def font_question(part: str) -> dict:
 
     choices = [{"branch": f"text_font:{key}", "label": tone["label"].split(".")[0]}
                for key, tone in load_settings()["type"]["tones"].items()]
-    return {"part": part, "question": "제목에 어떤 글꼴을 쓸까요?", "choices": choices}
+    choices.insert(0, {"branch": "text_lettering", "label": "제품에 맞춰 제목 새로 그리기"})
+    return {"part": part, "question": "제목을 새로 그리거나 글꼴을 고를 수 있어요.", "choices": choices}
 
 
 def answer_clarify(folder: Path, part: str, branch: str) -> dict:
     from models.generative_ai.ad_layers.post_edit.router import plan_parts
 
+    if branch == "text_lettering":
+        return {"steps": [{"part": part, "branch": branch, "label": "맞춤 레터링 생성", "layer": "text",
+                           "arguments": {}, "summary": "제품에 맞춰 제목을 새로 그리고 검수합니다."}],
+                "clarify": []}
     if branch.startswith("text_font:"):
         tone = branch.split(":", 1)[1]
         label = next(c["label"] for c in font_question(part)["choices"] if c["branch"] == branch)
@@ -382,6 +387,8 @@ def ad_create_process(ad_id: str) -> None:
     command = [*ad_command, str(photo), str(fields), str(AD_DIR / ad_id), *(["--idea", ad["idea"]] if ad["idea"] else [])]
     if ad["designs"] != 3:
         command.extend(["--count", str(ad["designs"])])
+    if ad["ratio"] != "1:1":
+        command.extend(["--ratio", ad["ratio"]])
     timeout = AD_CREATE_TIMEOUT * ad["designs"]
     logs = AD_DIR / ".logs"
     logs.mkdir(exist_ok=True)
@@ -584,7 +591,7 @@ def versions_view(ad_id: str) -> dict:
     if "first_candidate" in history:
         original["candidate"] = history["first_candidate"]
     return {"current": history["current"],
-            **{key: history[key] for key in ("requested", "generation_seconds") if key in history},
+            **{key: history[key] for key in ("requested", "generation_seconds", "ratio") if key in history},
             "versions": [{key: item[key] for key in ("id", "parent", "request", "notes", "created")}
                          | {"image_url": ad_url(ad_id, item["id"])}
                          | ({"candidate": item["candidate"]} if "candidate" in item else {})
@@ -1124,6 +1131,7 @@ def create_app() -> FastAPI:
         notes: str = Form(""),
         idea: str = Form(""),
         designs: int = Form(3, ge=1, le=3),
+        ratio: str = Form("1:1", pattern="^(1:1|4:5|9:16)$"),
     ):
         if ad_command is None:
             raise HTTPException(status_code=409, detail="지금 서버는 모델 없이 켜져 있어 광고를 만들 수 없습니다.")
@@ -1151,7 +1159,7 @@ def create_app() -> FastAPI:
         fields_path.write_text(json.dumps(fields, ensure_ascii=False), encoding="utf-8")
         with lock:
             ads[ad_id] = {"ad_id": ad_id, "status": "queued", "stage": None, "message": "", "fields": fields,
-                          "idea": idea, "designs": designs, "created": datetime.now().isoformat(timespec="seconds"), "cancel": False}
+                          "idea": idea, "designs": designs, "ratio": ratio, "created": datetime.now().isoformat(timespec="seconds"), "cancel": False}
             waiting.append(ad_id)
         work.put((ad_id, None, None))
         return {"ad_id": ad_id}
@@ -1303,7 +1311,9 @@ def create_app() -> FastAPI:
         known = {post_edit.ORIGINAL, *(item["id"] for item in post_edit.load_history(folder)["versions"])}
         if version not in known:
             raise HTTPException(status_code=404, detail="없는 버전입니다.")
-        return FileResponse(post_edit.version_folder(folder, version) / "ad.png", media_type="image/png")
+        saved = post_edit.version_folder(folder, version)
+        image = saved / "print.png"
+        return FileResponse(image if image.is_file() else saved / "ad.png", media_type="image/png")
 
     @app.get("/presets")
     def presets():

@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 
-from . import poster_ad
+from . import campaign, poster_ad
 from .generate import FAILED, die_with_parent, load_fields, validate_output
 from .layers import UserFacingError, compose, load_settings, save_layout
 from .post_edit.run import ORIGINAL, save_history, version_folder
@@ -49,6 +49,8 @@ class Progress:
             stage = "brief"
         elif step.startswith(("plate_", "poster_plate", "poster_ground", "poster_scene")):
             stage = "scene"
+        elif step == "poster_material":
+            stage = "typeset"
         elif "phone" in step:
             stage = "mobile"
         elif "letter" in step or "glyph" in step or step in ("poster_guide_boxes", "poster_tones"):
@@ -101,13 +103,13 @@ def editable_layout(folder, photo, fields, meta):
     return layout
 
 
-def run(photo_path, fields_path, output, idea="", count=3):
+def run(photo_path, fields_path, output, idea="", count=3, ratio="1:1"):
     from openai import OpenAIError
     from ..photo_retouch.interpret import Interpreter
 
-    settings = load_settings()
-    size = tuple(settings["canvas"][key] for key in ("width", "height"))
-    rule = settings["poster"] | {"concepts": count}
+    settings = campaign.configure(load_settings(), ratio, count)
+    size = campaign.SIZES[ratio]
+    rule = settings["poster"]
     fields = load_fields(fields_path)
     photo = ImageOps.exif_transpose(Image.open(photo_path)).convert("RGB")
     stage = output.parent / ".tmp" / f"{output.name}.staging"
@@ -120,6 +122,7 @@ def run(photo_path, fields_path, output, idea="", count=3):
     accepted = stage / "accepted"
     history = {"current": ORIGINAL, "versions": []}
     renderers = None
+    previous = []
     for index, concept in enumerate(concepts[:count], 1):
         ai.index = index
         ai.report("scene")
@@ -130,22 +133,47 @@ def run(photo_path, fields_path, output, idea="", count=3):
             if renderers is None:
                 renderers = poster_ad._load_renderers()
             model, mask = renderers
-            ok = poster_ad.make_poster(model, ai, photo, concept, texts, size, settings, folder, mask_model=mask)
-            if not ok or not poster_ad.is_poster_completed(folder):
+            approved = False
+            for revision in range(2):
+                ok = poster_ad.make_poster(model, ai, photo, concept, texts, size, settings, folder, mask_model=mask)
+                if not ok or not poster_ad.is_poster_completed(folder):
+                    break
+                meta = json.loads((folder / "poster.json").read_text(encoding="utf-8"))
+                last = meta["attempts"][-1]
+                phone = last.get("phone_reviews", [])
+                if not phone or phone[-1]["finding"] != "ready" or phone[-1]["file"] != last.get("candidate_file"):
+                    # 배색 정보가 없거나 비교 검수에서 원안이 채택돼도 최종 파일을 확인한다.
+                    with Image.open(folder / "ad.png") as image:
+                        mobile = poster_ad._review_phone(ai, image, rule)
+                    last.setdefault("phone_reviews", []).append({"file": "ad.png", **mobile})
+                    if mobile["finding"] != "ready":
+                        ai.report("mobile", finding="rejected")
+                        break
+                layout = editable_layout(folder, photo, fields, meta)
+                direction = concept["campaign"]
+                try:
+                    decision = campaign.finish(folder, layout, model, ai, direction, idea, previous,
+                                               seed=index * 10 + revision)
+                except ValueError as exc:
+                    decision = {"finding": "redesign", "fix": str(exc)}
+                ai.report("review", step="commercial_gate", attempt=revision+1,
+                          finding=decision["finding"], reason=str(decision.get("fix", ""))[:500])
+                if decision["finding"] == "ready":
+                    save_layout(layout, folder)
+                    validate_output(folder)
+                    previous.append(poster_ad.to_float(Image.open(folder / "ad.png").convert("RGB")))
+                    approved = True
+                    break
+                if revision:
+                    break
+                folder.rename(stage / f"redesign-{index}")
+                retry = {**rule, "concepts": 1, "directions": [direction]}
+                revised = {**brief, "message": brief.get("message", "") + " Redesign: " + str(decision.get("fix"))}
+                concept = poster_ad.plan_concepts(ai, photo, fields, revised, retry, diversity_seed=index+100,
+                                                  avoid_layout=concept["creative_axes"]["macro_layout"])[0]
+            if not approved:
                 ai.report("review", finding="rejected")
                 continue
-            meta = json.loads((folder / "poster.json").read_text(encoding="utf-8"))
-            last = meta["attempts"][-1]
-            phone = last.get("phone_reviews", [])
-            if not phone or phone[-1]["finding"] != "ready" or phone[-1]["file"] != last.get("candidate_file"):
-                # 배색 정보가 없거나 비교 검수에서 원안이 채택돼도 최종 파일을 확인한다.
-                with Image.open(folder / "ad.png") as image:
-                    mobile = poster_ad._review_phone(ai, image, rule)
-                last.setdefault("phone_reviews", []).append({"file": "ad.png", **mobile})
-                if mobile["finding"] != "ready":
-                    ai.report("mobile", finding="rejected")
-                    continue
-            layout = editable_layout(folder, photo, fields, meta)
         except (ValueError, OSError, OpenAIError):
             traceback.print_exc()
             ai.report("review", finding="failed")
@@ -164,6 +192,7 @@ def run(photo_path, fields_path, output, idea="", count=3):
     if not accepted.exists():
         raise UserFacingError("검수를 통과한 시안이 없습니다. 사진이나 강조할 특징을 바꿔 다시 시도해 주세요.")
     ai.report("compose")
+    history["ratio"] = ratio
     history["requested"] = count
     history["generation_seconds"] = round(time.monotonic() - ai.started)
     save_history(accepted, history)
@@ -177,11 +206,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     for arg in ("photo", "fields", "output"):
         parser.add_argument(arg, type=Path)
+    parser.add_argument("--ratio", choices=campaign.SIZES, default="1:1")
     parser.add_argument("--idea", default="")
     parser.add_argument("--count", type=int, choices=(1, 2, 3), default=3)
     args = parser.parse_args()
     try:
-        run(args.photo, args.fields, args.output, args.idea, args.count)
+        run(args.photo, args.fields, args.output, args.idea, args.count, args.ratio)
     except UserFacingError as error:
         print(FAILED + str(error), flush=True)
         sys.exit(2)

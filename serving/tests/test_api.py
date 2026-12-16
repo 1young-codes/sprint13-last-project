@@ -1146,7 +1146,10 @@ def test_style_request_still_offers_fonts_when_retrieval_only_found_size(tmp_pat
     question = {"part": text, "question": "크기를 바꿀까요?", "choices": [{"branch": "text_size", "label": "크기"}]}
     monkeypatch.setattr(router, "plan", lambda *args: {"steps": [], "clarify": [question]})
     plan = api.plan_edit(tmp_path, text)
-    assert "text_font:elegant" in [c["branch"] for c in plan["clarify"][0]["choices"]]
+    choices = [c["branch"] for c in plan["clarify"][0]["choices"]]
+    assert "text_font:elegant" in choices and choices.count("text_lettering") == 1
+    reply = api.answer_clarify(tmp_path, text, "text_lettering")
+    assert reply["steps"][0]["branch"] == "text_lettering" and not reply["clarify"]
 
 
 def test_font_followup_keeps_pending_question_and_completed_steps(client, ad, monkeypatch):
@@ -1246,7 +1249,8 @@ if name == "고장":
 Image.open(photo).save(staging / "input.png")
 Image.new("RGB", (40, 50)).save(staging / "ad.png")
 count = int(sys.argv[sys.argv.index("--count") + 1]) if "--count" in sys.argv else 3
-layout = {"fields": fields, "created": "2026-12-09T15:00:00", "idea": idea, "count": count}
+layout = {"fields": fields, "created": "2026-12-09T15:00:00", "idea": idea, "count": count,
+          "ratio": sys.argv[sys.argv.index("--ratio") + 1] if "--ratio" in sys.argv else "1:1"}
 (staging / "layout.json").write_text(json.dumps(layout, ensure_ascii=False), encoding="utf-8")
 print(json.dumps({"stage": "compose"}), flush=True)
 staging.rename(output)
@@ -1292,6 +1296,20 @@ def test_ad_design_count(client, ad_dir, count):
 @pytest.mark.parametrize("count", [0, 4])
 def test_invalid_design_count_never_enqueues(client, ad_dir, count):
     assert post_ad(client, designs=count).status_code == 422
+
+
+@pytest.mark.parametrize("ratio", ["1:1", "4:5", "9:16"])
+def test_poster_ratio(client, ad_dir, ratio):
+    ad_id = post_ad(client, designs=1, ratio=ratio).json()["ad_id"]
+    assert wait_ad(client, ad_id)["status"] == "ready"
+    folder = ad_dir / ad_id
+    assert json.loads((folder / "layout.json").read_text(encoding="utf-8"))["ratio"] == ratio
+    Image.new("RGB", (80, 100)).save(folder / "print.png")
+    assert client.get(f"/ads/{ad_id}/versions/original/ad.png").content == (folder / "print.png").read_bytes()
+
+
+def test_invalid_ratio_rejected(client, ad_dir):
+    assert post_ad(client, ratio="16:9").status_code == 422
 
 
 def test_designs_do_not_count_as_edits_in_list(client, ad):
