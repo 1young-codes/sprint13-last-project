@@ -848,6 +848,7 @@ def create_app() -> FastAPI:
         price_krw: str = Form(""),
         usage_example: str = Form(""),
         notes: str = Form(""),
+        tone: str = Form(""),
         angles: list[str] = Form([]),
         usage_selections: list[str] | None = Form(None),
         usage_note: str | None = Form(None),
@@ -876,6 +877,8 @@ def create_app() -> FastAPI:
         price = price_krw.strip()
         if not price.isdecimal() or int(price) <= 0:
             bad("가격은 0보다 큰 숫자로 입력해 주세요.")
+        if len(tone.strip()) > MAX_STORE_TEXT:
+            bad(f"게시글 말투는 {MAX_STORE_TEXT}자까지 입력해 주세요.")
         unknown = [a for a in angles if a not in PRESET_IDS]
         if unknown:
             bad(f"없는 각도입니다: {', '.join(unknown)}")
@@ -887,6 +890,8 @@ def create_app() -> FastAPI:
         image.save(folder / "input.png")
         fields = {"product_name": product_name.strip(), "unit": unit.strip(), "price_krw": int(price),
                   "usage_example": usage_example.strip(), "notes": notes.strip()}
+        if tone.strip():
+            fields["tone"] = tone.strip()
         if use_usage_details:
             fields.update(usage_selections=selections, usage_note=usage_memo)
         with lock:

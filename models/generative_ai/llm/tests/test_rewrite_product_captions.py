@@ -19,6 +19,19 @@ class RewriteProductCaptionsTest(unittest.TestCase):
     def set_response(self, **captions):
         self.create.return_value.output_text = json.dumps(captions, ensure_ascii=False)
 
+    def test_tone_reaches_both_requests_and_revision_is_separate(self):
+        text = "오늘 저녁은 도미로 어떠세요? 🐟\n\n당일 조업한 제철 도미를 소개해요!"
+        self.set_response(product_caption=text + "\n1kg당 25,000원", usage_caption="도미찜을 준비해 보세요!")
+        initial = generate_product_captions(*self.product, tone=" 밝고 활기차게 ")
+        self.assertEqual(initial["product_caption"], text + "\n1kg당 25,000원")
+        self.assertEqual(json.loads(self.create.call_args.kwargs["input"])["tone"], "밝고 활기차게")
+        rewrite_product_captions(*self.product, target="both", tone="밝고 활기차게",
+                                 revision_request="차분하고 신뢰감 있게", current_captions=initial)
+        sent = json.loads(self.create.call_args.kwargs["input"])
+        self.assertEqual(sent["tone"], "밝고 활기차게")
+        self.assertEqual(sent["revision_request"], "차분하고 신뢰감 있게")
+        self.assertEqual(sent["current_captions"]["product_caption"], text)
+
     def test_rewrites_only_product_without_revision(self):
         self.set_response(product_caption="당일 조업한 제철 도미입니다.")
         result = rewrite_product_captions(*self.product, target="product_photo")

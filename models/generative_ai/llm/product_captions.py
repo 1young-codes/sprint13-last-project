@@ -30,14 +30,18 @@ def generate_product_captions(
     *,
     usage_selections: list[str] | None = None,
     usage_note: str | None = None,
+    tone: str = "",
 ) -> dict[str, str]:
     """판매자가 입력한 상품 정보로 한국어 상품 소개와 활용 원고를 생성합니다."""
-    data = _product_data(product_name, unit, price_krw, usage_example, notes, usage_selections, usage_note)
+    data = _product_data(product_name, unit, price_krw, usage_example, notes, usage_selections, usage_note, tone)
     captions = _request_captions(data, PROMPT_PATH.read_text(encoding="utf-8"), CAPTION_PROPERTIES)
     if "usage_selections" in data:
         _validate_usage_selections(data["usage_selections"], captions["usage_caption"])
     price_line = _format_price_line(unit.strip(), price_krw)
-    captions["product_caption"] = _append_price(captions["product_caption"], price_line)
+    body = _strip_trailing_price(captions["product_caption"], price_line)
+    if not body.strip():
+        raise ValueError("product_caption에 비어 있지 않은 문구가 필요합니다.")
+    captions["product_caption"] = _append_price(body, price_line)
     return captions
 
 
@@ -53,6 +57,7 @@ def rewrite_product_captions(
     current_captions: dict[str, str] | None = None,
     usage_selections: list[str] | None = None,
     usage_note: str | None = None,
+    tone: str = "",
 ) -> dict[str, str]:
     """선택한 게시글의 문구만 다시 씁니다.
 
@@ -71,7 +76,7 @@ def rewrite_product_captions(
     ):
         raise ValueError("current_captions에는 기존 원고를 문자열로 넣어야 합니다.")
 
-    data = _product_data(product_name, unit, price_krw, usage_example, notes, usage_selections, usage_note)
+    data = _product_data(product_name, unit, price_krw, usage_example, notes, usage_selections, usage_note, tone)
     price_line = _format_price_line(unit.strip(), price_krw)
     drafts = {key: value.strip() for key, value in (current_captions or {}).items() if value.strip()}
     if "product_caption" in drafts:
@@ -124,6 +129,7 @@ def _product_data(
     notes: str,
     usage_selections: list[str] | None,
     usage_note: str | None,
+    tone: str,
 ) -> dict:
     for field, value in (
         ("product_name", product_name),
@@ -144,6 +150,10 @@ def _product_data(
         "usage_example": usage_example.strip(),
         "notes": notes.strip(),
     }
+    if not isinstance(tone, str):
+        raise ValueError("tone은 문자열이어야 합니다.")
+    if tone.strip():
+        data["tone"] = tone.strip()
     if usage_selections is not None or usage_note is not None:
         if usage_selections is not None and (
             not isinstance(usage_selections, list)

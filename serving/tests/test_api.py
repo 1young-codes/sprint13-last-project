@@ -787,7 +787,7 @@ def test_job_passes_the_same_usage_to_images_and_captions(
     payload = {key: value for key, value in FIELDS.items() if key != "usage_example"}
     if sent_usage is not None:
         payload["usage_example"] = sent_usage
-    response = post(client, {**payload, **extra})
+    response = post(client, {**payload, **extra, "tone": " 밝게 "})
     assert response.status_code == 202
     job_id = response.json()["job_id"]
     initial = wait_done(client, job_id)
@@ -810,7 +810,12 @@ def test_job_passes_the_same_usage_to_images_and_captions(
     expected = {"usage_example": combined, **details}
     assert len(generated) == len(rewritten) == 1
     for fields in (generated[0], rewritten[0]):
+        assert fields["tone"] == "밝게"
         assert {k: v for k, v in fields.items() if k.startswith("usage_")} == expected
+
+
+def test_job_rejects_overlong_tone(client):
+    assert post(client, {**FIELDS, "tone": "가" * 151}).status_code == 422
 
 
 def test_empty_explicit_usage_does_not_fall_back_to_conflicting_legacy_value(client):
