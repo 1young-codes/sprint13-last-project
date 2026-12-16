@@ -1237,7 +1237,20 @@ print("Loading pipeline components...", flush=True)  # 라이브러리가 섞어
 print(json.dumps({"stage": "brief"}), flush=True)
 print(json.dumps({"stage": "nope"}), flush=True)
 staging = Path(output).parent / ".tmp" / (Path(output).name + ".staging")
-staging.mkdir()
+if "--draft" in sys.argv:
+    draft = Path(sys.argv[sys.argv.index("--draft")+1])
+    state = json.loads((draft/"state.json").read_text(encoding="utf-8"))
+    if state["phase"] != "poster":
+        if state["phase"] == "slogan":
+            result = {"slogans":["참도미 한 점","입안 가득"]}
+        else:
+            if state["style"] == "실패":
+                sys.exit(1)
+            Image.open(photo).save(draft/"master.png")
+            result = {"headline":state["headline"],"info":{"master":"master.png"}}
+        (draft/f"{state['revision']}.json").write_text(json.dumps(result), encoding="utf-8")
+        sys.exit(0)
+staging.mkdir(parents=True)
 name = fields["product_name"]
 if name == "느림":
     time.sleep(30)
@@ -1529,3 +1542,40 @@ def test_logo_bad_input_is_422(client, logo_dir, fields, detail):
 def test_logo_without_models_is_409(client, logo_dir, monkeypatch):
     monkeypatch.setattr(api, "logo_command", None)
     assert client.post("/logos", data=LOGO_FIELDS).status_code == 409
+
+
+def test_guided_ad_two_approvals_resume_retry_and_cancel(client, ad_dir):
+    def create():
+        res = client.post("/ads/guided", data=AD_FIELDS, files={"photo": ("p.png", png(), "image/png")})
+        return res.json()["ad_id"]
+
+    ad = create()
+    url = f"/ads/{ad}"
+
+    def submit(action, revision, **data):
+        return client.post(url + "/advance", json=dict(action=action, revision=revision, **data))
+
+    first = wait_ad(client, ad, ("awaiting",))
+    assert first["phase"] == "slogan" and first["slogans"][0] == "참도미 한 점"
+    assert not (ad_dir/ad).exists() and ad not in api.waiting
+    api.ads.pop(ad)
+    assert client.get(url).json()["slogans"] == first["slogans"]
+    assert submit("poster", 1, selected=1).status_code == 422
+    assert submit("lettering", 1, headline=" ").status_code == 422
+    assert submit("lettering", 1, headline="내가 쓴 제목").status_code == 202
+    assert submit("lettering", 1, headline="또").status_code == 409
+    second = wait_ad(client, ad, ("awaiting",))
+    assert second["proofs"] == [2] and second["headline"] == "내가 쓴 제목"
+    assert client.get(url + "/proofs/2").status_code == 200
+    assert not (ad_dir/ad).exists()
+    assert submit("lettering", 2, headline="새 문구", style="실패").status_code == 202
+    retry = wait_ad(client, ad, ("awaiting",))
+    assert retry["message"] and retry["proofs"] == [2] and retry["headline"] == second["headline"]
+    assert submit("poster", 3, selected=3).status_code == 422
+    assert submit("poster", 3, selected=2).status_code == 202
+    assert wait_ad(client, ad)["status"] == "ready"
+    assert not api.draft_dir(ad).exists()
+    other = create()
+    wait_ad(client, other, ("awaiting",))
+    assert client.post(f"/ads/{other}/cancel").json()["status"] == "cancelled"
+    assert not api.draft_dir(other).exists()

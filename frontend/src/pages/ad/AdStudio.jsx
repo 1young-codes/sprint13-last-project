@@ -17,6 +17,7 @@ import { formatElapsed } from '../../postForm.js'
 import { useAdStudio } from '../../hooks/useAdStudio.js'
 import AdList from './AdList.jsx'
 import AdForm from './AdForm.jsx'
+import AdApproval from './AdApproval.jsx'
 
 // 광고 탭 (#74 광고 후수정, 계약 문서 #80). 목록 → 만들기 칸 → 광고 하나(만드는 중 → 버전·내려받기·말로 고치기).
 // 동작은 hooks/useAdStudio.js가 맡고, 이 파일들은 모양만 맡는다. 컴퓨터는 왼쪽 광고·오른쪽 고치기, 휴대폰은 위아래로 놓인다.
@@ -34,12 +35,17 @@ export default function AdStudio() {
   const studio = useAdStudio()
   if (studio.view === 'list') return <AdList studio={studio} />
   if (studio.view === 'form') return <AdForm studio={studio} />
+  const { ad } = studio
+  if (ad?.status === 'awaiting' || (isCreating(ad?.status) && ['slogan', 'lettering'].includes(ad.phase))) {
+    return <AdApproval key={ad.ad_id + ':' + ad.revision} studio={studio}
+      elapsed={<Elapsed since={studio.createStartedAt} />} />
+  }
   return <AdWork studio={studio} />
 }
 
 // 광고 하나
 const posterStages = [
-  ['brief', '광고 문구와 구도 기획'],
+  ['brief', '확정한 글자에 맞춰 구도 기획'],
   ['scene', '상품 사진과 배경 생성'],
   ['typeset', '제목과 가격 배치'],
   ['review', '완성본 검수와 보정'],
@@ -75,6 +81,7 @@ function AdWork({ studio }) {
       </div>
       {USE_SAMPLE && <p className="hint">지금은 서버 없이 예시 광고를 보여줍니다.</p>}
 
+      {ad?.phase === 'poster' && creating && <p className="hint">3 / 3 · 포스터 제작 · 확정한 슬로건 “{ad.headline}”</p>}
       <div className="ad-layout">
         <div className="ad-left">
           <div className="card ad-picture">

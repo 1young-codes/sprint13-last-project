@@ -5,7 +5,7 @@ import * as sample from './sampleAdServer.js'
 // 주소와 값은 docs/ad-post-edit-integration-contract.md(#80) 3-2장을 따른다. VITE_API_URL이 비면 sampleAdServer.js를 쓴다.
 //
 // 흐름:
-// 1. 광고 만들기: POST /ads (202, ad_id) → GET /ads/{ad_id}를 2초마다 → ready | failed | cancelled. 중간에 그만두기 /cancel
+// 1. 광고 만들기: POST /ads/guided (202, ad_id) → GET /ads/{ad_id}를 2초마다 → awaiting → /advance → ready | failed | cancelled. 중간에 그만두기 /cancel
 // 2. 고치기: POST .../edit (해석) → 되물으면 .../answer → .../apply (202) → GET .../edit/{plan_id}를 2초마다 → done | failed
 // 3. 버전: GET .../versions, POST .../revert (지우지 않고 current만 옮긴다)
 //
@@ -67,11 +67,15 @@ export async function createAd({ photo, form }) {
   const data = new FormData()
   data.append('photo', photo)
   for (const [key, value] of Object.entries(fields)) data.append(key, value)
-  const result = await call(adUrl(), '광고를 만들지 못했습니다. 다시 시도해 주세요.', { method: 'POST', body: data })
+  const result = await call(adUrl('', '/guided'), '광고를 만들지 못했습니다. 다시 시도해 주세요.', { method: 'POST', body: data })
   return result.ok ? { ok: true, adId: result.body?.ad_id } : result
 }
 
 // 광고 하나의 상태: { status, stage, queue_position, message, current, image_url, fields, created, editing_plan_id }
+export const proofUrl = (id, number) => adUrl(id, `/proofs/${number}`)
+export const advanceAd = (id, data) => (USE_SAMPLE ? sample.advanceAd(id, data)
+  : call(adUrl(id, '/advance'), '선택한 단계로 넘어가지 못했어요.', postJson(data)))
+
 export const getAd = (adId) => (USE_SAMPLE ? sample.getAd(adId) : call(adUrl(adId), '광고 상태를 받지 못했습니다.'))
 
 // 만드는 중인 광고를 그만둔다. 이미 끝났으면 409인데, 화면은 무시하고 최신 상태를 보여 주면 된다

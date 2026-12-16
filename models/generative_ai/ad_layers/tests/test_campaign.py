@@ -235,3 +235,25 @@ def test_price_edit_does_not_replace_generated_title(tmp_path):
     layout = dict(texts=[dict(role="headline", file="plain.png"), dict(role="price", text="5000원")])
     keep_lettering(tmp_path, layout, title, [dict(branch="text_rewrite", arguments=dict(role="price"))])
     assert layout["texts"] == [title, dict(role="price", text="5000원")]
+
+
+def test_owner_approved_title_never_redrawn_even_on_rejection(tmp_path, monkeypatch):
+    from models.generative_ai.ad_layers import poster_ad
+
+    Image.new("RGB", (240, 300), "white").save(tmp_path / "input.png")
+    Image.new("RGBA", (120, 50), "orange").save(tmp_path / "tile.png")
+    data = (tmp_path / "tile.png").read_bytes()
+    layout = dict(background=dict(file="input.png"), texts=[
+        dict(role=role, file="tile.png", text="떡", x=0, y=j*60, w=120, h=50)
+        for j, role in enumerate(("headline", "product_name", "price"))])
+    protected = dict(locked=True, text="떡", info={"master": "approved.png"}, art={"material": "orange"},
+                     files={"approved.png": data})
+    monkeypatch.setattr(poster_ad, "_review_phone", lambda *a: {"finding": "ready"})
+    monkeypatch.setattr(campaign, "critique", lambda *a: {"finding": "redesign", "target": "lettering"})
+    monkeypatch.setattr(campaign, "letter", lambda *a, **k: pytest.fail("approved artwork was redrawn"))
+    result = campaign.finish(tmp_path, layout, None, None, "test", protected=protected)
+    assert result["finding"] == "redesign"
+    assert protected["locked"] and (tmp_path / "approved.png").read_bytes() == data
+    protected["text"] = "바뀐 문구"
+    with pytest.raises(ValueError, match="슬로건"):
+        campaign.finish(tmp_path, layout, None, None, "test", protected=protected)

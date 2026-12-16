@@ -107,3 +107,34 @@ def test_no_unapproved_fallback(poster, monkeypatch):
     with pytest.raises(service.UserFacingError):
         service.run(*poster, count=1)
     assert not poster[-1].exists()
+
+
+def test_guided_poster_uses_chosen_master_without_redrawing(poster, tmp_path, monkeypatch):
+    import numpy as np
+
+    draft = tmp_path / "draft"
+    draft.mkdir()
+    state = dict(phase="slogan", revision=1, idea="")
+    (draft / "state.json").write_text(json.dumps(state), encoding="utf8")
+    service.run(*poster, draft=draft)
+    assert json.loads((draft / "1.json").read_text(encoding="utf8"))["slogans"] == ["길쭉한 떡"]
+    assert not poster[-1].exists()
+    state.update(phase="poster", headline="내 제목", style="유광", proofs=[2], selected=2)
+    (draft / "state.json").write_text(json.dumps(state), encoding="utf8")
+    info = dict(master="master.png", raw="raw.png")
+    for name in info.values():
+        Image.new("RGBA", (300, 120), "orange").save(draft / name)
+    proof = dict(headline="내 제목", info=info, art=dict(material="gloss"))
+    (draft / "2.json").write_text(json.dumps(proof), encoding="utf8")
+    monkeypatch.setattr(service.poster_ad, "make_plate", lambda *a, **k: (
+        Image.new("RGB", a[4], "white"), [dict(lettering=[], review=dict(finding="ready"))]))
+    monkeypatch.setattr(service.poster_ad, "_compute_subject_mask", lambda model, im: np.ones((im.height, im.width), bool))
+    monkeypatch.setattr(service.poster_ad, "make_poster", lambda *a, **k: pytest.fail("title redraw"))
+    monkeypatch.setattr(service.poster_ad, "plan_poster_copy", lambda *a: pytest.fail("copy rewrite"))
+    def check(folder, layout, *args, protected, **kwargs):
+        assert protected["locked"] and protected["files"]["master.png"] == (draft / "master.png").read_bytes()
+        assert layout["texts"][0]["text"] == "내 제목"
+        return {"finding": "ready"}
+    monkeypatch.setattr(service.campaign, "finish", check)
+    service.run(*poster, count=2, draft=draft)
+    assert len(load_history(poster[-1])["versions"]) == 1

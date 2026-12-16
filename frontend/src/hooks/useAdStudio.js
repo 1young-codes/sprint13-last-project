@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   CONNECTION_MESSAGE,
+  advanceAd,
   answerAdEdit,
   applyAdEdit,
   cancelAd,
@@ -161,7 +162,7 @@ export function useAdStudio() {
 
   function showList() {
     // 만드는 중인 광고는 목록에 안 나오므로 번호를 남겨 두고, 그 밖에는 지운다 (다음에 열 때 목록부터)
-    if (isCreating(ad?.status)) setPendingAdId(adId)
+    if (isCreating(ad?.status) || ad?.status === 'awaiting') setPendingAdId(adId)
     else saveLastAdId(null)
     setListNotice('')
     openId.current = null
@@ -221,16 +222,37 @@ export function useAdStudio() {
     resetEdit()
     openId.current = result.adId
     setAdId(result.adId)
-    setAd({ ad_id: result.adId, status: 'queued', stage: null, queue_position: null, message: '', progress: { total: form.designs }, image_url: null, fields: { product_name: form.productName.trim() } })
+    setAd({ ad_id: result.adId, phase: 'slogan', status: 'queued', stage: null, queue_position: null, message: '', progress: { total: form.designs }, image_url: null, fields: { product_name: form.productName.trim() } })
     setCreateStartedAt(startedAt(`ad:${result.adId}`, { fresh: true }))
     setVersions(null)
     setView('studio')
   }
 
+  async function advance(action, data = {}) {
+    if (ad?.status !== 'awaiting' || submitting) return
+    setError('')
+    setSubmitting(true)
+    const result = await advanceAd(adId, { revision: ad.revision, action, ...data })
+    setSubmitting(false)
+    if (openId.current !== adId) return
+    if (!result.ok) {
+      if (result.status === 409) await openAd(adId)
+      else setError(result.message)
+      return
+    }
+    setCreateStartedAt(startedAt(`ad:${adId}`, { fresh: true }))
+    setAd({ ...ad, phase: action, status: 'queued', stage: null, message: '', progress: null })
+  }
+
   // 만드는 중 그만두기. 서버가 아직 정리 중이어도 기다리지 않고 입력 칸으로 돌아간다 (계약 3-2)
   async function cancelCreate() {
-    if (!adId || !isCreating(ad?.status)) return
-    await cancelAd(adId) // 이미 끝났다는 409는 무시한다
+    if (!adId || submitting || (!isCreating(ad?.status) && ad?.status !== 'awaiting')) return
+    const result = await cancelAd(adId)
+    if (!result.ok) {
+      if (result.status === 409) await openAd(adId)
+      else setError(result.message)
+      return
+    }
     backToForm()
   }
 
@@ -410,6 +432,7 @@ export function useAdStudio() {
     submitting,
     formError,
     startCreate,
+    advance,
     adId,
     ad,
     createStartedAt,

@@ -461,6 +461,9 @@ def finish(folder, layout, model, ai, direction, request="", previous=(), seed=1
             protected.update(text=line["text"], info=info, art=art,
                              files={info[k]: (folder / info[k]).read_bytes() for k in ("raw", "master")})
 
+    locked = bool(protected and protected.get("locked"))
+    if locked and protected["text"] != line["text"]:
+        raise ValueError("승인한 슬로건과 일치하지 않습니다.")
     if protected and protected["text"] == line["text"]:
         info = protected["info"]
         for name, content in protected["files"].items():
@@ -493,6 +496,7 @@ def finish(folder, layout, model, ai, direction, request="", previous=(), seed=1
     set_title(folder, line, master, info)
     layout["title_material"] = record["art"]["material"]
     record["title"] = info
+    record["approved"] = locked
     # 글자를 바꾸는 후수정은 원래 배치를 우선한다. 신규 기획은 실제 제목을 보고 지면을 설계한다.
     if redesign and original is None and layout.get("artwork"):
         record["design"] = recompose(ai, folder, layout, compose(layout, folder),
@@ -517,7 +521,7 @@ def finish(folder, layout, model, ai, direction, request="", previous=(), seed=1
         if verdict.get("target") == "photo" or verdict.get("product_preserved") is False:
             break
         if verdict.get("target") == "lettering":
-            if "previous_title" in record:
+            if locked or "previous_title" in record:
                 break
             revised = {}
             material = layout["title_material"] + ". " + str(verdict.get("fix") or "")
@@ -533,7 +537,7 @@ def finish(folder, layout, model, ai, direction, request="", previous=(), seed=1
             remember(revised, record["art"])
             continue
         entry["composition"] = recompose(ai, folder, layout, image, verdict, direction + " " + request)
-    if verdict.get("target") == "lettering" and protected is not None and verdict["finding"] != "ready":
+    if not locked and verdict.get("target") == "lettering" and protected is not None and verdict["finding"] != "ready":
         protected.clear()
     record["review"] = verdict
     (folder / "campaign.json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")

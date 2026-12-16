@@ -107,7 +107,79 @@ def editable_layout(folder, photo, fields, meta):
     return layout
 
 
-def run(photo_path, fields_path, output, idea="", count=3, ratio="1:1"):
+def prepare_step(draft, state, photo, fields, ai, rule):
+    """승인 대기 중에는 생성 프로세스를 남기지 않는다."""
+    phase, revision = state["phase"], state["revision"]
+    if phase == "slogan":
+        brief = poster_ad.plan_poster_copy(ai, photo, fields, state["idea"], rule)
+        options = [brief["headline"], *brief.get("copy_choice", {}).get("options", [])]
+        result = {"slogans": list(dict.fromkeys(options))[:5]}
+    else:
+        from ..fast_image_generation.qwen_image_model import QwenImageModel
+
+        text = state["headline"]
+        direction = campaign.DIRECTIONS[(revision-2) % len(campaign.DIRECTIONS)]
+        request = state["idea"] + " " + state["style"]
+        art = campaign.design(ai, photo, [text], direction, request)
+        guide, _ = poster_ad.render_guide_layer(Image.new("RGB", (1024, 512), "white"), [
+            dict(role="headline", box=[.04, .05, .96, .95], text=text, align="center",
+                 font="black_han_sans", angle=0, color="#111111")])
+        if not guide.getbbox():
+            raise ValueError("제목을 배치할 수 없어요. 문구를 줄여 주세요.")
+        guide = guide.crop(guide.getbbox())
+        model = QwenImageModel()
+        model.use_lora(None, 0)
+        info = {}
+        ai.index = 1
+        ai.report("typeset", step="poster_material")
+        campaign.letter(model, guide, text, art["material"], revision, folder=draft, info=info,
+                        ai=ai, request=request)
+        result = {"headline": text, "info": info, "art": art, "style": state["style"]}
+    (draft / f"{revision}.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+
+
+def approved_title(draft, state):
+    selected = state["selected"]
+    result = json.loads((draft / f"{selected}.json").read_text(encoding="utf-8"))
+    text = result["headline"]
+    if selected not in state["proofs"] or text != state["headline"]:
+        raise UserFacingError("승인한 제목과 시안이 일치하지 않습니다.")
+    info = result["info"]
+    return dict(locked=True, text=text, art=result["art"], info=info, style=result.get("style", ""),
+                files={info[k]: (draft / info[k]).read_bytes() for k in ("raw", "master")})
+
+
+def approved_scene(model, mask, ai, photo, concept, texts, size, settings, folder, title):
+    """승인한 글자를 위한 사진만 만든다. 기존 자동 생성용 제목 재작업은 생략한다."""
+    folder.mkdir(parents=True)
+    plate, attempts = poster_ad.make_plate(model, ai, photo, concept, size, settings, texts, folder=folder)
+    last = attempts[-1]
+    if last.get("lettering") != [] or last.get("review", {}).get("finding") != "ready":
+        return None, last.get("review", {}).get("fix") or "Reframe the complete product and keep clear copy space."
+    subject = poster_ad._compute_subject_mask(mask, plate)
+    if subject is None or not subject.any():
+        return None, "Keep the product silhouette distinct."
+    Image.fromarray(subject).convert("L").save(folder / "subject_mask.png")
+    plate.save(folder / "plate.png")
+    ai.report("typeset")
+    # 이 자리표는 제목을 기준으로 전체 구도를 잡기 위한 초안이다.
+    image = plate.convert("RGBA")
+    for role, text, box in zip(("headline", "product_name", "price"), texts,
+                               ([.07,.06,.93,.29], [.09,.31,.44,.39], [.46,.31,.91,.39]), strict=True):
+        if role == "headline":
+            tile = campaign.fit_title(title, (round(size[0]*.86), round(size[1]*.23)))
+            layer = Image.new("RGBA", size)
+            layer.alpha_composite(tile, ((size[0]-tile.width)//2, round(size[1]*.06)))
+        else:
+            layer, _ = poster_ad.render_guide_layer(plate, [dict(role="product" if role == "product_name" else role,
+                text=text, box=box, align="center", font="pretendard_bold", angle=0, color="#26160E")])
+        layer.save(folder / f"layer_{role}.png")
+        image.alpha_composite(layer)
+    image.convert("RGB").save(folder / "ad.png")
+    return dict(concept=concept, texts=texts, plate_attempts=attempts, product_verified=True), None
+
+
+def run(photo_path, fields_path, output, idea="", count=3, ratio="1:1", draft=None):
     from openai import OpenAIError
     from ..photo_retouch.interpret import Interpreter
 
@@ -118,10 +190,24 @@ def run(photo_path, fields_path, output, idea="", count=3, ratio="1:1"):
     fields = load_fields(fields_path)
     photo = ImageOps.exif_transpose(Image.open(photo_path)).convert("RGB")
     stage = output.parent / ".tmp" / f"{output.name}.staging"
-    stage.mkdir(parents=True)
     ai = Progress(Interpreter(), count)
     ai.report("brief")
-    brief = poster_ad.plan_poster_copy(ai, photo, fields, idea, rule)
+    locked_title = None
+    if draft:
+        state = json.loads((draft / "state.json").read_text(encoding="utf-8"))
+        if state["phase"] != "poster":
+            try:
+                return prepare_step(draft, state, photo, fields, ai, rule)
+            except ValueError as error:
+                raise UserFacingError("시안을 확인하지 못했어요. 같은 단계에서 다시 시도해 주세요.") from error
+        locked_title = approved_title(draft, state)
+        with Image.open(draft / locked_title["info"]["master"]) as source:
+            title = source.convert("RGBA")
+        rule["approved_title"] = campaign.on_white(title)
+        brief = dict(headline=locked_title["text"], message=idea + " " + locked_title["style"] + " " + locked_title["art"]["material"])
+    else:
+        brief = poster_ad.plan_poster_copy(ai, photo, fields, idea, rule)
+    stage.mkdir(parents=True)
     texts = poster_ad.poster_texts(fields, brief["headline"])
     concepts = poster_ad.plan_concepts(ai, photo, fields, brief, rule)
     accepted = stage / "accepted"
@@ -139,29 +225,35 @@ def run(photo_path, fields_path, output, idea="", count=3, ratio="1:1"):
                 renderers = poster_ad._load_renderers()
             model, mask = renderers
             approved = False
-            protected = {}
+            protected = locked_title or {}
             for revision in range(2):
-                ok = poster_ad.make_poster(model, ai, photo, concept, texts, size, settings, folder, mask_model=mask)
-                if not ok or not poster_ad.is_poster_completed(folder):
-                    break
-                meta = json.loads((folder / "poster.json").read_text(encoding="utf-8"))
-                last = meta["attempts"][-1]
-                phone = last.get("phone_reviews", [])
-                if not phone or phone[-1]["finding"] != "ready" or phone[-1]["file"] != last.get("candidate_file"):
-                    # 배색 정보가 없거나 비교 검수에서 원안이 채택돼도 최종 파일을 확인한다.
-                    with Image.open(folder / "ad.png") as image:
-                        mobile = poster_ad._review_phone(ai, image, rule)
-                    last.setdefault("phone_reviews", []).append({"file": "ad.png", **mobile})
-                    if mobile["finding"] != "ready":
-                        ai.report("mobile", finding="rejected")
+                if locked_title:
+                    meta, issue = approved_scene(model, mask, ai, photo, concept, texts, size, settings, folder, title)
+                else:
+                    ok = poster_ad.make_poster(model, ai, photo, concept, texts, size, settings, folder, mask_model=mask)
+                    if not ok or not poster_ad.is_poster_completed(folder):
                         break
-                layout = editable_layout(folder, photo, fields, meta)
+                    meta = json.loads((folder / "poster.json").read_text(encoding="utf-8"))
+                    last = meta["attempts"][-1]
+                    phone = last.get("phone_reviews", [])
+                    if not phone or phone[-1]["finding"] != "ready" or phone[-1]["file"] != last.get("candidate_file"):
+                        # 배색 정보가 없거나 비교 검수에서 원안이 채택돼도 최종 파일을 확인한다.
+                        with Image.open(folder / "ad.png") as image:
+                            mobile = poster_ad._review_phone(ai, image, rule)
+                        last.setdefault("phone_reviews", []).append({"file": "ad.png", **mobile})
+                        if mobile["finding"] != "ready":
+                            ai.report("mobile", finding="rejected")
+                            break
                 direction = concept["campaign"]
-                try:
-                    decision = campaign.finish(folder, layout, model, ai, direction, idea, previous,
-                                               seed=index * 10 + revision, protected=protected)
-                except ValueError as exc:
-                    decision = {"finding": "redesign", "fix": str(exc)}
+                if meta is None:
+                    decision = {"finding": "redesign", "fix": issue}
+                else:
+                    layout = editable_layout(folder, photo, fields, meta)
+                    try:
+                        decision = campaign.finish(folder, layout, model, ai, direction, idea, previous,
+                                                   seed=index * 10 + revision, protected=protected)
+                    except ValueError as exc:
+                        decision = {"finding": "redesign", "fix": str(exc)}
                 ai.report("review", step="commercial_gate", attempt=revision+1,
                           finding=decision["finding"], reason=str(decision.get("fix", ""))[:500])
                 if decision["finding"] == "ready":
@@ -213,11 +305,12 @@ if __name__ == "__main__":
     for arg in ("photo", "fields", "output"):
         parser.add_argument(arg, type=Path)
     parser.add_argument("--ratio", choices=campaign.SIZES, default="1:1")
+    parser.add_argument("--draft", type=Path)
     parser.add_argument("--idea", default="")
     parser.add_argument("--count", type=int, choices=(1, 2, 3), default=3)
     args = parser.parse_args()
     try:
-        run(args.photo, args.fields, args.output, args.idea, args.count, args.ratio)
+        run(args.photo, args.fields, args.output, args.idea, args.count, args.ratio, args.draft)
     except UserFacingError as error:
         print(FAILED + str(error), flush=True)
         sys.exit(2)

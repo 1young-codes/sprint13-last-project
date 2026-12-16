@@ -19,7 +19,10 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 | `POST` | `/jobs/{job_id}/redo/photo` | 사진 한 장만 다시 만들기 |
 | `POST` | `/jobs/{job_id}/redo/caption` | 문구 다시 쓰기 (게시글 하나 또는 둘, 요청 반영) |
 | `POST` | `/jobs/{job_id}/cancel` | 만들던 작업 그만두기 (기다리는 중이거나 만드는 중일 때) |
-| `POST` | `/ads` | 레이어 광고 만들기 요청. 광고 번호를 돌려줍니다 |
+| `POST` | `/ads/guided` | 슬로건 후보 요청 |
+| `POST` | `/ads/{ad_id}/advance` | 문구를 확정해 글자를 만들거나, 글자를 확정해 포스터 제작 |
+| `GET` | `/ads/{ad_id}/proofs/{number}` | 글자 시안 원본 |
+| `POST` | `/ads` | 기존 자동 광고 생성 |
 | `GET` | `/ads` | 다 만든 광고 목록 |
 | `GET` | `/ads/{ad_id}` | 광고 만들기 상태와 지금 버전 |
 | `POST` | `/ads/{ad_id}/cancel` | 만들던 광고 그만두기 |
@@ -327,7 +330,17 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 ## 광고 만들기
 
 사진과 상품 정보로 레이어 광고를 처음 만듭니다. 역할 사이의 약속은 [ad-post-edit-integration-contract.md](ad-post-edit-integration-contract.md)에 있고, 여기에는 화면이 부르는 값만 적습니다.
-게시글 만들기와 같은 작업 줄에 서므로 앞 작업이 있으면 기다립니다. 만드는 동안 서버 모델을 내렸다가 다시 올립니다.
+게시글 만들기와 같은 작업 줄을 사용합니다. 선택을 기다리는 동안에는 작업 순서를 점유하지 않습니다.
+
+### POST /ads/guided
+
+화면은 아래 자동 생성과 같은 입력으로 이 경로를 호출합니다. 단계가 끝나면 상태 조회에서 `awaiting`을 받고 선택을 기다립니다. `phase`는 요청한 작업이며 `revision`은 현재 요청 번호입니다. `designs`는 마지막에 만들 포스터 수입니다.
+
+1. `slogan`에서는 문구만 생성합니다. `slogans` 중 하나를 선택하거나 직접 입력합니다.
+2. `POST /ads/{ad_id}/advance`에 `{"revision":1,"action":"lettering","headline":"소스까지 한 숟갈","style":"주황빛 입체 글자"}`를 보냅니다. 슬로건은 1~24자이며 분위기는 선택 입력입니다. 같은 문구로 다시 요청하면 `proofs`에 새 시안 번호가 추가됩니다. 각 이미지는 `GET /ads/{ad_id}/proofs/{number}`로 받습니다. 문구를 바꾸면 새 시안이 완성된 후 이전 선택지가 사라집니다.
+3. 같은 진행 경로에 `{"revision":2,"action":"poster","selected":2}`를 보냅니다. 현재 문구의 시안 번호만 허용하며 승인한 글자를 모든 시안에 사용합니다. 검수 실패 시 선택 화면에서 재시도할 수 있습니다.
+
+슬로건을 다시 받으려면 `action`에 `slogan`을 넣고 최신 요청 번호를 보냅니다. 중복 승인이나 오래된 번호는 `409`입니다. 승인 대기 상태는 서버 재시작 후에도 유지됩니다. 진행 중 서버가 종료되면 마지막 선택 화면으로 돌아옵니다. 취소하거나 완성하면 임시 사진과 시안을 정리합니다.
 
 ### POST /ads
 
@@ -368,7 +381,7 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 
 | 이름 | 설명 |
 | --- | --- |
-| `status` | `queued`(순서 기다림), `running`(만드는 중), `ready`, `failed`, `cancelled` |
+| `status` | `queued`(순서 기다림), `running`(만드는 중), `awaiting`(승인 대기), `ready`, `failed`, `cancelled` |
 | `stage` | `running`일 때 `brief`(기획) → `scene`(배경 사진) → `typeset`(글자 배치) → `review`(완성본 검수) → `mobile`(축소본 검수) → `compose`(마무리). 다시 고칠 때는 이전 단계로 돌아갈 수 있습니다. 모델을 내리고 생성 프로세스를 띄우는 처음 잠깐은 `null` |
 | `queue_position` | `queued`일 때 앞에 있는 작업 수 |
 | `message` | `failed`나 `cancelled`일 때 사장님께 보여 줄 문장 |
@@ -377,7 +390,7 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 | `progress` | 생성 중에만 제공합니다. `total`은 요청 수, `candidate`는 시안 번호(기획 중 0), `elapsed`는 대기 제외 경과 초입니다. 작업을 시작하면 단계별 추정치 `percent`가 오고 모델 호출에는 `step`과 같은 단계의 호출 순번 `attempt`가 붙습니다. |
 | `editing_plan_id` | 이 광고를 고치는 중(`queued`/`running`)인 계획 번호. 수정 중에 새로고침하면 이 번호로 `GET .../edit/{plan_id}`를 이어서 부릅니다 |
 
-서버를 다시 켜도 다 만든 광고는 `ready`로 나옵니다(디스크에서 읽음). 만들던 중이던 광고는 `404` "없는 광고입니다."가 됩니다.
+기존 자동 생성에서 서버를 다시 켜도 다 만든 광고는 `ready`로 나옵니다(디스크에서 읽음). 만들던 중이던 광고는 `404` "없는 광고입니다."가 됩니다.
 
 ### POST /ads/{ad_id}/cancel
 
