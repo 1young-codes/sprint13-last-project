@@ -168,8 +168,9 @@ export async function createAd({ photo, fields }) {
   return { ok: true, adId: id }
 }
 
-export const proofLook = (n) => n % 2 === 0
+export const proofLook = (n) => n % 3 === 0
   ? { headlineColor: '#b73e14', headlineFont: 'sans-serif' }
+  : n % 3 === -1 ? { headlineColor: '#1853ac', headlineFont: 'sans-serif' }
   : { headlineColor: '#16483b', headlineFont: 'serif' }
 
 export async function advanceAd(adId, { revision, action, selected, headline, style }) {
@@ -185,7 +186,7 @@ export async function advanceAd(adId, { revision, action, selected, headline, st
     if (headline !== draft.headline) draft.proofs = []
     draft.headline = headline
     draft.style = style
-    draft.proofs.push(revision + 1)
+    draft.proofs.push(...[0, 1, 2].map(i => -((revision + 1) * 3 + i)))
   } else {
     draft.proofs = []
     draft.headline = `${ad.fields.product_name} 한 번 더`.slice(0, 24)

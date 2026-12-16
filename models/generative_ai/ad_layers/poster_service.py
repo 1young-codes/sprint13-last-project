@@ -25,6 +25,7 @@ class Progress:
         self.started = time.monotonic()
         self.calls = {}
         self.percent = 0
+        self.lettering = False
 
     def report(self, stage, **details):
         # 부분 수정으로 앞 단계에 돌아가도 이미 끝낸 작업의 진행률을 되돌리지 않는다.
@@ -37,6 +38,8 @@ class Progress:
             late = {"poster_material": .88, "poster_commercial": .91, "poster_recompose": .93,
                     "poster_blind_review": .96}
             fraction = late.get(details.get("step"), within[stage])
+            if self.lettering:
+                fraction = within[stage]
             if details.get("finding") in ("accepted", "failed", "rejected"):
                 fraction = 1
             value = 10 + 87 * (self.index - 1 + fraction) / self.count
@@ -107,6 +110,52 @@ def editable_layout(folder, photo, fields, meta):
     return layout
 
 
+LETTER_STYLES = (
+    ("black_han_sans", "Chunky rounded inflated lettering, glossy translucent gel. "
+     "Use the brand colour above and a distinct bright analogous accent on the lower line."),
+    ("noto_serif_kr", "Sculpted high-contrast serif lettering with sharp flared terminals. "
+     "Use rich deep enamel and contrasting warm metallic gold bevels, especially on the final word."),
+    ("do_hyeon", "Dynamic forward-swept ribbon strokes with dramatic tapered curves and folded ends. "
+     "Use bold complementary colour blocking between words and layered cut-paper depth."),
+)
+
+
+def title_guide(text, font, variant):
+    words = text.split()
+    lines = [text]
+    if len(words) > 1:
+        split = min(range(1, len(words)), key=lambda k: abs(len(" ".join(words[:k])) - len(" ".join(words[k:]))))
+        if variant == 1:
+            split = len(words) - 1
+        lines = [" ".join(words[:split]), " ".join(words[split:])]
+    if variant == 2 and len(words) >= 3:
+        lines = [" ".join(words[:-2]), *words[-2:]]
+    items = []
+    for j, line in enumerate(lines):
+        x = .04 if variant != 2 else .04 + j * .08
+        right = .96 if variant != 2 else .96 - (len(lines)-1-j) * .08
+        items.append(dict(role="headline", box=[x, (j+.04)/len(lines), right, (j+.96)/len(lines)],
+                          text=line, align="left" if variant == 2 else "center", font=font,
+                          angle=0, color="#111111"))
+    guide, _ = poster_ad.render_guide_layer(Image.new("RGB", (1024, 768), "white"), items)
+    # 긴 행을 글자 폭에 맞춰 축소할 때 생기는 빈 공간만 밑그림에서 걷어낸다.
+    rows = []
+    height = guide.height // len(lines)
+    for j in range(len(lines)):
+        band = guide.crop((0, j * height, guide.width, (j + 1) * height))
+        bounds = band.getbbox()
+        if not bounds:
+            raise ValueError("제목을 배치할 수 없어요. 문구를 줄여 주세요.")
+        rows.append(band.crop((0, bounds[1], band.width, bounds[3])))
+    gap = round(min(row.height for row in rows) * .22)
+    title = Image.new("RGBA", (guide.width, sum(row.height for row in rows) + gap * (len(rows)-1)))
+    y = 0
+    for row in rows:
+        title.paste(row, (0, y))
+        y += row.height + gap
+    return title.crop(title.getbbox())
+
+
 def prepare_step(draft, state, photo, fields, ai, rule):
     """승인 대기 중에는 생성 프로세스를 남기지 않는다."""
     phase, revision = state["phase"], state["revision"]
@@ -118,23 +167,36 @@ def prepare_step(draft, state, photo, fields, ai, rule):
         from ..fast_image_generation.qwen_image_model import QwenImageModel
 
         text = state["headline"]
-        direction = campaign.DIRECTIONS[(revision-2) % len(campaign.DIRECTIONS)]
-        request = state["idea"] + " " + state["style"]
-        art = campaign.design(ai, photo, [text], direction, request)
-        guide, _ = poster_ad.render_guide_layer(Image.new("RGB", (1024, 512), "white"), [
-            dict(role="headline", box=[.04, .05, .96, .95], text=text, align="center",
-                 font="black_han_sans", angle=0, color="#111111")])
-        if not guide.getbbox():
-            raise ValueError("제목을 배치할 수 없어요. 문구를 줄여 주세요.")
-        guide = guide.crop(guide.getbbox())
         model = QwenImageModel()
         model.use_lora(None, 0)
-        info = {}
-        ai.index = 1
-        ai.report("typeset", step="poster_material")
-        campaign.letter(model, guide, text, art["material"], revision, folder=draft, info=info,
-                        ai=ai, request=state["style"])
-        result = {"headline": text, "info": info, "art": art, "style": state["style"]}
+        ai.lettering = True
+        ai.count = len(LETTER_STYLES)
+        # 기존 양수 단계 번호와 파일이 겹치지 않게 시안별로 음수 번호를 쓴다.
+        proofs = []
+        for i, (font, treatment) in enumerate(LETTER_STYLES):
+            ai.index = i + 1
+            number = -(revision * ai.count + i)
+            direction = campaign.DIRECTIONS[i % len(campaign.DIRECTIONS)] + " " + treatment
+            request = state["idea"] + " " + state["style"]
+            art = campaign.design(ai, photo, [text], direction, request)
+            guide = title_guide(text, font, i)
+            art["material"] = treatment + " " + art["material"]
+            for attempt in range(2):
+                info = {}
+                try:
+                    campaign.letter(model, guide, text, art["material"], -number + attempt * 10000,
+                                    folder=draft, info=info, ai=ai, request=state["style"])
+                    if any(info["master"] == proof["info"]["master"] for proof in proofs):
+                        raise ValueError("중복된 글자 시안입니다.")
+                    proofs.append(dict(headline=text, info=info, art=art, style=state["style"], number=number))
+                    break
+                except ValueError as exc:
+                    ai.report("review", step="poster_title_check", finding="rejected", reason=str(exc)[:180])
+        if not proofs:
+            raise UserFacingError("글자 검수를 통과한 시안이 없어요. 다시 시도해 주세요.")
+        for proof in proofs:
+            (draft / f"{proof['number']}.json").write_text(json.dumps(proof, ensure_ascii=False), encoding="utf-8")
+        result = {"headline": text, "proofs": [proof["number"] for proof in proofs]}
     (draft / f"{revision}.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
 

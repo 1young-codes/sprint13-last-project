@@ -13,9 +13,8 @@ export default function AdApproval({ studio, elapsed }) {
   const [headline, setHeadline] = useState(ad.headline ?? '')
   const [style, setStyle] = useState(ad.style ?? '')
   const [selected, setSelected] = useState(phase === 'poster' ? ad.selected : proofs.at(-1))
-  const [loaded, setLoaded] = useState(null)
+  const [loaded, setLoaded] = useState({})
   const step = waiting ? (editing ? 1 : 2) : phase === 'slogan' ? 1 : phase === 'lettering' ? 2 : 3
-  const look = proofLook(selected)
   const text = headline.trim().replace(/\s+/g, ' ')
   const draw = () => advance('lettering', { headline: text, style })
   const same = proofs.length && text === ad.headline
@@ -41,8 +40,9 @@ export default function AdApproval({ studio, elapsed }) {
           <div className="status-text">
             {ad.status === 'queued' ? `시작을 기다리고 있어요${ad.queue_position ? ' · 앞에 ' + ad.queue_position + '건' : ''}` : busyText}
             {step === 2 && ad.headline && <strong>{ad.headline}</strong>}
+            {step === 2 && ad.progress?.candidate > 0 && <span>시안 {ad.progress.candidate} / {ad.progress.total}</span>}
             {elapsed}
-            {!USE_SAMPLE && <span className="hint">{step === 1 ? '약 1분' : '한 장에 약 1~3분'} · 대기 시간 제외</span>}
+            {!USE_SAMPLE && <span className="hint">{step === 1 ? '약 1분' : '시안 3개에 약 3~9분'} · 대기 시간 제외</span>}
           </div>
         </div>
       ) : (
@@ -60,18 +60,24 @@ export default function AdApproval({ studio, elapsed }) {
           </> : <>
             <h2>이 글자로 포스터를 만들까요?</h2>
             <p>‘{ad.headline}’의 색과 질감을 그대로 사용해요. 철자도 확인해 주세요.</p>
-            <div className="approval-proof">
-              {USE_SAMPLE
-                ? <strong style={{ color: look.headlineColor, fontFamily: look.headlineFont }}>{ad.headline}</strong>
-                : <img key={selected} src={proofUrl(ad.ad_id, selected)} alt={ad.headline}
-                    onLoad={() => setLoaded(selected)} onError={() => setLoaded(false)} />}
+            <div className="approval-gallery">
+              {proofs.map((number, i) => {
+                const look = proofLook(number)
+                const active = selected === number
+                const mark = ok => setLoaded(prev => ({ ...prev, [number]: ok }))
+                return (
+                  <button key={number} className="approval-proof" type="button" aria-pressed={active}
+                    onClick={() => setSelected(number)}>
+                    <span>시안 {i+1}{active && ' · 선택됨'}</span>
+                    {USE_SAMPLE
+                      ? <strong style={{ color: look.headlineColor, fontFamily: look.headlineFont }}>{ad.headline}</strong>
+                      : <img src={proofUrl(ad.ad_id, number)} alt={ad.headline}
+                          onLoad={() => mark(true)} onError={() => mark(false)} />}
+                    {loaded[number] === false && <small role="alert">시안을 불러오지 못했어요.</small>}
+                  </button>
+                )
+              })}
             </div>
-            {loaded === false && <p role="alert">시안을 불러오지 못했어요. 광고를 다시 열어 주세요.</p>}
-            {proofs.length > 1 && <div className="chips">{proofs.map((number, i) => (
-              <button type="button" key={number} className={selected === number ? 'chip on' : 'chip'}
-                aria-pressed={selected === number} onClick={() => { setLoaded(null); setSelected(number) }}
-                disabled={selected === number}>시안 {i+1}</button>
-            ))}</div>}
           </>}
           <label htmlFor="poster-style">{editing ? '원하는 글자 분위기' : '다른 시안에 적용할 분위기'} <small>선택</small></label>
           <input id="poster-style" value={style} maxLength={MAX_REQUEST} placeholder="예: 소스가 흐르는 듯한 주황빛 입체 글자"
@@ -79,16 +85,16 @@ export default function AdApproval({ studio, elapsed }) {
           <div className="approval-actions">
             {editing ? <>
               {proofs.length > 0 && <button type="button" className="link" onClick={() => {
-                setHeadline(ad.headline); setEditing(false); setLoaded(null)
+                setHeadline(ad.headline); setEditing(false); setLoaded({})
               }}>시안으로 돌아가기</button>}
               {!proofs.length && <button type="button" className="secondary" disabled={submitting}
                 onClick={() => advance('slogan')}>슬로건 다시 받기</button>}
               <button type="button" className="primary" disabled={submitting || !text || text.length > 24}
-                onClick={draw}>{same ? '글자 시안 추가하기' : '슬로건 확정하고 글자 만들기'}</button>
+                onClick={draw}>{same ? '시안 3개 더 만들기' : '확정하고 시안 3개 만들기'}</button>
             </> : <>
               <button type="button" className="link" onClick={() => setEditing(true)}>슬로건 수정</button>
-              <button type="button" className="secondary" disabled={submitting} onClick={draw}>글자 시안 추가하기</button>
-              <button type="button" className="primary" disabled={submitting || (!USE_SAMPLE && loaded !== selected)}
+              <button type="button" className="secondary" disabled={submitting} onClick={draw}>시안 3개 더 만들기</button>
+              <button type="button" className="primary" disabled={submitting || (!USE_SAMPLE && !loaded[selected])}
                 onClick={() => advance('poster', { selected })}>이 글자로 포스터 만들기</button>
             </>}
           </div>

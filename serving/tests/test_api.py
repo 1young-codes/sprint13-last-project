@@ -1247,7 +1247,10 @@ if "--draft" in sys.argv:
             if state["style"] == "실패":
                 sys.exit(1)
             Image.open(photo).save(draft/"master.png")
-            result = {"headline":state["headline"],"info":{"master":"master.png"}}
+            result = {"headline":state["headline"],"proofs":[-6,-7,-8]}
+            for number in result["proofs"]:
+                (draft/f"{number}.json").write_text(json.dumps({"info":{"master":"master.png"}}))
+            print(json.dumps({"stage":"typeset","candidate":3,"total":3}), flush=True)
         (draft/f"{state['revision']}.json").write_text(json.dumps(result), encoding="utf-8")
         sys.exit(0)
 staging.mkdir(parents=True)
@@ -1565,14 +1568,16 @@ def test_guided_ad_two_approvals_resume_retry_and_cancel(client, ad_dir):
     assert submit("lettering", 1, headline="내가 쓴 제목").status_code == 202
     assert submit("lettering", 1, headline="또").status_code == 409
     second = wait_ad(client, ad, ("awaiting",))
-    assert second["proofs"] == [2] and second["headline"] == "내가 쓴 제목"
-    assert client.get(url + "/proofs/2").status_code == 200
+    assert second["proofs"] == [-6, -7, -8] and second["headline"] == "내가 쓴 제목"
+    assert second["progress"]["total"] == 3
+    for number in second["proofs"]:
+        assert client.get(url + f"/proofs/{number}").status_code == 200
     assert not (ad_dir/ad).exists()
     assert submit("lettering", 2, headline="새 문구", style="실패").status_code == 202
     retry = wait_ad(client, ad, ("awaiting",))
-    assert retry["message"] and retry["proofs"] == [2] and retry["headline"] == second["headline"]
+    assert retry["message"] and retry["proofs"] == [-6, -7, -8] and retry["headline"] == second["headline"]
     assert submit("poster", 3, selected=3).status_code == 422
-    assert submit("poster", 3, selected=2).status_code == 202
+    assert submit("poster", 3, selected=-7).status_code == 202
     assert wait_ad(client, ad)["status"] == "ready"
     assert not api.draft_dir(ad).exists()
     other = create()

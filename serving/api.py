@@ -389,7 +389,9 @@ def draft_result(ad):
     if result["headline"] != ad["headline"]:
         raise ValueError("슬로건이 달라졌어요. 다시 시도해 주세요.")
     prior = ad["proofs"] if ad.get("proof_headline") == ad["headline"] else []
-    return dict(status="awaiting", proofs=[*prior, rev], proof_headline=ad["headline"])
+    batch = result.get("proofs", [rev])
+    message = "검수를 통과한 시안만 표시합니다." if len(batch) < 3 else ""
+    return dict(status="awaiting", proofs=[*prior, *batch], proof_headline=ad["headline"], message=message)
 
 
 def ad_temp(ad_id: str) -> tuple[Path, Path, Path]:
@@ -1245,7 +1247,7 @@ def create_app() -> FastAPI:
                          if key in ad}
                 return {key: ad[key] for key in ("ad_id", "status", "stage", "message", "fields", "created")} | draft | {
                     "queue_position": waiting.index(ad_id) + running if ad["status"] == "queued" else None,
-                    "progress": {**ad.get("progress", {}), "total": ad["designs"],
+                    "progress": {"total": ad["designs"], **ad.get("progress", {}),
                                  "elapsed": round(time.monotonic() - ad["started"]) if "started" in ad else 0},
                     "current": None, "image_url": None, "editing_plan_id": None}
         ad_folder(ad_id)  # 메모리에 없으면(서버를 다시 켠 뒤) 디스크에서 찾는다. 만들던 중이었다면 404

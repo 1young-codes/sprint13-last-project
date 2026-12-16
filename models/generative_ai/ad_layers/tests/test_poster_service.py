@@ -149,7 +149,13 @@ def test_lettering_check_excludes_scene_instructions(tmp_path, monkeypatch):
                         SimpleNamespace(QwenImageModel=lambda: model))
     monkeypatch.setattr(service.campaign, "design", lambda *args: {"material": "orange"})
     requests = []
-    monkeypatch.setattr(service.campaign, "letter", lambda *a, **kw: requests.append(kw["request"]))
-    state = dict(phase="lettering", revision=2, idea="팬과 손잡이 전체", style="소스 질감", headline="떡볶이")
+    def draw(model, guide, text, material, seed, **kw):
+        requests.append((kw["request"], guide.size, material))
+        kw["info"]["master"] = f"{seed}.png"
+
+    monkeypatch.setattr(service.campaign, "letter", draw)
+    state = dict(phase="lettering", revision=2, idea="팬과 손잡이 전체", style="소스 질감", headline="송금 내역과 잔액을 한곳에")
     service.prepare_step(tmp_path, state, Image.new("RGB", (96, 96)), {}, service.Progress(None, 1), {})
-    assert requests == ["소스 질감"]
+    assert [r[0] for r in requests] == ["소스 질감"] * 3
+    assert len({r[1] for r in requests}) == len({r[2] for r in requests}) == 3
+    assert json.loads((tmp_path / "2.json").read_text(encoding="utf-8"))["proofs"] == [-6, -7, -8]
