@@ -1138,11 +1138,41 @@ def test_plan_made_before_another_edit_is_refused(client, ad):
     assert client.post(f"/ads/{ad}/edit/{old}/apply").status_code == 409
 
 
+def test_style_request_still_offers_fonts_when_retrieval_only_found_size(tmp_path, monkeypatch):
+    from models.generative_ai.ad_layers.post_edit import router
+
+    monkeypatch.setattr(api, "editor", lambda: (None, None))
+    text = "글자를 좀 더 세련되게"
+    question = {"part": text, "question": "크기를 바꿀까요?", "choices": [{"branch": "text_size", "label": "크기"}]}
+    monkeypatch.setattr(router, "plan", lambda *args: {"steps": [], "clarify": [question]})
+    plan = api.plan_edit(tmp_path, text)
+    assert "text_font:elegant" in [c["branch"] for c in plan["clarify"][0]["choices"]]
+
+
+def test_font_followup_keeps_pending_question_and_completed_steps(client, ad, monkeypatch):
+    from models.generative_ai.ad_layers.post_edit import router
+
+    text = "글자를 좀 더 세련되게"
+    question = {"part": text, "question": "무엇을 바꿀까요?", "choices": [{"branch": "text_font", "label": "폰트"}]}
+    monkeypatch.setattr(api, "plan_edit", lambda *args: {"steps": [dict(STEP)], "clarify": [question]})
+    monkeypatch.setattr(router, "plan_parts", lambda *args: {"steps": [], "clarify": [question]})
+    plan = client.post(f"/ads/{ad}/edit", json={"request": text}).json()
+    url = f"/ads/{ad}/edit/{plan['plan_id']}"
+    second = client.post(url + "/answer", json={"answers": ["text_font"]}).json()
+    assert second["steps"] == plan["steps"]
+    assert any(c["branch"] == "text_font:modern" for c in second["clarify"][0]["choices"])
+    assert client.post(url + "/apply").status_code == 409
+    assert client.post(url + "/answer", json={"answers": ["text_font:unknown"]}).status_code == 422
+    final = client.post(url + "/answer", json={"answers": ["text_font:modern"]}).json()
+    assert not final["clarify"] and len(final["steps"]) == 2
+    assert {"tone": "modern"} in [step["arguments"] for step in final["steps"]]
+
+
 def test_clarify_must_be_answered_before_apply(client, ad, monkeypatch):
     choices = [{"branch": "text_size", "label": "글자 크기"}, {"branch": "text_font", "label": "폰트"}]
     monkeypatch.setattr(api, "plan_edit", lambda folder, request: {
         "steps": [], "clarify": [{"part": "제목 좀 세게", "question": "어떻게 바꿀까요?", "choices": choices}]})
-    monkeypatch.setattr(api, "answer_clarify", lambda folder, part, branch: [dict(STEP, branch=branch, part=part)])
+    monkeypatch.setattr(api, "answer_clarify", lambda folder, part, branch: {"steps": [dict(STEP, branch=branch, part=part)], "clarify": []})
     plan = client.post(f"/ads/{ad}/edit", json={"request": "제목 좀 세게"}).json()
     url = f"/ads/{ad}/edit/{plan['plan_id']}"
     assert plan["clarify"][0]["choices"] == choices and "part" not in plan["clarify"][0]
@@ -1215,7 +1245,8 @@ if name == "고장":
     sys.exit(1)
 Image.open(photo).save(staging / "input.png")
 Image.new("RGB", (40, 50)).save(staging / "ad.png")
-layout = {"fields": fields, "created": "2026-12-09T15:00:00", "idea": idea}
+count = int(sys.argv[sys.argv.index("--count") + 1]) if "--count" in sys.argv else 3
+layout = {"fields": fields, "created": "2026-12-09T15:00:00", "idea": idea, "count": count}
 (staging / "layout.json").write_text(json.dumps(layout, ensure_ascii=False), encoding="utf-8")
 print(json.dumps({"stage": "compose"}), flush=True)
 staging.rename(output)
@@ -1248,6 +1279,34 @@ def wait_ad(client, ad_id, until=("ready", "failed", "cancelled")):
             return body
         time.sleep(0.05)
     raise AssertionError(f"광고가 {until}이 되지 않았습니다")
+
+
+@pytest.mark.parametrize("count", [1, 2, 3])
+def test_ad_design_count(client, ad_dir, count):
+    ad_id = post_ad(client, designs=count, idea="식탁").json()["ad_id"]
+    assert wait_ad(client, ad_id)["status"] == "ready"
+    layout = json.loads((ad_dir / ad_id / "layout.json").read_text(encoding="utf-8"))
+    assert (layout["count"], layout["idea"]) == (count, "식탁")
+
+
+@pytest.mark.parametrize("count", [0, 4])
+def test_invalid_design_count_never_enqueues(client, ad_dir, count):
+    assert post_ad(client, designs=count).status_code == 422
+
+
+def test_designs_do_not_count_as_edits_in_list(client, ad):
+    folder = api.AD_DIR / ad
+    versions = []
+    for vid in ("v1", "v2"):
+        saved = api.post_edit.version_folder(folder, vid)
+        saved.mkdir(parents=True)
+        (saved / "layout.json").write_text("{}", encoding="utf-8")
+        versions.append(dict(id=vid, parent="original", request="", notes=[], created=None))
+    versions[0]["candidate"] = 3
+    api.post_edit.save_history(folder, dict(first_candidate=1, current="v2", versions=versions))
+    assert client.get("/ads").json()["ads"][0]["edit_number"] == 1
+    api.post_edit.revert(folder, "v1")
+    assert client.get("/ads").json()["ads"][0]["candidate"] == 3
 
 
 def test_ad_is_made_listed_and_read_from_disk_after_restart(client, ad_dir):
@@ -1357,7 +1416,7 @@ def test_interpret_failure_is_502_and_answer_can_be_retried(client, ad, monkeypa
     monkeypatch.setattr(api, "answer_clarify", broken)
     url = f"/ads/{ad}/edit/" + client.post(f"/ads/{ad}/edit", json={"request": "제목 좀 세게"}).json()["plan_id"]
     assert client.post(f"{url}/answer", json={"answers": ["text_size"]}).status_code == 502
-    monkeypatch.setattr(api, "answer_clarify", lambda folder, part, branch: [dict(STEP, branch=branch)])
+    monkeypatch.setattr(api, "answer_clarify", lambda folder, part, branch: {"steps": [dict(STEP, branch=branch)], "clarify": []})
     assert client.post(f"{url}/answer", json={"answers": ["text_size"]}).json()["clarify"] == []
 
 

@@ -3881,6 +3881,12 @@ def _render_concept(model, ai, photo: Image.Image, concept: dict, texts: list[st
     ok = bool(attempts and attempts[-1]["status"] == "ok")
     if ok:
         final.save(ad_path)
+        # 승인된 원본의 글자와 장식을 후수정에서도 그대로 쓸 수 있게 보존한다.
+        placed_headline.save(folder / "layer_headline.png")
+        for role, key in (("product", "product_name"), ("price", "price")):
+            items = [item for item in adj_support_boxes if item["role"] == role]
+            layer, _ = render_guide_layer(plate, items)
+            layer.save(folder / f"layer_{key}.png")
         failed_path.unlink(missing_ok=True)
     else:
         final.save(failed_path)

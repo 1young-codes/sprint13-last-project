@@ -342,6 +342,7 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 | `usage_example` | | 200자 | 활용 예시나 한 줄 소개 |
 | `notes` | | 200자 | 강조할 점 |
 | `idea` | | 200자 | 원하는 분위기·장면 한 줄 |
+| `designs` | | 정수 1~3 | 만들 시안 수. 생략하면 3개를 요청합니다. 검수에 모두 실패하면 기존 광고를 대신 내보내지 않고 실패를 알립니다. |
 
 `202`와 `{ "ad_id": "20261209-143012-a1b2c3" }`를 돌려줍니다. 값이 틀리면 `422`, 서버를 `--no-models`로 켰으면 `409` "지금 서버는 모델 없이 켜져 있어 광고를 만들 수 없습니다."입니다.
 
@@ -367,11 +368,12 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 | 이름 | 설명 |
 | --- | --- |
 | `status` | `queued`(순서 기다림), `running`(만드는 중), `ready`, `failed`, `cancelled` |
-| `stage` | `running`일 때 `brief`(기획) → `scene`(배경 사진) → `typeset`(글자 배치) → `compose`(마무리). 모델을 내리고 생성 프로세스를 띄우는 처음 잠깐은 `null` |
+| `stage` | `running`일 때 `brief`(기획) → `scene`(배경 사진) → `typeset`(글자 배치) → `review`(완성본 검수) → `mobile`(축소본 검수) → `compose`(마무리). 다시 고칠 때는 이전 단계로 돌아갈 수 있습니다. 모델을 내리고 생성 프로세스를 띄우는 처음 잠깐은 `null` |
 | `queue_position` | `queued`일 때 앞에 있는 작업 수 |
 | `message` | `failed`나 `cancelled`일 때 사장님께 보여 줄 문장 |
 | `current`, `image_url` | `ready`일 때 지금 버전과 그 그림. 고치거나 되돌린 뒤에도 지금 버전을 줍니다 |
 | `fields` | 상품 정보 5개. `ready`이면 지금 버전의 광고에 적힌 값입니다 |
+| `progress` | 생성 중에만 제공합니다. `total`은 요청 수, `candidate`는 시안 번호(기획 중 0), `elapsed`는 대기 제외 경과 초입니다. 작업을 시작하면 단계별 추정치 `percent`가 오고 모델 호출에는 `step`과 같은 단계의 호출 순번 `attempt`가 붙습니다. |
 | `editing_plan_id` | 이 광고를 고치는 중(`queued`/`running`)인 계획 번호. 수정 중에 새로고침하면 이 번호로 `GET .../edit/{plan_id}`를 이어서 부릅니다 |
 
 서버를 다시 켜도 다 만든 광고는 `ready`로 나옵니다(디스크에서 읽음). 만들던 중이던 광고는 `404` "없는 광고입니다."가 됩니다.
@@ -439,7 +441,7 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 ### POST /ads/{ad_id}/edit/{plan_id}/answer
 
 보내는 값: `{ "answers": ["text_font"] }`. `clarify` 순서대로 하나씩, 각 보기의 `branch`를 보냅니다.
-답한 부분을 다시 해석해 `steps`에 넣은 계획을 돌려줍니다. 보기에 없는 값이면 `422`입니다.
+답한 부분을 다시 해석해 `steps`에 넣은 계획을 돌려줍니다. 다시 물어볼 내용은 `clarify`에 남깁니다. 글꼴을 정하지 못하면 `text_font:modern` 같은 보기를 돌려줍니다. 화면은 해당 보기의 값을 그대로 답합니다. 보기에 없는 값이면 `422`입니다.
 
 ### POST /ads/{ad_id}/edit/{plan_id}/apply
 
@@ -484,7 +486,7 @@ React 화면이 게시글을 만들 때 부르는 API의 주소와 값입니다.
 }
 ```
 
-`current`가 지금 보여 줄 버전입니다. 다음 수정은 `current`에서 이어집니다.
+`current`가 지금 보여 줄 버전입니다. 다음 수정은 `current`에서 이어집니다. 신규 광고는 `requested`(요청한 시안 수), `generation_seconds`(생성·검수에 걸린 초)를 포함합니다. 검수를 통과한 디자인은 `candidate`(원래 시안 번호)가 있습니다. 첫 통과본은 `original`, 나머지는 수정 내역과 같은 버전 주소를 씁니다. 시안 전환에도 아래 되돌리기 요청을 사용합니다.
 
 ### POST /ads/{ad_id}/revert
 

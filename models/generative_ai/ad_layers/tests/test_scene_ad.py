@@ -611,7 +611,7 @@ def test_scene_ad_plans_canvas_and_exact_copy_before_generation(tmp_path, monkey
 
     class Interpreter:
         def ask(self, step, images, prompt, *, model):
-            assert model == "gpt-6-luna"
+            assert model == "gpt-6.1-terra"
             if step == "ad_photo_observation":
                 assert len(images) == 1 and json.loads(prompt.split("Input JSON follows:\n", 1)[1]) == {}
                 assert "부드러운 아침" not in prompt

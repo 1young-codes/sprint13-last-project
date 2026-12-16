@@ -21,7 +21,7 @@ def test_briefs_flow_from_distinct_product_inputs_to_generation(tmp_path, monkey
 
     class Interpreter:
         def ask(self, step, images, text, *, model):
-            assert model == "gpt-6-luna"
+            assert model == "gpt-6.1-terra"
             image_index, stage_index = divmod(len(calls), len(stages))
             assert step == stages[stage_index]
             calls.append(step)

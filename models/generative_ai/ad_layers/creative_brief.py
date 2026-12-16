@@ -10,7 +10,7 @@ from PIL import Image, ImageOps
 from ..photo_retouch.interpret import Interpreter, parse_json
 from .layers import to_float
 
-MODEL = "gpt-6-luna"
+MODEL = "gpt-6.1-terra"
 TEXT_ROLES = ("headline", "product_name", "price")
 LAYOUT_ROLES = ("product", *TEXT_ROLES)
 MAX_HEADLINE_LENGTH = 24
