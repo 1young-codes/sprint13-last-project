@@ -100,7 +100,7 @@ export default function InputStep({ post }) {
       <datalist id="post-tones">
         <option value="밝고 활기차게" />
         <option value="차분하고 신뢰감 있게" />
-        <option value="따뜻하고 친근하게" />
+        <option value="단골에게 말하듯 친근하게" />
         <option value="담백하고 간결하게" />
       </datalist>
       <p className="hint">이번 게시글에 쓸 말투를 고르거나 직접 적어 주세요. 비워 두면 가게 설정의 분위기를 따릅니다.</p>
