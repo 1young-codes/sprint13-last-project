@@ -30,7 +30,7 @@ function redoText(redoing) {
   if (redoing.kind === 'revise') return '수정 요청을 두 게시글 문구에 반영하는 중입니다'
   if (redoing.kind === 'caption') return `${redoing.post === 'usage_example' ? '활용 예시' : '제품 소개'} 문구와 해시태그를 다시 쓰는 중입니다`
   if (redoing.post === 'usage_example') {
-    return `활용 예시${redoing.angle ? ` '${redoing.angle}'` : ''} 사진을 다시 만드는 중입니다 (약 5분)`
+    return `활용 예시${redoing.angle ? ` '${redoing.angle}'` : ''} 사진을 다시 만드는 중입니다`
   }
   return '각도 사진을 다시 만드는 중입니다'
 }
@@ -69,14 +69,18 @@ export default function ResultStep({
 
   return (
     <>
-      <h1>{ready ? '게시글 2개를 만들었습니다' : redoing ? '고친 부분을 다시 만들고 있습니다' : '게시글을 만들고 있습니다'}</h1>
-      <p className="lead">
-        {ready
-          ? '인스타그램에서 게시물을 열었을 때의 모습입니다. 사진을 넘겨 보고, 어색한 사진은 체크를 꺼서 빼거나 다시 만든 뒤 게시를 누르세요.'
-          : redoing
-            ? `${estimate} 걸립니다. 고친 부분만 다시 만들고 나머지는 그대로 둡니다.`
-            : `${estimate} 걸립니다. 다 된 사진부터 아래에 나옵니다. 이 화면을 닫지 말고 기다려 주세요.`}
-      </p>
+      {waiting || ready ? (
+        <>
+          <h1>{ready ? '게시글 2개를 만들었습니다' : redoing ? '고친 부분을 다시 만들고 있습니다' : '게시글을 만들고 있습니다'}</h1>
+          <p className="lead">
+            {ready
+              ? '인스타그램에서 게시물을 열었을 때의 모습입니다. 사진을 넘겨 보고, 어색한 사진은 체크를 꺼서 빼거나 다시 만든 뒤 게시를 누르세요.'
+              : redoing
+                ? `${estimate} 걸립니다. 고친 부분만 다시 만들고 나머지는 그대로 둡니다.`
+                : `${estimate} 걸립니다. 다 된 사진부터 아래에 나옵니다. 다른 탭을 살펴봐도 됩니다. 새로고침하면 작업 화면이 사라집니다.`}
+          </p>
+        </>
+      ) : <h1>{job.status === 'cancelled' ? '게시글 만들기를 취소했습니다' : '게시글을 만들지 못했습니다'}</h1>}
       {USE_SAMPLE && <p className="hint">지금은 서버 없이 예시 결과를 보여줍니다.</p>}
 
       {waiting && (

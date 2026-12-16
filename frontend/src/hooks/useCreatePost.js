@@ -46,10 +46,13 @@ export function useCreatePost({ onPublished } = {}) {
 
   // 사진이 바뀌면 미리보기 주소를 새로 만들고, 이전 주소는 정리한다.
   function changePhoto(file) {
-    if (photoUrl) URL.revokeObjectURL(photoUrl)
     setPhoto(file)
     setPhotoUrl(file ? URL.createObjectURL(file) : '')
   }
+
+  useEffect(() => () => {
+    if (photoUrl) URL.revokeObjectURL(photoUrl)
+  }, [photoUrl])
 
   // 생성 중이면 일정 간격으로 상태를 묻는다.
   useEffect(() => {
@@ -184,7 +187,7 @@ export function useCreatePost({ onPublished } = {}) {
         return
       }
       setRedoing(info)
-      setJob((prev) => ({ ...prev, status: 'running', startedAt: Date.now() }))
+      setJob((prev) => prev?.jobId === job.jobId ? { ...prev, status: 'running', startedAt: Date.now() } : prev)
     } finally {
       redoSending.current = false
     }
