@@ -1,5 +1,6 @@
 import json
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from openai import OpenAIError
@@ -32,12 +33,59 @@ class RewriteProductCaptionsTest(unittest.TestCase):
         self.assertEqual(sent["revision_request"], "차분하고 신뢰감 있게")
         self.assertEqual(sent["current_captions"]["product_caption"], text)
 
+    def test_review_can_restore_a_missing_selection_and_remove_a_slogan(self):
+        self.create.side_effect = [
+            SimpleNamespace(status="completed", output_text=json.dumps({
+                "product_caption": "오늘의 주인공, 도미입니다.", "usage_caption": "찜으로 드세요."})),
+            SimpleNamespace(status="completed", output_text=json.dumps({
+                "product_caption": "당일 조업한 제철 도미입니다.", "usage_caption": "도미찜으로 드세요."})),
+        ]
+        result = generate_product_captions(*self.product, usage_selections=["도미찜"], tone="단골처럼")
+        self.assertEqual(result["product_caption"], "당일 조업한 제철 도미입니다.\n1kg당 25,000원")
+        self.assertEqual(result["usage_caption"], "도미찜으로 드세요.")
+        for call in self.create.call_args_list:
+            self.assertIn("단골에게 말하듯", call.kwargs["instructions"])
+            self.assertNotIn("밝고 활기찬 말투", call.kwargs["instructions"])
+
+    def test_review_failure_or_lost_details_preserve_valid_draft(self):
+        draft = {"product_caption": "제철 도미로 찜을 해 보세요.", "usage_caption": "도미찜은 10분 익혀요."}
+        for outcome in (OpenAIError("연결 실패"), {"product_caption": "도미입니다.", "usage_caption": "도미찜은 10초 익혀요."},
+                        {"product_caption": draft["product_caption"], "usage_caption": "찜은 10분 익혀요."},
+                        {"product_caption": "오늘의 주인공, 제철 도미입니다.", "usage_caption": draft["usage_caption"]}):
+            with self.subTest(outcome=outcome):
+                self.create.side_effect = [
+                    SimpleNamespace(status="completed", output_text=json.dumps(draft)),
+                    outcome if isinstance(outcome, Exception) else
+                    SimpleNamespace(status="completed", output_text=json.dumps(outcome)),
+                ]
+                result = generate_product_captions(*self.product, usage_selections=["도미찜"])
+                self.assertEqual(result["usage_caption"], draft["usage_caption"])
+                self.assertEqual(result["product_caption"], draft["product_caption"] + "\n1kg당 25,000원")
+
+    def test_revision_tone_overrides_saved_tone_but_length_only_keeps_it(self):
+        self.set_response(product_caption="조업 당일에 소개하는 도미입니다.")
+        for request, marker in [("신뢰감 있게", "차분하고 신뢰감"), ("더 짧게", "밝고 활기찬 말투")]:
+            rewrite_product_captions(*self.product, tone="밝게", revision_request=request, target="product_photo")
+            self.assertIn(marker, self.create.call_args.kwargs["instructions"])
+
+    def test_style_uses_only_requested_examples(self):
+        self.set_response(product_caption="제철 도미로 찜을 해 보세요.", usage_caption="도미찜을 권합니다.")
+        styles = {"밝고 활기차게": "밝고 활기찬 말투", "단골처럼": "단골에게 말하듯",
+                  "차분하게": "차분하고 신뢰감", "간결하게": "담백한 말투", "": "자연스러운 가게 말투"}
+        for tone, marker in styles.items():
+            self.create.reset_mock()
+            generate_product_captions(*self.product, tone=tone)
+            self.assertEqual(self.create.call_count, 2)
+            for call in self.create.call_args_list:
+                instructions = call.kwargs["instructions"]
+                self.assertEqual([s for s in styles.values() if s in instructions], [marker])
+
     def test_rewrites_only_product_without_revision(self):
         self.set_response(product_caption="당일 조업한 제철 도미입니다.")
         result = rewrite_product_captions(*self.product, target="product_photo")
         self.assertEqual(result, {"product_caption": "당일 조업한 제철 도미입니다.\n1kg당 25,000원"})
-        self.create.assert_called_once()
-        request = self.create.call_args.kwargs
+        self.assertEqual(self.create.call_count, 2)
+        request = self.create.call_args_list[0].kwargs
         self.assertEqual(request["text"]["format"]["schema"]["required"], ["product_caption"])
         self.assertEqual(json.loads(request["input"])["revision_request"], "")
 
@@ -48,14 +96,12 @@ class RewriteProductCaptionsTest(unittest.TestCase):
             *self.product, target="usage_example", revision_request="더 짧게", current_captions=current
         )
         self.assertEqual(result, {"usage_caption": "저녁에 따뜻한 도미찜을 내어 보세요."})
-        self.create.assert_called_once()
-        request = self.create.call_args.kwargs
+        self.assertEqual(self.create.call_count, 2)
+        request = self.create.call_args_list[0].kwargs
         self.assertEqual(request["text"]["format"]["schema"]["required"], ["usage_caption"])
         self.assertIn("# Rewrite Mode", request["instructions"])
         self.assertEqual(json.loads(request["input"]), {
             "product_name": "도미",
-            "unit": "kg",
-            "price_krw": 25000,
             "usage_example": "도미찜",
             "notes": "제철, 당일 조업",
             "target": "usage_example",
@@ -123,8 +169,8 @@ class RewriteProductCaptionsTest(unittest.TestCase):
         self.set_response(product_caption="제철 도미입니다.", usage_caption="저녁에는 도미찜을 내어 보세요.")
         result = rewrite_product_captions(*self.product, target="both", revision_request="담백한 말투로")
         self.assertEqual(set(result), {"product_caption", "usage_caption"})
-        self.create.assert_called_once()
-        request = self.create.call_args.kwargs
+        self.assertEqual(self.create.call_count, 2)
+        request = self.create.call_args_list[0].kwargs
         self.assertEqual(request["text"]["format"]["schema"]["required"], list(result))
         self.assertEqual(json.loads(request["input"])["revision_request"], "담백한 말투로")
 
@@ -237,7 +283,7 @@ class RewriteProductCaptionsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "확정한 활용 예시"):
             generate_product_captions("깜빠뉴", "한 개", 6500, "브런치", usage_selections=["브런치"])
 
-        self.create.assert_called_once()
+        self.assertEqual(self.create.call_count, 2)
 
     def test_generation_and_rewrite_reject_each_missing_part_of_a_grouped_label(self):
         for generate, options in (

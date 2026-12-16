@@ -116,7 +116,9 @@ def test_caption_failure_keeps_photos(client, monkeypatch):
 def test_initial_caption_retries_once_after_missing_selection(client, monkeypatch, retry_succeeds):
     missing = "늦은 아침 식사로 즐겨 보세요."
     corrected = "브런치로 즐겨 보세요."
-    replies = iter([missing, corrected if retry_succeeds else missing])
+    # 초안과 검수에서 모두 빠져야 서버가 한 번 더 생성한다.
+    retry = corrected if retry_succeeds else missing
+    replies = iter([missing, missing, retry, retry])
     selections = []
     hashtag_calls = []
 
@@ -135,7 +137,7 @@ def test_initial_caption_retries_once_after_missing_selection(client, monkeypatc
     assert response.status_code == 202
     body = wait_done(client, response.json()["job_id"])
     assert body["status"] == "ready"
-    assert selections == [["브런치"], ["브런치"]]
+    assert selections == [["브런치"]] * 4
     photo, usage = body["product_photo"], body["usage_example"]
     assert photo["image_url"]
     if retry_succeeds:

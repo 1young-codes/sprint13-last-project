@@ -1,9 +1,10 @@
 import json
+import logging
 import os
 import re
 from pathlib import Path
 
-from openai import OpenAI
+from openai import OpenAI, OpenAIError
 
 
 CAPTION_PROPERTIES = {
@@ -34,15 +35,7 @@ def generate_product_captions(
 ) -> dict[str, str]:
     """판매자가 입력한 상품 정보로 한국어 상품 소개와 활용 원고를 생성합니다."""
     data = _product_data(product_name, unit, price_krw, usage_example, notes, usage_selections, usage_note, tone)
-    captions = _request_captions(data, PROMPT_PATH.read_text(encoding="utf-8"), CAPTION_PROPERTIES)
-    if "usage_selections" in data:
-        _validate_usage_selections(data["usage_selections"], captions["usage_caption"])
-    price_line = _format_price_line(unit.strip(), price_krw)
-    body = _strip_trailing_price(captions["product_caption"], price_line)
-    if not body.strip():
-        raise ValueError("product_caption에 비어 있지 않은 문구가 필요합니다.")
-    captions["product_caption"] = _append_price(body, price_line)
-    return captions
+    return _write_captions(data, CAPTION_PROPERTIES)
 
 
 def rewrite_product_captions(
@@ -89,27 +82,88 @@ def rewrite_product_captions(
         current_captions=drafts,
     )
     properties = {field: CAPTION_PROPERTIES[field] for field in REWRITE_FIELDS[target]}
-    instructions = (
-        PROMPT_PATH.read_text(encoding="utf-8")
-        + "\n\n"
-        + REWRITE_PROMPT_PATH.read_text(encoding="utf-8")
-    )
-    generated = _request_captions(data, instructions, properties)
-    captions = {field: generated[field] for field in properties}
-    if "usage_caption" in captions:
+    return _write_captions(data, properties)
+
+
+def _style(data: dict) -> str:
+    # 길이만 고칠 때는 저장한 말투를 유지한다.
+    for key in ("revision_request", "tone", "notes"):
+        preference = data.get(key, "")
+        if key == "notes" and not re.search("말투|문체|톤|쓰|써|작성|표현|친근하게|밝게|차분하게|간결하게", preference):
+            continue
+        for pattern, style in (
+            ("신뢰|믿음직|차분|정중", "trust"),
+            ("단골|친근|다정|따뜻한 말투|따뜻하게|친밀|친숙", "regular"),
+            ("밝[은게고]|활기|경쾌|발랄|신나게", "bright"),
+            ("담백|간결|간단한 말투", "plain"),
+        ):
+            if re.search(pattern, preference):
+                return style
+        if preference and (key == "tone" or re.search("말투|문체|톤으로", preference)):
+            return "default"
+    return "default"
+
+
+def _write_captions(data: dict, properties: dict) -> dict[str, str]:
+    parts = [
+        PROMPT_PATH.read_text(encoding="utf-8"),
+        PROMPT_PATH.with_name(f"caption_{_style(data)}.md").read_text(encoding="utf-8"),
+    ]
+    if "target" in data:
+        parts.append(REWRITE_PROMPT_PATH.read_text(encoding="utf-8"))
+    instructions = "\n\n".join(parts)
+    # 가격과 판매 단위는 마지막 한 줄에서만 쓴다. 모델이 본문에 중복해서 넣지 않게 한다.
+    price = _format_price_line(data["unit"], data["price_krw"])
+    data = {k: v for k, v in data.items() if k not in ("unit", "price_krw")}
+    draft = _request_captions(data, instructions, properties)
+    if "product_caption" in draft:
+        draft["product_caption"] = _strip_trailing_price(draft["product_caption"], price)
+    try:
+        review = PROMPT_PATH.with_name("caption_review.md").read_text(encoding="utf-8")
+        edited = _request_captions({**data, "draft": draft}, instructions + "\n\n" + review, properties)
+        if "product_caption" in edited:
+            edited["product_caption"] = _strip_trailing_price(edited["product_caption"], price)
+    except (OpenAIError, OSError, ValueError):
+        logging.getLogger(__name__).warning("게시글 검수 실패, 원래 문구를 확인합니다.")
+        edited = {}
+    for key in properties:
+        if key in edited and _keeps_details(draft[key], edited[key], data["product_name"]):
+            try:
+                _check_body(key, edited[key], data)
+            except ValueError:
+                logging.getLogger(__name__).warning("검수한 %s에서 필수 정보가 누락됐습니다.", key)
+            else:
+                draft[key] = edited[key]
+                continue
+        _check_body(key, draft[key], data)
+    if "product_caption" in draft:
+        draft["product_caption"] = _append_price(draft["product_caption"], price)
+    return {key: draft[key] for key in properties}
+
+
+def _keeps_details(before: str, after: str, name: str) -> bool:
+    # 검수하면서 조리 시간·수량을 바꾸거나 품목명만 남기지 않게 한다.
+    numbers = r"\d+(?:[.,]\d+)*(?:\s*(?:초|분|시간|일|개|원|kg|g|ml|도))?"
+    if re.findall(numbers, before) != re.findall(numbers, after):
+        return False
+    if name in before and name not in after:
+        return False
+    slogans = ("오늘의 주인공", "식탁을 풍성하게", "특별한 순간", "완벽한 선택", "취향에 맞게 즐겨 보세요")
+    if any(phrase in after and phrase not in before for phrase in slogans):
+        return False
+    return not re.fullmatch(re.escape(name) + r"(?:입니다|이에요|예요)?[.!\s]*", after.strip())
+
+
+def _check_body(key: str, body: str, data: dict) -> None:
+    if not body.strip():
+        raise ValueError(f"{key}에 비어 있지 않은 문구가 필요합니다.")
+    if key == "usage_caption":
         selections = data.get("usage_selections")
-        if selections is None:
-            # Older jobs contain only the combined string. Keep their existing check.
+        if selections is None and "target" in data:
             selections = [item for item in re.split(r"[,，、·]", data["usage_example"]) if item.strip()]
             if not selections:
                 raise ValueError("usage_caption에 확정한 활용 예시가 필요합니다.")
-        _validate_usage_selections(selections, captions["usage_caption"])
-    if "product_caption" in captions:
-        body = _strip_trailing_price(captions["product_caption"], price_line)
-        if not body.strip():
-            raise ValueError("product_caption에 비어 있지 않은 문구가 필요합니다.")
-        captions["product_caption"] = _append_price(body, price_line)
-    return captions
+        _validate_usage_selections(selections or [], body)
 
 
 def _validate_usage_selections(selections: list[str], caption: str) -> None:
