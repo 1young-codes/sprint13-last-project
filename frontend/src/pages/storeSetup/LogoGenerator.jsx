@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import { absolute } from '../../api/postApi.js'
-import { downloadImage } from '../../api/downloadImage.js'
+import { downloadLogoPackage } from '../../api/logoPackage.js'
 import { formatElapsed } from '../../postForm.js'
-import { logoFileName } from '../../storeProfile.js'
 
 const ESTIMATE_MINUTES = 20 // 서버 실측 1,132초. 대기 시간 제외
 
@@ -64,13 +63,17 @@ function LogoProgress({ job, count, action, error, cancel }) {
 
 export default function LogoGenerator({ store, onSave, logo }) {
   const { job, waiting, action, error, start, cancel, refresh } = logo
+  const [packing, setPacking] = useState(false)
   const [downloadError, setDownloadError] = useState(false)
   const paths = job?.paths || []
   const selected = paths.find(path => path === store.logoPath)
   const busy = waiting || action === 'starting'
 
   async function download() {
-    const ok = await downloadImage(absolute(selected), logoFileName(store.name))
+    setPacking(true)
+    setDownloadError(false)
+    const ok = await downloadLogoPackage(absolute(selected), store.name)
+    setPacking(false)
     setDownloadError(!ok)
   }
 
@@ -109,8 +112,10 @@ export default function LogoGenerator({ store, onSave, logo }) {
             ))}
           </div>
           {paths.length > 0 && <div className="footer">
-            <span className="hint">후보를 누르면 게시글과 내 피드에 표시됩니다.</span>
-            <button className="primary" disabled={!selected} onClick={download}>AI 로고 내려받기</button>
+            <span className="hint">선택한 로고를 게시글과 내 피드에 표시합니다.<br />투명 원본 · 밝은 배경 · 어두운 배경 · 프로필용 2장</span>
+            <button className="primary" disabled={!selected || packing} onClick={download}>
+              {packing ? '로고 묶는 중…' : 'AI 로고 내려받기 (ZIP)'}
+            </button>
           </div>}
           {downloadError && <p className="error" role="alert">로고를 내려받지 못했습니다. 다시 시도해 주세요.</p>}
         </>
