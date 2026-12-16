@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import re
 from functools import lru_cache
 
 import numpy as np
@@ -69,9 +70,10 @@ Use one recognizable product detail to motivate the headline strokes, surface, o
 Choose only effects that support the product. Keep high contrast against the actual scene. Coordinate with
 the existing product name and price. Derive the face ink from the signature hue of the actual product, not
 a generic brown or metallic gel. Preserve Korean counters and avoid any white drop-shadow halo.
-Return JSON with material (precise English rendering instructions for
-the isolated title on white, including ink colours and edge treatment), rationale (Korean).""",
-                     dict(copy=texts, direction=direction, request=request), [to_float(image)])
+Return JSON with material (English description of ink colours, texture, strokes and edge treatment ONLY,
+no quoted text, digits, layout, supporting copy or pricing), rationale (Korean, including how it coordinates
+with the rest of the design). The artwork model sees only material and a separate exact headline.""",
+                     dict(headline=texts[0], direction=direction, request=request), [to_float(image)])
 
 
 def letter(model, tile, text, material, seed, *, inset=48):
@@ -81,6 +83,11 @@ def letter(model, tile, text, material, seed, *, inset=48):
     mask = ImageOps.contain(tile.getchannel("A"), (size[0] - 2*inset, size[1] - 2*inset), Image.Resampling.LANCZOS)
     guide.paste("black", ((size[0]-mask.width)//2, (size[1]-mask.height)//2,
                           (size[0]+mask.width)//2, (size[1]+mask.height)//2), mask)
+    # 상품명과 가격은 별도 조판한다. 기획 모델이 끼워 넣은 원고는 이미지 지시에서 제외한다.
+    material = " ".join(part for part in re.split(r"(?<=[.!?])\s+|\n+", material)
+                        if not re.search(r"[가-힣₩]|(?<![\w#])\d[\d,]*\d\b|\b(price|pricing|won|product name)\b", part, re.I))
+    if not material.strip():
+        raise ValueError("제목의 질감 설명에 판매 문구가 섞였습니다.")
     prompt = (f'Redesign only the existing exact Korean lettering "{text}". Keep every syllable, spacing, line '
               'break and counter readable. Professional custom illustration. ' + material +
               ' Use texture, outlines, highlights, shading or relief as directed within the lettering. '
