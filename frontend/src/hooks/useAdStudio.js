@@ -42,7 +42,7 @@ import {
 // 고치는 중이었으면 광고 상태의 editing_plan_id로 이어서 묻는다.
 
 const OFFLINE_LIMIT = 3 // 상태를 묻다가 연결이 이만큼 연달아 끊기면 실패로 본다
-const EMPTY_FORM = { productName: '', unit: '', price: '', usageExample: '', notes: '', idea: '', designs: 3 }
+const EMPTY_FORM = { productName: '', unit: '', price: '', usageExample: '', notes: '', idea: '', designs: 2 }
 
 export function useAdStudio() {
   const [view, setView] = useState('list')

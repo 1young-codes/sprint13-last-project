@@ -14,10 +14,14 @@ export const PLAN_LOST = '수정 요청을 다시 입력해 주세요.'
 
 // 예상 시간 (계약 2장. VM에서 재 보고 바꾼다)
 // 기획·모델 준비 시간과 시안별 생성 시간을 분리한다. 대기열은 포함하지 않는다.
-export function createEstimate(total = 3, elapsed = 0) {
-  const minutes = Math.ceil((120 + total * 900 - elapsed) / 60)
-  if (minutes <= 0) return '예상보다 오래 걸리고 있어요'
-  return elapsed ? `약 ${minutes}분 남음` : `예상 약 ${minutes}분 · 대기 시간 제외`
+export function createEstimate(total = 2, elapsed = 0) {
+  // 첫 시안은 준비 포함 18분, 재기획과 글자 수정이 겹치면 더 걸린다.
+  const low = Math.ceil((120 + total * 960 - elapsed) / 60)
+  const high = Math.ceil((120 + total * 1440 - elapsed) / 60)
+  if (high <= 0) return '예상보다 오래 걸리고 있어요'
+  if (low <= 0) return `약 ${high}분 이내로 예상해요`
+  const range = `${low}~${high}분`
+  return elapsed ? `약 ${range} 남음` : `예상 ${range} · 대기 시간 제외`
 }
 
 export function designLabel(item, versions) {
