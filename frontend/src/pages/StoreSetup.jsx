@@ -64,7 +64,7 @@ export default function StoreSetup({ store, onSave }) {
         <p className="hint">가게 프로필의 이름 아래에 나옵니다. {bio.length} / {MAX_STORE_BIO}자</p>
 
         <label className="field-label" htmlFor="storeCategory">
-          업종 <span className="optional">(선택)</span>
+          업종 <span className="optional">(AI 로고를 만들 때 필수)</span>
         </label>
         <input
           id="storeCategory"
@@ -86,7 +86,7 @@ export default function StoreSetup({ store, onSave }) {
           value={mood}
           onChange={(event) => setMood(event.target.value)}
         />
-        <p className="hint">업종과 분위기는 다음 단계에서 소개글을 만들 때 씁니다.</p>
+        <p className="hint">업종과 분위기는 로고와 소개글을 만들 때 씁니다.</p>
 
         <div className="footer">
           <span className="hint" role="status">

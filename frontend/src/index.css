@@ -1137,6 +1137,43 @@ input[aria-invalid='true'] {
   font-size: 16px;
 }
 
+.logo-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 12px;
+  margin-top: 16px;
+  font-size: 14px;
+}
+
+.logo-options select,
+.logo-options input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.logo-options select {
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+}
+
+.profile-card .footer {
+  flex-wrap: wrap;
+}
+
+.profile-card .footer button {
+  flex-shrink: 0;
+}
+
+img.avatar, .logo-choice img {
+  object-fit: contain;
+  background: white;
+}
+
 .logo-choices {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -1145,6 +1182,7 @@ input[aria-invalid='true'] {
 }
 
 .logo-choice {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
