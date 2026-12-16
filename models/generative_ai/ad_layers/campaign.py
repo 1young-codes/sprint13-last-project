@@ -81,7 +81,10 @@ def inspect_title(ai, raw, text, request, master=None):
     images = [to_float(raw)]
     if master is not None:
         images.append(to_float(on_white(master)))
-    check = ask_stage(ai, "poster_title_check", """Inspect isolated Korean lettering in image 1.
+    check = ask_stage(ai, "poster_title_check", """Inspect ONLY isolated Korean lettering in image 1.
+This is a title asset, not the poster. Ignore all requests about products, props, backgrounds, scene
+framing and other copy. Their absence is required. Set clean=true if the title is intact with no
+unrelated marks or extra content apart from a separable label below. Never require a product photo.
 Transcribe its headline exactly. If an extra price or label is entirely BELOW the headline,
 return the separating whitespace y coordinate (0..1000); otherwise use 0. Reject other extras.
 Check finish, legibility, colour, tactile detail and relief. Flag muddy or nearly black ink.

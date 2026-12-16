@@ -138,3 +138,18 @@ def test_guided_poster_uses_chosen_master_without_redrawing(poster, tmp_path, mo
     monkeypatch.setattr(service.campaign, "finish", check)
     service.run(*poster, count=2, draft=draft)
     assert len(load_history(poster[-1])["versions"]) == 1
+
+
+def test_lettering_check_excludes_scene_instructions(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    model = SimpleNamespace(use_lora=lambda *args: None)
+    monkeypatch.setitem(sys.modules, "models.generative_ai.fast_image_generation.qwen_image_model",
+                        SimpleNamespace(QwenImageModel=lambda: model))
+    monkeypatch.setattr(service.campaign, "design", lambda *args: {"material": "orange"})
+    requests = []
+    monkeypatch.setattr(service.campaign, "letter", lambda *a, **kw: requests.append(kw["request"]))
+    state = dict(phase="lettering", revision=2, idea="팬과 손잡이 전체", style="소스 질감", headline="떡볶이")
+    service.prepare_step(tmp_path, state, Image.new("RGB", (96, 96)), {}, service.Progress(None, 1), {})
+    assert requests == ["소스 질감"]

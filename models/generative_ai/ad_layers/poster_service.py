@@ -133,7 +133,7 @@ def prepare_step(draft, state, photo, fields, ai, rule):
         ai.index = 1
         ai.report("typeset", step="poster_material")
         campaign.letter(model, guide, text, art["material"], revision, folder=draft, info=info,
-                        ai=ai, request=request)
+                        ai=ai, request=state["style"])
         result = {"headline": text, "info": info, "art": art, "style": state["style"]}
     (draft / f"{revision}.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
@@ -199,6 +199,7 @@ def run(photo_path, fields_path, output, idea="", count=3, ratio="1:1", draft=No
             try:
                 return prepare_step(draft, state, photo, fields, ai, rule)
             except ValueError as error:
+                print(f"{state['phase']} 검수 보류: {error}", flush=True)
                 raise UserFacingError("시안을 확인하지 못했어요. 같은 단계에서 다시 시도해 주세요.") from error
         locked_title = approved_title(draft, state)
         with Image.open(draft / locked_title["info"]["master"]) as source:
