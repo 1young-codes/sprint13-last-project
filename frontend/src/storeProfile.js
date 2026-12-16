@@ -7,7 +7,7 @@ import { MAX_STORE_BIO } from './api/storeApi.js'
 
 export const MAX_BIOS = 3
 
-// 로고 모양. 지금은 가게 이름 글자를 코드로 그린다. 이미지 모델로 만든 로고가 준비되면 이 목록 대신 그 결과를 쓴다.
+// 로고 모양. 서버 없이도 고를 수 있는 글자 로고 색상이다.
 //   background: 바탕색, color: 글자색, ring: 글자 둘레 원의 색(없으면 그리지 않음)
 export const LOGO_STYLES = [
   { id: 'navy', label: '남색', background: '#1f3a8a', color: '#ffffff', ring: null },

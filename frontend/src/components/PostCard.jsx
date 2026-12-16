@@ -1,3 +1,4 @@
+import StoreAvatar from './StoreAvatar.jsx'
 import { useEffect, useState } from 'react'
 import { postSlides, usageSlides } from '../postSlides.js'
 import { formatDuration, redoSeconds } from '../anglePresets.js'
@@ -105,7 +106,7 @@ export default function PostCard({
 
       <div className="post-body">
         <header className="post-head">
-          <span className="avatar">로고</span>
+          <StoreAvatar />
           <strong>{storeName}</strong>
           <span className={`badge ${kind}`}>{label.badge}</span>
         </header>

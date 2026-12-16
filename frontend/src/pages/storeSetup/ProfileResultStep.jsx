@@ -1,3 +1,4 @@
+import LogoGenerator from './LogoGenerator.jsx'
 import { MAX_STORE_BIO } from '../../api/storeApi.js'
 import { USE_SAMPLE } from '../../api/postApi.js'
 import { useStoreProfile } from '../../hooks/useStoreProfile.js'
@@ -6,7 +7,7 @@ import { useStoreProfile } from '../../hooks/useStoreProfile.js'
 // 인스타그램 API로는 프로필을 바꿀 수 없어서, 로고는 내려받고 소개글은 복사해 사장님이 인스타그램 앱에 직접 넣는다.
 // 동작은 hooks/useStoreProfile.js가 맡고, 이 파일은 화면 모양만 맡는다.
 //   store: 저장된 가게 정보, onSave(store): 저장하기, onUseBio(text): 고른 소개글을 한 줄 소개로 저장, onBack(): 입력으로
-export default function ProfileResultStep({ store, onSave, onUseBio, onBack }) {
+export default function ProfileResultStep({ logo, store, onSave, onUseBio, onBack }) {
   const { logos, chosen, chooseLogo, download, bios, bioState, makeBios, copied, copyFailed, copy } = useStoreProfile({ store, onSave })
   const loading = bioState === 'loading'
 
@@ -18,17 +19,18 @@ export default function ProfileResultStep({ store, onSave, onUseBio, onBack }) {
       </p>
       {USE_SAMPLE && <p className="hint">지금은 서버 없이 예시 소개글을 보여줍니다.</p>}
 
+      {!USE_SAMPLE && <LogoGenerator key={store.name} store={store} onSave={onSave} logo={logo} />}
+
       <div className="card profile-card">
-        <h2>프로필 사진 (로고)</h2>
+        <h2>글자 로고</h2>
         <p className="hint">마음에 드는 색을 고르세요. 인스타그램은 프로필 사진을 동그랗게 잘라 보여 줍니다.</p>
-        <div className="logo-choices" role="radiogroup" aria-label="로고 색">
+        <div className="logo-choices" role="group" aria-label="로고 색">
           {logos.map((logo) => (
             <button
               key={logo.id}
               type="button"
-              role="radio"
-              aria-checked={logo.id === chosen}
-              className={`logo-choice${logo.id === chosen ? ' on' : ''}`}
+              aria-pressed={(USE_SAMPLE || !store.logoPath) && logo.id === chosen}
+              className={`logo-choice${(USE_SAMPLE || !store.logoPath) && logo.id === chosen ? ' on' : ''}`}
               onClick={() => chooseLogo(logo.id)}
             >
               <img src={logo.url} alt={`${logo.label} 로고 미리보기`} />
@@ -38,7 +40,7 @@ export default function ProfileResultStep({ store, onSave, onUseBio, onBack }) {
         </div>
         <div className="footer">
           <span className="hint">가게 이름 글자로 만든 1080×1080 그림 파일(PNG)입니다.</span>
-          <button type="button" className="primary" onClick={download}>로고 내려받기</button>
+          <button type="button" className="primary" onClick={download}>글자 로고 내려받기</button>
         </div>
       </div>
 

@@ -1,6 +1,6 @@
 import DesktopApp from './desktop/DesktopApp.jsx'
 import MobileApp from './mobile/MobileApp.jsx'
-import { useApp } from './hooks/useApp.js'
+import { StoreContext, useApp } from './hooks/useApp.js'
 import { useIsMobile } from './hooks/useIsMobile.js'
 
 // 앱의 시작점. 동작(useApp)과 화면 틀을 잇기만 한다.
@@ -9,5 +9,9 @@ import { useIsMobile } from './hooks/useIsMobile.js'
 export default function App() {
   const app = useApp()
   const isMobile = useIsMobile()
-  return isMobile ? <MobileApp app={app} /> : <DesktopApp app={app} />
+  return (
+    <StoreContext.Provider value={app.store}>
+      {isMobile ? <MobileApp app={app} /> : <DesktopApp app={app} />}
+    </StoreContext.Provider>
+  )
 }
