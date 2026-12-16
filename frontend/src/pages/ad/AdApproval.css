@@ -30,3 +30,15 @@
   .approval-steps li { font-size: 13px; }
   .approval-body h2 { font-size: 20px; }
 }
+
+.proof-editor { display: grid; gap: 12px; min-width: 0; padding-top: 12px; }
+.proof-editor h3 { margin: 0; }
+.proof-request { display: flex; gap: 8px; }
+.proof-request button { flex: none; }
+.proof-editor .proof-change { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px 10px;
+  margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.proof-change:has(:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.proof-change input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.proof-change span { grid-column: 2; font-size: 15px; line-height: 1.5; font-weight: 400; overflow-wrap: anywhere; }
+.proof-change i { display: inline-block; width: 14px; height: 14px; border-radius: 50%; margin-right: 6px; }
+@media (max-width: 480px) { .proof-request { flex-direction: column; } }

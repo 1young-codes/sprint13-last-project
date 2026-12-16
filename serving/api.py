@@ -390,7 +390,7 @@ def draft_result(ad):
         raise ValueError("슬로건이 달라졌어요. 다시 시도해 주세요.")
     prior = ad["proofs"] if ad.get("proof_headline") == ad["headline"] else []
     batch = result.get("proofs", [rev])
-    message = "검수를 통과한 시안만 표시합니다." if len(batch) < 3 else ""
+    message = "검수를 통과한 시안만 표시합니다." if len(batch) < 3 and not ad.get("revision_plan") else ""
     return dict(status="awaiting", proofs=[*prior, *batch], proof_headline=ad["headline"], message=message)
 
 
@@ -438,7 +438,9 @@ def ad_create_process(ad_id: str) -> None:
     logs = AD_DIR / ".logs"
     logs.mkdir(exist_ok=True)
     expired, last = [], ""
-    with (nullcontext() if phase == "slogan" else gpu_released()), open(logs / f"{ad_id}.log", "a", encoding="utf-8") as out:
+    plan = ad.get("revision_plan") or {}
+    color_only = plan.get("scopes") == ["color"] and not plan.get("color_target")
+    with (nullcontext() if phase == "slogan" or color_only else gpu_released()), open(logs / f"{ad_id}.log", "a", encoding="utf-8") as out:
         # stdout은 단계를 읽느라 PIPE, stderr는 파일로 바로 보낸다. 둘 다 PIPE면 읽지 않는 쪽 버퍼가 차서 멈출 수 있다
         process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=out, text=True, encoding="utf-8")
         timer = threading.Timer(timeout, lambda: (expired.append(True), process.kill()))
@@ -1248,6 +1250,7 @@ def create_app() -> FastAPI:
                 return {key: ad[key] for key in ("ad_id", "status", "stage", "message", "fields", "created")} | draft | {
                     "queue_position": waiting.index(ad_id) + running if ad["status"] == "queued" else None,
                     "progress": {"total": ad["designs"], **ad.get("progress", {}),
+                                 "revising": bool(ad.get("revision_plan")),
                                  "elapsed": round(time.monotonic() - ad["started"]) if "started" in ad else 0},
                     "current": None, "image_url": None, "editing_plan_id": None}
         ad_folder(ad_id)  # 메모리에 없으면(서버를 다시 켠 뒤) 디스크에서 찾는다. 만들던 중이었다면 404
@@ -1255,9 +1258,37 @@ def create_app() -> FastAPI:
         with lock:
             return view | {"editing_plan_id": editing_plan(ad_id)}
 
+    @app.post("/ads/{ad_id}/proofs/{number}/plan")
+    def plan_proof(ad_id: str, number: int, revision: int = Body(...), request: str = Body("")):
+        from models.generative_ai.ad_layers.proof_edit import propose
+
+        if len(request) > MAX_REQUEST:
+            bad(f"요청은 {MAX_REQUEST}자 이내로 적어 주세요.")
+        with lock:
+            ad = find_ad(ad_id)
+            if (not ad or ad["status"] != "awaiting" or revision != ad.get("revision")
+                    or number not in ad.get("proofs", [])):
+                raise HTTPException(status_code=409, detail="현재 글자 시안을 다시 선택해 주세요.")
+            folder = draft_dir(ad_id)
+            source = json.loads((folder / f"{number}.json").read_text(encoding="utf-8"))
+            with Image.open(folder / source["info"]["master"]) as image:
+                master = image.convert("RGBA")
+        try:
+            plan = propose(master, ad["headline"], request.strip())
+        except Exception:
+            log.exception("%s 글자 분석 실패", ad_id)
+            raise HTTPException(status_code=502, detail="글자 분석에 실패했어요. 다시 시도해 주세요.")
+        with lock:
+            if ads.get(ad_id) is not ad or ad["status"] != "awaiting":
+                raise HTTPException(status_code=409, detail="시안이 변경됐어요. 다시 열어 주세요.")
+            plan.update(selected=number, plan_id=secrets.token_hex(12))
+            ad["proof_plan"] = plan
+            return plan
+
     @app.post("/ads/{ad_id}/advance", status_code=202)
     def advance_ad(ad_id: str, action: str = Body(...), revision: int = Body(...),
-                   headline: str = Body(""), style: str = Body(""), selected: int = Body(0)):
+                   headline: str = Body(""), style: str = Body(""), selected: int = Body(0),
+                   plan_id: str = Body(""), scopes: list[str] | None = Body(None)):
         from models.generative_ai.ad_layers.creative_brief import MAX_HEADLINE_LENGTH
 
         with lock:
@@ -1265,7 +1296,18 @@ def create_app() -> FastAPI:
             if not ad or ad.get("status") != "awaiting" or revision != ad["revision"] or ad_command is None:
                 raise HTTPException(status_code=409, detail="이미 진행됐거나 변경된 작업이에요. 다시 열어 주세요.")
             ad = ad.copy()
-            if action == "lettering":
+            plan = ad.pop("proof_plan", None)
+            ad.pop("revision_plan", None)
+            if action == "revise":
+                from models.generative_ai.ad_layers.proof_edit import SCOPES
+
+                if not plan or plan["plan_id"] != plan_id or plan["selected"] != selected or selected not in ad["proofs"]:
+                    raise HTTPException(status_code=409, detail="수정안을 다시 확인해 주세요.")
+                if not scopes or not set(scopes).issubset(SCOPES):
+                    bad("수정할 항목을 선택해 주세요.")
+                ad["revision_plan"] = dict(plan, scopes=list(dict.fromkeys(scopes)))
+                action = "lettering"
+            elif action == "lettering":
                 headline = " ".join(headline.split())
                 if not headline or len(headline) > MAX_HEADLINE_LENGTH or len(style) > MAX_REQUEST:
                     bad(f"슬로건은 1~{MAX_HEADLINE_LENGTH}자, 요청은 {MAX_REQUEST}자 이내로 적어 주세요.")

@@ -173,6 +173,13 @@ export const proofLook = (n) => n % 3 === 0
   : n % 3 === -1 ? { headlineColor: '#1853ac', headlineFont: 'sans-serif' }
   : { headlineColor: '#16483b', headlineFont: 'serif' }
 
+export async function planProof(id) {
+  if (!ads[id]) return no(404, '없는 광고입니다.')
+  return ok({ analysis: '예시 모드에서는 실제 분석이나 글자 수정 없이 선택 과정만 확인할 수 있어요.',
+    color: '파랑으로 변경', hex: '#1853ac', shape: '둥근 획으로 변경', effect: '입체감 추가',
+    size: '첫 단어 확대', recommended: [] })
+}
+
 export async function advanceAd(adId, { revision, action, selected, headline, style }) {
   const ad = ads[adId]
   if (!ad || ad.status !== 'awaiting' || revision !== ad.draft.revision) return no(409, '다시 열어 주세요.')
@@ -182,6 +189,8 @@ export async function advanceAd(adId, { revision, action, selected, headline, st
     Object.assign(ad.versions[0].look, proofLook(selected), { headline: draft.headline })
     ad.status = 'creating'
     ad.createdAt = Date.now()
+  } else if (action === 'revise') {
+    draft.proofs.push(-3 * (revision + 1))
   } else if (action === 'lettering') {
     if (headline !== draft.headline) draft.proofs = []
     draft.headline = headline
@@ -193,7 +202,7 @@ export async function advanceAd(adId, { revision, action, selected, headline, st
     draft.slogans = [draft.headline]
   }
   draft.revision++
-  draft.phase = action
+  draft.phase = action === 'revise' ? 'lettering' : action
   save()
   return ok({ ad_id: adId })
 }

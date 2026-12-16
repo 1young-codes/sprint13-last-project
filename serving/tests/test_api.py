@@ -1244,10 +1244,12 @@ if "--draft" in sys.argv:
         if state["phase"] == "slogan":
             result = {"slogans":["참도미 한 점","입안 가득"]}
         else:
-            if state["style"] == "실패":
+            if state["style"] == "실패" and not state.get("revision_plan"):
                 sys.exit(1)
             Image.open(photo).save(draft/"master.png")
             result = {"headline":state["headline"],"proofs":[-6,-7,-8]}
+            if state.get("revision_plan"):
+                result["proofs"] = [-12]
             for number in result["proofs"]:
                 (draft/f"{number}.json").write_text(json.dumps({"info":{"master":"master.png"}}))
             print(json.dumps({"stage":"typeset","candidate":3,"total":3}), flush=True)
@@ -1547,7 +1549,7 @@ def test_logo_without_models_is_409(client, logo_dir, monkeypatch):
     assert client.post("/logos", data=LOGO_FIELDS).status_code == 409
 
 
-def test_guided_ad_two_approvals_resume_retry_and_cancel(client, ad_dir):
+def test_guided_ad_two_approvals_resume_retry_and_cancel(client, ad_dir, monkeypatch):
     def create():
         res = client.post("/ads/guided", data=AD_FIELDS, files={"photo": ("p.png", png(), "image/png")})
         return res.json()["ad_id"]
@@ -1577,7 +1579,15 @@ def test_guided_ad_two_approvals_resume_retry_and_cancel(client, ad_dir):
     retry = wait_ad(client, ad, ("awaiting",))
     assert retry["message"] and retry["proofs"] == [-6, -7, -8] and retry["headline"] == second["headline"]
     assert submit("poster", 3, selected=3).status_code == 422
-    assert submit("poster", 3, selected=-7).status_code == 202
+    from models.generative_ai.ad_layers import proof_edit
+    monkeypatch.setattr(proof_edit, "propose", lambda *args: {"color_target": "", "hex": "#112233"})
+    plan = client.post(url + "/proofs/-7/plan", json={"revision": 3, "request": "색만"}).json()
+    assert submit("revise", 3, selected=-8, plan_id=plan["plan_id"], scopes=["color"]).status_code == 409
+    assert submit("revise", 3, selected=-7, plan_id=plan["plan_id"], scopes=["bad"]).status_code == 422
+    assert submit("revise", 3, selected=-7, plan_id=plan["plan_id"], scopes=["color"]).status_code == 202
+    revised = wait_ad(client, ad, ("awaiting",))
+    assert revised["proofs"] == [-6, -7, -8, -12] and not revised["message"]
+    assert submit("poster", 4, selected=-12).status_code == 202
     assert wait_ad(client, ad)["status"] == "ready"
     assert not api.draft_dir(ad).exists()
     other = create()

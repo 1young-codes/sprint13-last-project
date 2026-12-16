@@ -241,7 +241,7 @@ export function useAdStudio() {
       return
     }
     setCreateStartedAt(startedAt(`ad:${adId}`, { fresh: true }))
-    setAd({ ...ad, phase: action, status: 'queued', stage: null, message: '', progress: null })
+    setAd({ ...ad, phase: action === 'revise' ? 'lettering' : action, status: 'queued', stage: null, message: '', progress: { revising: action === 'revise' } })
   }
 
   // 만드는 중 그만두기. 서버가 아직 정리 중이어도 기다리지 않고 입력 칸으로 돌아간다 (계약 3-2)

@@ -148,7 +148,7 @@ def fit_title(master, size, angle=0):
     return ImageOps.contain(glyphs, size, Image.Resampling.LANCZOS)
 
 
-def letter(model, tile, text, material, seed, *, inset=48, ai=None, request="", folder=None, info=None, master=None):
+def letter(model, tile, text, material, seed, *, inset=48, ai=None, request="", folder=None, info=None, master=None, edit=None):
     """생성한 글자 가장자리의 백색 매트를 제거한다. 원래 글자 상자 안에서 종횡비를 유지한다."""
     size = (1024, 512) if tile.width > 1.6 * tile.height else (896, 896)
     guide = Image.new("RGB", size, "white")
@@ -166,6 +166,10 @@ def letter(model, tile, text, material, seed, *, inset=48, ai=None, request="", 
               'break and counter readable. Professional custom illustration. ' + material +
               ' Use texture, outlines, highlights, shading or relief as directed within the lettering. '
               'Isolated on pure white, crisp nonwhite outer edges. No extra words, objects, frames or logos.')
+    if edit:
+        prompt = (f'Edit this exact Korean title "{text}" in the supplied image. Apply only these changes: '
+                  + edit + '. Keep all other colours, surfaces, letter shapes, line breaks and sizes unchanged. '
+                  'Keep all syllables intact, with clean margins on pure white. Do not add any other content.')
     if inset > 48:
         prompt += " Shrink the whole wordmark into the centre. Leave all four outer margins completely white."
     raw = model.edit(guide, prompt, seed, 25, size=size).convert("RGB")

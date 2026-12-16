@@ -163,6 +163,10 @@ def prepare_step(draft, state, photo, fields, ai, rule):
         brief = poster_ad.plan_poster_copy(ai, photo, fields, state["idea"], rule)
         options = [brief["headline"], *brief.get("copy_choice", {}).get("options", [])]
         result = {"slogans": list(dict.fromkeys(options))[:5]}
+    elif state.get("revision_plan"):
+        from .proof_edit import revise
+
+        result = revise(draft, state, ai)
     else:
         from ..fast_image_generation.qwen_image_model import QwenImageModel
 

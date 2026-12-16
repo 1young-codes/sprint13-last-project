@@ -159,3 +159,43 @@ def test_lettering_check_excludes_scene_instructions(tmp_path, monkeypatch):
     assert [r[0] for r in requests] == ["소스 질감"] * 3
     assert len({r[1] for r in requests}) == len({r[2] for r in requests}) == 3
     assert json.loads((tmp_path / "2.json").read_text(encoding="utf-8"))["proofs"] == [-6, -7, -8]
+
+
+def test_color_revision_preserves_mask_and_input(monkeypatch):
+    from models.generative_ai.ad_layers import proof_edit
+
+    master = Image.new("RGBA", (5, 1))
+    master.putdata([(0, 0, 0, 0), (10, 10, 10, 125), (20, 20, 20, 255),
+                    (70, 70, 70, 255), (240, 240, 240, 255)])
+    original = master.tobytes()
+    edited = proof_edit.recolor(master, "#cc4422")
+    assert edited.getchannel("A").tobytes() == master.getchannel("A").tobytes()
+    assert master.tobytes() == original and edited.getpixel((3, 0))[:3] == (204, 68, 34)
+    assert edited.getpixel((2, 0))[0] < 204 < edited.getpixel((4, 0))[0]
+    monkeypatch.setattr(interpret, "Interpreter", lambda: None)
+    answer = dict(analysis="유광", color="주황", shape="둥글게", effect="무광", size="확대",
+                  hex="#cc4422", recommended=["color"])
+    monkeypatch.setattr(proof_edit, "ask_stage", lambda *args: answer)
+    assert proof_edit.propose(master, "한곳에", "색만")["recommended"] == ["color"]
+    answer.update(target="없는말", recommended=["size"])
+    with pytest.raises(ValueError):
+        proof_edit.propose(master, "한곳에", "없는말만 확대")
+
+
+def test_word_edit_only_cuts_separated_words():
+    from models.generative_ai.ad_layers.proof_edit import enlarge, word_box
+
+    tile = Image.new("RGBA", (110, 70))
+    pen = ImageDraw.Draw(tile)
+    pen.rectangle((0, 0, 109, 19), fill="green")
+    pen.rectangle((0, 40, 49, 69), fill="red")
+    pen.rectangle((60, 40, 109, 69), fill="blue")
+    box = word_box(tile, "위쪽 잔액을 한곳에", "한곳에")
+    assert box == (60, 40, 110, 70)
+    result = enlarge(tile, box)
+    assert result.width > tile.width and result.height > tile.height
+    assert result.crop((0, 0, 110, 20)).tobytes() == tile.crop((0, 0, 110, 20)).tobytes()
+    assert result.getpixel((120, 55)) == (0, 0, 255, 255)
+    assert word_box(tile, "위쪽 잔액을 한곳에", "곳") is None
+    assert word_box(tile, "위쪽 한곳에 한곳에", "한곳에") is None
+    assert word_box(tile, "위쪽 한곳에", "한곳에") is None

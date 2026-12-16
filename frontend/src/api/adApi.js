@@ -72,6 +72,9 @@ export async function createAd({ photo, form }) {
 }
 
 // 광고 하나의 상태: { status, stage, queue_position, message, current, image_url, fields, created, editing_plan_id }
+export const planProof = (id, number, data) => USE_SAMPLE
+  ? sample.planProof(id)
+  : call(adUrl(id, `/proofs/${number}/plan`), '글자를 분석하지 못했어요.', postJson(data))
 export const proofUrl = (id, number) => adUrl(id, `/proofs/${number}`)
 export const advanceAd = (id, data) => (USE_SAMPLE ? sample.advanceAd(id, data)
   : call(adUrl(id, '/advance'), '선택한 단계로 넘어가지 못했어요.', postJson(data)))
