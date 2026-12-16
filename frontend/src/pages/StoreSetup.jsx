@@ -76,7 +76,7 @@ export default function StoreSetup({ store, onSave }) {
         />
 
         <label className="field-label" htmlFor="storeMood">
-          분위기 <span className="optional">(선택)</span>
+          분위기 · 게시글 기본 말투 <span className="optional">(선택)</span>
         </label>
         <input
           id="storeMood"

@@ -87,6 +87,23 @@ export default function InputStep({ post }) {
       {/* 직접 적은 메모는 쉼표가 있어도 사진 1장이라(#73), 여러 장을 기대하지 않게 장수를 알려 준다 */}
       <p className="hint">추천을 고르거나 활용 방법을 직접 적어주세요. 사진은 고른 추천마다 1장, 직접 적은 내용은 쉼표가 있어도 통째로 1장 만듭니다.</p>
 
+      <label className="field-label" htmlFor="tone">게시글 말투 <span className="optional">(선택)</span></label>
+      <input
+        id="tone"
+        type="text"
+        list="post-tones"
+        placeholder="가게 설정 따르기"
+        maxLength={150}
+        value={form.tone}
+        onChange={(event) => setField('tone', event.target.value)}
+      />
+      <datalist id="post-tones">
+        <option value="밝고 활기차게" />
+        <option value="차분하고 신뢰감 있게" />
+        <option value="따뜻하고 친근하게" />
+        <option value="담백하고 간결하게" />
+      </datalist>
+      <p className="hint">이번 게시글에 쓸 말투를 고르거나 직접 적어 주세요. 비워 두면 가게 설정의 분위기를 따릅니다.</p>
       <label className="field-label" htmlFor="notes">기타 <span className="optional">(선택)</span></label>
       <textarea
         id="notes"

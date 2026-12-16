@@ -1,7 +1,7 @@
 // 게시글 만들기 입력값 검사. 화면 모양과 서버 연결이 들어 있지 않아 테스트에서 바로 부를 수 있다.
 
 // 문구 생성 함수(유진님, generate_product_captions)가 받는 값과 같은 칸
-export const EMPTY_FORM = { productName: '', unit: '', price: '', usageSelections: [], usageNote: '', notes: '' }
+export const EMPTY_FORM = { productName: '', unit: '', price: '', usageSelections: [], usageNote: '', notes: '', tone: '' }
 
 // 가격은 0보다 큰 정수만 받는다. 쉼표나 '원'을 붙여 써도 숫자만 읽는다.
 export function parsePrice(text) {

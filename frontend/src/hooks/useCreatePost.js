@@ -10,6 +10,7 @@ import {
   reviseCaptions,
   rewriteCaption,
 } from '../api/postApi.js'
+import { loadStore } from '../api/storeApi.js'
 import { publishPosts } from '../api/feedApi.js'
 import { EMPTY_FORM, hasStarted, missingFields, parsePrice, toggleUsageSelection, usagePayload, usagePhotoItems } from '../postForm.js'
 import { postProgress } from '../postProgress.js'
@@ -114,6 +115,7 @@ export function useCreatePost({ onPublished } = {}) {
         priceKrw: price,
         ...usagePayload(form),
         notes: form.notes.trim(),
+        tone: form.tone.trim() || loadStore().mood,
         angles,
       })
       // startedAt: 지난 시간을 보여 주려고, usageCount: 활용 예시 사진 수만큼 예상 시간을 늘리려고
