@@ -282,6 +282,7 @@ function RequestForm({ studio }) {
   return (
     <form className="card ad-request" onSubmit={submit}>
       <label className="field-label" htmlFor="adRequest">어떻게 고칠까요?</label>
+      <p className="hint">제목을 새로 그리려면 “입체적인 레터링으로 바꿔줘”처럼 요청하세요.</p>
       <textarea
         id="adRequest"
         rows={3}

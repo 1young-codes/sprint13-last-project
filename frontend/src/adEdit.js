@@ -15,9 +15,9 @@ export const PLAN_LOST = '수정 요청을 다시 입력해 주세요.'
 // 예상 시간 (계약 2장. VM에서 재 보고 바꾼다)
 // 기획·모델 준비 시간과 시안별 생성 시간을 분리한다. 대기열은 포함하지 않는다.
 export function createEstimate(total = 2, elapsed = 0) {
-  // 첫 시안은 준비 포함 18분, 재기획과 글자 수정이 겹치면 더 걸린다.
-  const low = Math.ceil((120 + total * 960 - elapsed) / 60)
-  const high = Math.ceil((120 + total * 1440 - elapsed) / 60)
+  // 기존 첫 시안 실측 18분에 레터링·독립 검수 시간을 더한 추정치다.
+  const low = Math.ceil((120 + total * 1080 - elapsed) / 60)
+  const high = Math.ceil((120 + total * 1800 - elapsed) / 60)
   if (high <= 0) return '예상보다 오래 걸리고 있어요'
   if (low <= 0) return `약 ${high}분 이내로 예상해요`
   const range = `${low}~${high}분`
@@ -31,7 +31,7 @@ export function designLabel(item, versions) {
   return `${edits.findIndex((v) => v.id === item.id) + 1}번째 수정`
 }
 export const FAST_ESTIMATE = '30초쯤 걸려요.'
-export const SLOW_ESTIMATE = '사진을 고치는 수정이라 2~3분쯤 걸려요.'
+export const SLOW_ESTIMATE = '이미지를 새로 그리고 검수해 몇 분 걸릴 수 있어요.'
 
 // 만드는 중 단계별 문장 (계약 3-2 GET /ads/{ad_id})
 const STAGE_TEXT = {
@@ -65,7 +65,7 @@ export const isEditing = (status) => status === 'queued' || status === 'running'
 
 // 빠른 수정: 글자만, 또는 색감·밝기(image_tone)만. 색감·밝기는 사진 수정이지만 그래픽 메모리 없이 몇 초면 끝난다 (계약 3-2)
 export function isFastPlan(steps) {
-  return steps.every((step) => step.layer === 'text' || step.branch === 'image_tone')
+  return steps.every((step) => (step.layer === 'text' && step.branch !== 'text_lettering') || step.branch === 'image_tone')
 }
 
 // POST /ads/{ad_id}/edit 또는 .../answer 응답(수정 계획)을 화면 값으로 바꾼다.

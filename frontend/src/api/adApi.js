@@ -61,6 +61,7 @@ export async function createAd({ photo, form }) {
     notes: form.notes.trim(),
     idea: form.idea.trim(),
     designs: String(form.designs ?? 2),
+    ratio: form.ratio ?? '1:1',
   }
   if (USE_SAMPLE) return sample.createAd({ photo, fields })
   const data = new FormData()

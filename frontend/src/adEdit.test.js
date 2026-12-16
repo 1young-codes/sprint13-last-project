@@ -5,8 +5,8 @@ import { createEstimate, designLabel, checkAdForm, createProgressText, editProgr
 // 계약 문서(#80) 3-2의 수정 계획 예시
 const step = (branch, layer, summary) => ({ branch, label: branch, layer, summary, arguments: {} })
 test('생성 예상 시간은 시안 수와 경과 시간에 따라 바뀐다', () => {
-  assert.match(createEstimate(1), /18~26분/)
-  assert.match(createEstimate(2, 2100), /15분 이내/)
+  assert.match(createEstimate(1), /20~32분/)
+  assert.match(createEstimate(2, 2400), /22분 이내/)
   assert.notEqual(createEstimate(1), createEstimate(3))
   assert.notEqual(createEstimate(2, 60), createEstimate(2, 180))
   assert.match(createEstimate(2, 9000), /오래/)
@@ -67,4 +67,9 @@ test('광고 만들기 입력: 사진·품목·가격이 필수, 가격은 0보�
   assert.equal(checkAdForm({ ...form, price: '0' }, true).priceError, true)
   assert.equal(checkAdForm({ ...form, price: '2만원' }, true).canStart, false)
   assert.deepEqual(checkAdForm({ ...form, idea: 'a'.repeat(201) }, true).tooLong, ['분위기'])
+})
+
+test('생성형 제목은 빠른 글꼴 교체와 소요 시간 안내가 다르다', () => {
+  assert.equal(readPlan({ steps: [step('text_lettering', 'text', '레터링')] }).fast, false)
+  assert.equal(readPlan({ steps: [step('text_font', 'text', '글꼴')] }).fast, true)
 })

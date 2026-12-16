@@ -31,7 +31,7 @@ export default function AdForm({ studio }) {
         {ads?.length > 0 && <button type="button" className="link" onClick={showList}>← 광고 목록</button>}
       </div>
       <h1>광고로 만들 제품을 알려주세요</h1>
-      <p className="lead">사진 한 장과 상품 정보를 넣으면 글자와 배경이 들어간 정사각형 광고 사진을 만듭니다.</p>
+      <p className="lead">사진 한 장과 상품 정보를 넣으면 글자와 배경이 들어간 광고 포스터를 만듭니다.</p>
       <div className="card form">
         <label className="field-label">제품 사진</label>
         <PhotoDrop previewUrl={photoUrl} onChange={changePhoto} />
@@ -54,6 +54,19 @@ export default function AdForm({ studio }) {
           </div>
         </div>
 
+        {!USE_SAMPLE && (
+          <fieldset className="ad-designs">
+            <legend className="field-label">포스터 비율</legend>
+            <div className="chips">
+              {['1:1', '4:5', '9:16'].map((ratio) => (
+                <button key={ratio} type="button" aria-pressed={form.ratio === ratio}
+                  className={form.ratio === ratio ? 'chip on' : 'chip'}
+                  onClick={() => setField('ratio', ratio)}>{ratio}</button>
+              ))}
+            </div>
+            <p className="hint">{{ '1:1': '정사각형 · 2048 × 2048', '4:5': '세로 피드 · 1792 × 2240', '9:16': '스토리 · 1440 × 2560' }[form.ratio]}</p>
+          </fieldset>
+        )}
         {!USE_SAMPLE && (
           <fieldset className="ad-designs">
             <legend className="field-label">디자인 시안 수</legend>

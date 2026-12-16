@@ -1257,9 +1257,14 @@ input[aria-invalid='true'] {
   overflow: hidden;
 }
 
+.ad-picture:has(img) {
+  aspect-ratio: auto;
+}
+
 .ad-picture img {
   width: 100%;
-  height: 100%;
+  height: auto;
+  max-height: 74vh;
   object-fit: contain;
   background: #f0f1f4;
 }
