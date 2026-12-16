@@ -16,7 +16,8 @@ max_curved_fov_deg = 180                  # 어안처럼 휘는 렌즈 프리셋
 [rotate]
 # 회전 프리셋: 원본 사진을 새 방향으로 다시 찍은 뒤, 원본이 찍지 않은 빈 곳만 생성합니다
 empty_color = "#00ff00"                   # 빈 곳 표시색 (생성 모델에 채울 곳을 알려 줌)
-fill_prompt = "Fill the green areas so the photo continues naturally beyond its original edges. Keep everything else unchanged. {scene}"
+fill_prompt = "Fill the green areas with a natural continuation of the surrounding background, matching its colors, lighting and texture. Keep everything else unchanged. Output a fully opaque photograph without transparency or a chroma key. {scene}"
+retry_prompt = "Complete the blurred outer margins by continuing the adjacent background surface and lighting. Preserve the subject, framing and existing colors. Return a fully opaque photograph. {scene}"
 color_match_ratio = 0.08                  # 생성 부분 색을 원본에 맞출 때 쓰는 범위 (결과 가로 대비)
 feather_px = 6                            # 원본과 생성 영역의 경계를 부드럽게 섞는 폭
 # 원본이 결과 화면의 이 비율보다 작으면 한 번에 채우지 않고, 정면 화각을 넓혀 가며 나눠 채웁니다.
