@@ -139,6 +139,7 @@ def run(photo_path, fields_path, output, idea="", count=3, ratio="1:1"):
                 renderers = poster_ad._load_renderers()
             model, mask = renderers
             approved = False
+            protected = {}
             for revision in range(2):
                 ok = poster_ad.make_poster(model, ai, photo, concept, texts, size, settings, folder, mask_model=mask)
                 if not ok or not poster_ad.is_poster_completed(folder):
@@ -158,7 +159,7 @@ def run(photo_path, fields_path, output, idea="", count=3, ratio="1:1"):
                 direction = concept["campaign"]
                 try:
                     decision = campaign.finish(folder, layout, model, ai, direction, idea, previous,
-                                               seed=index * 10 + revision)
+                                               seed=index * 10 + revision, protected=protected)
                 except ValueError as exc:
                     decision = {"finding": "redesign", "fix": str(exc)}
                 ai.report("review", step="commercial_gate", attempt=revision+1,

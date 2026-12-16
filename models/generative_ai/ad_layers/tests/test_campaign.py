@@ -79,6 +79,12 @@ def test_layout_revision_keeps_subject_and_rebuilds_sales_copy(monkeypatch, tmp_
     assert im.getpixel((210, 530)) == (255, 255, 255)
     assert im.getpixel((40, 500)) == (238, 32, 0)
     assert all(t["file"].startswith("designed_") for t in layout["texts"])
+    from models.generative_ai.ad_layers.post_edit import text_edits
+    layout["fields"] = {"price_krw": 100}
+    fixed = {t["file"]: (tmp_path / t["file"]).read_bytes() for t in layout["texts"][:2]}
+    text_edits.rewrite(tmp_path, layout, {"role": "price", "text": "12,000원"}, None)
+    assert layout["texts"][2]["text"] == "12,000원"
+    assert all((tmp_path / name).read_bytes() == content for name, content in fixed.items())
 
 
 def test_font_edited_rows_are_merged_without_changing_position(tmp_path):
@@ -141,16 +147,19 @@ def test_only_lettering_retries_with_larger_margin(tmp_path, monkeypatch):
         Image.new("RGB", (100, 120), "white").save(tmp_path / file)
     Image.new("RGBA", (60, 20), "black").save(tmp_path / "tile.png")
     layout = dict(background=dict(file="base.png"), texts=[
-        dict(role=role, file="tile.png", text="글", x=5, y=25*i)
+        dict(role=role, file="tile.png", text="글", x=5, y=25*i, w=60, h=20)
         for i, role in enumerate(("headline", "product_name", "price"))])
     calls = []
 
-    def lettering(model, tile, text, material, seed, *, inset=48):
+    def lettering(model, tile, text, material, seed, *, inset=48, **kwargs):
         calls.append(inset)
         if len(calls) == 1:
             raise ValueError("잘림")
+        kwargs["info"]["master"] = "master.png"
+        tile.save(tmp_path / "master.png")
         return tile.copy()
 
+    monkeypatch.setattr(campaign, "prefer_change", lambda *a: (True, {}))
     monkeypatch.setattr(campaign, "letter", lettering)
     monkeypatch.setattr(campaign, "design", lambda *a: {"material": "red"})
     monkeypatch.setattr(campaign, "critique", lambda *a: {"finding": "ready"})
@@ -158,3 +167,71 @@ def test_only_lettering_retries_with_larger_margin(tmp_path, monkeypatch):
     assert campaign.finish(tmp_path, layout, None, None, "test")["finding"] == "ready"
     assert calls == [48, 96]
     assert (tmp_path / "print.png").exists()
+
+
+def test_price_removed_without_repainting_and_master_reused(tmp_path, monkeypatch):
+    from PIL import ImageDraw
+    from models.generative_ai.ad_layers import poster_ad
+
+    raw = Image.new("RGB", (400, 180), "white")
+    draw = ImageDraw.Draw(raw)
+    draw.rectangle((20, 10, 380, 119), fill="#e43400")
+    draw.rectangle((140, 121, 240, 170), fill="#be1000")
+    calls = []
+
+    class Replay:
+        def edit(self, *a, **kw):
+            calls.append(1)
+            return raw
+
+    monkeypatch.setattr(campaign, "ask_stage", lambda *a: dict(headline="떡", clean=True, separator=670))
+    monkeypatch.setattr(campaign, "design", lambda *a: {"material": "orange relief"})
+    monkeypatch.setattr(poster_ad, "_review_phone", lambda *a: {"finding": "ready"})
+    monkeypatch.setattr(campaign, "critique", lambda *a: {"finding": "redesign", "target": "photo"})
+    protected = {}
+    for i in range(2):
+        folder = tmp_path / str(i)
+        folder.mkdir()
+        Image.new("RGB", (240, 320), "white").save(folder / "input.png")
+        Image.new("RGBA", (120, 50), "black").save(folder / "tile.png")
+        layout = dict(background=dict(file="input.png"), texts=[
+            dict(role=role, file="tile.png", text="떡", x=0, y=j*60, w=120, h=50)
+            for j, role in enumerate(("headline", "product_name", "price"))])
+        campaign.finish(folder, layout, Replay(), None, "", protected=protected)
+        master = Image.open(folder / layout["texts"][0]["master"])
+        assert master.size == (361, 110)
+        assert master.getpixel((125, 80)) == (228, 52, 0, 255)
+        assert Image.open(folder / protected["info"]["raw"]).tobytes() == raw.tobytes()
+    assert calls == [1]
+
+
+def test_dark_and_dull_guard_respects_requested_neutral():
+    original = Image.new("RGBA", (20, 20), "#c71c01")
+    campaign.check_ink(original, {})
+    with pytest.raises(ValueError):
+        campaign.check_ink(Image.new("RGBA", (20, 20), "#5c0100"), {"deliberate_dark_or_neutral": True})
+    with pytest.raises(ValueError):
+        campaign.check_ink(Image.new("RGBA", (20, 20), "#8d807d"), {})
+    with pytest.raises(ValueError):
+        campaign.check_ink(Image.new("RGBA", (20, 20), "#800808"), {}, master=original)
+    campaign.check_ink(Image.new("RGBA", (20, 20), "black"), {"deliberate_dark_or_neutral": True}, "검정으로")
+
+
+def test_only_strictly_better_design_wins(monkeypatch):
+    original = Image.new("RGB", (32, 32), "white")
+    candidate = Image.new("RGB", (32, 32), "red")
+    for winner in ("before", "after", "tie"):
+        def judge(ai, step, task, context, images):
+            red = next(i for i, image in enumerate(images, 1) if image[0, 0, 1] == 0)
+            return dict(winner={"before": 3-red, "after": red, "tie": 0}[winner], reason="검수")
+        monkeypatch.setattr(campaign, "ask_stage", judge)
+        assert campaign.prefer_change(None, original, candidate, "")[0] == (winner == "after")
+
+
+def test_price_edit_does_not_replace_generated_title(tmp_path):
+    from models.generative_ai.ad_layers.post_edit.run import keep_lettering
+
+    title = dict(role="headline", master="master.png", file="placed.png", x=4, y=8)
+    layout = dict(texts=[dict(role="headline", file="plain.png"), dict(role="price", text="5000원")])
+    keep_lettering(tmp_path, layout, title, [dict(branch="text_rewrite", arguments=dict(role="price"))])
+    assert layout["texts"] == [title, dict(role="price", text="5000원")]

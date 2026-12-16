@@ -76,12 +76,83 @@ with the rest of the design). The artwork model sees only material and a separat
                      dict(headline=texts[0], direction=direction, request=request), [to_float(image)])
 
 
-def letter(model, tile, text, material, seed, *, inset=48):
+def inspect_title(ai, raw, text, request, master=None):
+    """가격이 아래 한 줄에 따로 생겼을 때만 빈 가로줄에서 분리한다."""
+    images = [to_float(raw)]
+    if master is not None:
+        images.append(to_float(on_white(master)))
+    check = ask_stage(ai, "poster_title_check", """Inspect isolated Korean lettering in image 1.
+Transcribe its headline exactly. If an extra price or label is entirely BELOW the headline,
+return the separating whitespace y coordinate (0..1000); otherwise use 0. Reject other extras.
+Check finish, legibility, colour, tactile detail and relief. Flag muddy or nearly black ink.
+Allow a deliberate dark or neutral palette only when appropriate to the brief and legible.
+If image 2 is present, preserve its hue, saturation, material, highlights, outlines and depth
+except exactly what the owner asks to change. Respond JSON {headline:string,separator:number,
+clean:boolean,style_preserved:boolean,deliberate_dark_or_neutral:boolean,muddy:boolean,fix:string}.""",
+                      dict(request=request), images)
+    if ("".join(str(check.get("headline")).split()) != "".join(text.split())
+            or check.get("clean") is not True or (master is not None and check.get("style_preserved") is not True)):
+        raise ValueError("제목이나 기존 질감 불일치: " + str(check.get("fix", "")))
+    split = check.get("separator", 0)
+    if split:
+        if type(split) not in (float, int) or not 0 < split < 1000:
+            raise ValueError("제목 경계 오류")
+        y = round(split * raw.height / 1000)
+        blank = np.min(np.asarray(raw), axis=(1, 2)) >= 190
+        gaps = np.flatnonzero(blank & (np.abs(np.arange(raw.height)-y) <= raw.height*.06))
+        gaps = gaps[(gaps > 0) & (gaps < raw.height-1)]
+        if not gaps.size:
+            raise ValueError("가격과 제목이 붙어 있습니다.")
+        cut = int(gaps[np.argmin(abs(gaps-y))])
+        check["cut_px"] = cut
+        raw = ImageOps.expand(raw.crop((0, 0, raw.width, cut)), border=(0, 0, 0, 4), fill="white")
+    return raw, check
+
+
+def on_white(tile):
+    image = Image.new("RGB", tile.size, "white")
+    image.paste(tile, mask=tile.getchannel("A"))
+    return image
+
+
+def ink_colour(tile):
+    pixels = np.asarray(tile)
+    ink = pixels[pixels[:, :, 3] > 190, :3]
+    if not ink.size:
+        raise ValueError("제목의 색을 확인할 수 없습니다.")
+    return tuple(int(c) for c in np.median(ink, axis=0))
+
+
+def check_ink(tile, check, request="", master=None):
+    rgb = ink_colour(tile)
+    peak = max(rgb)
+    check["rgb"] = rgb
+    chroma = peak - min(rgb)
+    explicit = re.search(r"검정|검은|검게|블랙|먹색|흑백|어둡|어두운|암적|다크|무채색|black|dark|monochrome", request, re.I)
+    muted = check.get("deliberate_dark_or_neutral") is True and (explicit or chroma < 24)
+    if master is not None and not explicit:
+        old = ink_colour(master)
+        if peak < max(old)*.72 or chroma < (max(old)-min(old))*.55:
+            raise ValueError("기존 제목보다 밝기나 채도가 지나치게 낮습니다.")
+    if not muted and (peak < 115 or (peak < 185 and chroma < 36) or check.get("muddy") is True):
+        raise ValueError("제목이 지나치게 어둡거나 탁합니다. Brighten and saturate the face ink, retain highlights.")
+
+
+def fit_title(master, size, angle=0):
+    glyphs = master.crop(master.getbbox())
+    if abs(angle) > .5:
+        glyphs = glyphs.rotate(-angle, resample=Image.Resampling.BICUBIC, expand=True)
+    return ImageOps.contain(glyphs, size, Image.Resampling.LANCZOS)
+
+
+def letter(model, tile, text, material, seed, *, inset=48, ai=None, request="", folder=None, info=None, master=None):
     """생성한 글자 가장자리의 백색 매트를 제거한다. 원래 글자 상자 안에서 종횡비를 유지한다."""
     size = (1024, 512) if tile.width > 1.6 * tile.height else (896, 896)
     guide = Image.new("RGB", size, "white")
-    mask = ImageOps.contain(tile.getchannel("A"), (size[0] - 2*inset, size[1] - 2*inset), Image.Resampling.LANCZOS)
-    guide.paste("black", ((size[0]-mask.width)//2, (size[1]-mask.height)//2,
+    if master is not None:
+        tile = master
+    mask = ImageOps.contain(tile.getchannel("A"), (size[0]-2*inset, size[1]-2*inset), Image.Resampling.LANCZOS)
+    guide.paste(tile.resize(mask.size, Image.Resampling.LANCZOS).convert("RGB") if master is not None else "black", ((size[0]-mask.width)//2, (size[1]-mask.height)//2,
                           (size[0]+mask.width)//2, (size[1]+mask.height)//2), mask)
     # 상품명과 가격은 별도 조판한다. 기획 모델이 끼워 넣은 원고는 이미지 지시에서 제외한다.
     material = " ".join(part for part in re.split(r"(?<=[.!?])\s+|\n+", material)
@@ -95,6 +166,11 @@ def letter(model, tile, text, material, seed, *, inset=48):
     if inset > 48:
         prompt += " Shrink the whole wordmark into the centre. Leave all four outer margins completely white."
     raw = model.edit(guide, prompt, seed, 25, size=size).convert("RGB")
+    if info is not None:
+        key = hashlib.sha256(raw.tobytes()).hexdigest()[:20]
+        info["raw"] = f"proof_{key}.png"
+        raw.save(folder / info["raw"])
+        raw, info["check"] = inspect_title(ai, raw, text, request, master)
     pixels = np.asarray(raw, dtype=np.float32)
     from scipy.ndimage import find_objects, label, maximum_filter
 
@@ -120,6 +196,11 @@ def letter(model, tile, text, material, seed, *, inset=48):
     rgb = 255 - (255 - pixels) / np.maximum(.01, alpha[..., None])
     rgba = Image.fromarray(np.dstack([rgb, alpha * 255]).clip(0, 255).astype("uint8"))
     trimmed = rgba.crop(rgba.getbbox())
+    if info is not None:
+        check_ink(trimmed, info["check"], request, master)
+        info["master"] = f"master_{key}.png"
+        trimmed.save(folder / info["master"])
+        return trimmed
     ink = ImageOps.contain(trimmed, tile.size, Image.Resampling.LANCZOS)
     out = Image.new("RGBA", tile.size)
     out.alpha_composite(ink, ((tile.width-ink.width)//2, (tile.height-ink.height)//2))
@@ -167,6 +248,8 @@ of lettering, name and price, product fidelity and appetite appeal or desirabili
 A legible template, weak pasted font, generic styling, clipping, artifacts or disconnected offer cannot pass.
 Reject imitation of the reference graphics or logos and repeats of prior designs in framing, palette and type. Read the visible Korean headline, name and price
 directly. Return JSON {read:[headline,name,price], concept:0-10, craft:0-10, hierarchy:0-10, distinct:true/false,
+target:price|product_name|support|background|composition|lettering|photo (smallest defective area,
+use lettering only for defective glyphs or material, photo for clipped product),
 product_preserved:true/false, mobile:true/false, fix:concrete redesign instruction, comparison:Korean}. """ + BENCHMARK,
                          dict(direction=direction, owner_request=request, earlier=len(previous), references=len(refs)), images + refs)
     read = decision.get("read")
@@ -186,10 +269,26 @@ product_preserved:true/false, mobile:true/false, fix:concrete redesign instructi
     return {**decision, "references": len(refs), "finding": "ready" if ok else "redesign"}
 
 
+def offer_tile(painted, line):
+    from .poster_ad import render_guide_layer
+
+    layer, _ = render_guide_layer(painted, [dict(line["guide"], text=line["text"])])
+    if not layer.getbbox():
+        raise ValueError("상품 정보 누락")
+    x, y, _, _ = layer.getbbox()
+    tile = layer.crop(layer.getbbox())
+    if line["rounded"]:
+        from .poster_ad import _round_terminals
+        from PIL import ImageChops
+
+        rounded = _round_terminals(ImageChops.invert(tile.getchannel("A")))
+        tile.putalpha(ImageChops.invert(rounded.convert("L")))
+    return tile, x, y
+
+
 def recompose(ai, folder, layout, image, critique, direction):
     """제품 화소와 승인된 한글을 고정하고 지면·제목·판매 정보를 함께 재설계한다."""
     from .poster_graphic import _shape, _numbers
-    from .poster_ad import render_guide_layer
     from PIL import ImageColor
 
     lines = layout["texts"]
@@ -202,8 +301,16 @@ def recompose(ai, folder, layout, image, critique, direction):
     surface.paste(mask, (layout["artwork"]["x"], layout["artwork"]["y"]))
     if not surface.getbbox():
         raise ValueError("상품 윤곽이 없습니다.")
+    title = next(t for t in lines if t["role"] == "headline")
+    with Image.open(folder / title.get("master", title["file"])) as source:
+        master = source.convert("RGBA")
+    target = critique.get("target")
+    local = target in ("price", "product_name", "support")
     plan = ask_stage(ai, "poster_recompose", """Redesign this ad like an award-winning Korean retail campaign.
-Images: current poster, protected product silhouette (white), real campaign references. The product stays EXACTLY
+Images: current poster, protected product silhouette (white), original title, real campaign references.
+The title is the design anchor. Echo its actual hue, curvature, tactile material, depth and light in the
+background, price and name. Leave the lettering unaltered. For a local repair, only the requested target
+will be drawn: fit it to the EXISTING artwork, type and positions. Support means name and price only. The product stays EXACTLY
 in place above your graphics. Do not repeat the weak composition. Use art direction native to a Korean menu campaign: an immersive product-specific environment,
 generous headline and intentional name-price signature. Anchor price and name as a single typographic unit.
 Never use arrows, pointers, unrelated icons, featureless blobs or rectangular banners. Give the price a bold contrasting print treatment and align it with the name as one unit. Preserve natural contact with the scene.
@@ -219,14 +326,14 @@ JSON {idea:Korean, family:"rounded"|"editorial"|"block"|"clean", angle:degrees f
 palette:{key:"#RRGGBB"}, layers:[{start:[x,y],segments:[[cx,cy,cx,cy,x,y]],from:key,to:key,
 axis:[x,y,x,y],opacity:[1,1],blur:0}], headline:{box:[...]}, product_name:{box:[...],ink:key},
 price:{box:[...],ink:key,badge:"none"|"pill"|"outline",paper:key}}. """ + BENCHMARK,
-                     dict(problem=critique, direction=direction, size=image.size,
+                     dict(problem=critique, direction=direction, size=image.size, title_rgb=ink_colour(master),
                           copy={t["role"]: t["text"] for t in lines}),
-                     [to_float(image), to_float(surface.convert("RGB")), *references()])
+                     [to_float(image), to_float(surface.convert("RGB")), to_float(on_white(master)), *references()])
     palette = plan.get("palette")
-    layers = plan.get("layers")
+    layers = [] if local else plan.get("layers")
     if not (isinstance(palette, dict) and palette and all(isinstance(c, str) and len(c) == 7 and c.startswith("#")
                                              for c in palette.values()) and isinstance(layers, list)
-            and 1 <= len(layers) <= 4 and all(isinstance(layer, dict) for layer in layers)):
+            and (local or 1 <= len(layers) <= 4) and all(isinstance(layer, dict) for layer in layers)):
         raise ValueError("색면 기획을 확인할 수 없습니다.")
     alpha = np.maximum(np.asarray(surface), np.asarray(surface.filter(ImageFilter.GaussianBlur(.7)))).astype(np.float32) / 255
     pixels = np.asarray(scene, dtype=np.float32)
@@ -247,16 +354,20 @@ coordinates 0..1000. Preserve the intended shape and palette keys.""",
         paint = paint * (1 - .36 * shadow[..., None])
         pixels += (paint - pixels) * ((1-alpha)*strength)[..., None]
     painted = Image.fromarray(pixels.clip(0, 255).astype(np.uint8))
-    painted.save(folder / "campaign_plate.png")
-    surface.save(folder / "foreground.png")
-    layout.pop("graphic", None)
-    layout["artwork"] = dict(file="campaign_plate.png", x=0, y=0, w=width, h=height)
+    if not local:
+        painted.save(folder / "campaign_plate.png")
+        surface.save(folder / "foreground.png")
+        layout.pop("graphic", None)
+        layout["artwork"] = dict(file="campaign_plate.png", x=0, y=0, w=width, h=height)
     family = str(plan.get("family"))
     font = {"rounded": "do_hyeon", "editorial": "noto_serif_kr",
             "block": "black_han_sans", "clean": "pretendard_bold"}.get(family, "do_hyeon")
     angle = float(_numbers([plan.get("angle", 0)], 1, -8, 8)[0])
     for line in lines:
         role = line["role"]
+        if target == "background" or (local and role != target and not (
+                target == "support" and role in ("price", "product_name"))):
+            continue
         item = plan.get(role)
         if not isinstance(item, dict):
             raise ValueError("문구 배치 누락")
@@ -265,29 +376,17 @@ coordinates 0..1000. Preserve the intended shape and palette keys.""",
         if min(right-x, bottom-y) < 16:
             raise ValueError("문구 공간 부족")
         if role == "headline":
-            with Image.open(folder / line["file"]) as title:
-                glyphs = title.crop(title.getbbox())
-                if abs(angle) > .5:
-                    glyphs = glyphs.rotate(-angle, resample=Image.Resampling.BICUBIC, expand=True)
-                tile = ImageOps.contain(glyphs, (right-x, bottom-y), Image.Resampling.LANCZOS)
+            tile = fit_title(master, (right-x, bottom-y), angle)
             x += (right-x-tile.width)//2
             y += (bottom-y-tile.height)//2
         else:
             ink = palette.get(str(item.get("ink")), "#26160E")
             badge = item.get("badge") if item.get("badge") in ("pill", "outline") else "none"
-            layer, _ = render_guide_layer(painted, [dict(role="product" if role == "product_name" else role,
-                box=box.tolist(), text=line["text"], align="center", font=font, angle=angle, color=ink,
-                badge=badge, bg_color=palette.get(str(item.get("paper")), "#FFF9EE"))])
-            if not layer.getbbox():
-                raise ValueError("상품 정보 누락")
-            x, y, _, _ = layer.getbbox()
-            tile = layer.crop(layer.getbbox())
-            if family == "rounded" and badge == "none":
-                from .poster_ad import _round_terminals
-                from PIL import ImageChops
-
-                rounded = _round_terminals(ImageChops.invert(tile.getchannel("A")))
-                tile.putalpha(ImageChops.invert(rounded.convert("L")))
+            line["guide"] = dict(role="product" if role == "product_name" else role,
+                box=box.tolist(), align="center", font=font, angle=angle, color=ink,
+                badge=badge, bg_color=palette.get(str(item.get("paper")), "#FFF9EE"))
+            line["rounded"] = family == "rounded" and badge == "none"
+            tile, x, y = offer_tile(painted, line)
             line["font"] = font
             line["color"] = "rgba(%d,%d,%d,1)" % ImageColor.getrgb(ink)
         line.update(x=x, y=y, w=tile.width, h=tile.height, file=f"designed_{role}.png")
@@ -316,12 +415,37 @@ def flatten_headline(folder, layout):
                      "file": "headline_guide.png", "x": bounds[0], "y": bounds[1], "w": tile.width, "h": tile.height})
 
 
-def finish(folder, layout, model, ai, direction, request="", previous=(), seed=1, *, redesign=True):
+def prefer_change(ai, before, after, request):
+    """기존 결과보다 실제로 좋아졌을 때만 교체한다. 위치 편향을 줄이기 위해 순서를 섞는다."""
+    if before.tobytes() == after.tobytes():
+        return False, {"reason": "같은 이미지"}
+    index = hashlib.sha256(after.tobytes()).digest()[0] % 2
+    images = [before]
+    images.insert(index, after)
+    result = ask_stage(ai, "poster_preference", """Choose the stronger of these two Korean ads for release.
+Compare actual finish, natural product appeal, type integration, readability and fidelity to the owner's request.
+Penalize darker, duller lettering, flattened material or lost highlights unless explicitly requested.
+Do not trade away correct content or legibility for extra effects. Return JSON {winner:1 or 2, or 0 for
+a tie, reason:Korean concrete visual evidence}.""", dict(request=request), [to_float(x) for x in images])
+    return (type(result.get("winner")) is int and result["winner"] == index+1
+            and bool(str(result.get("reason") or "").strip())), result
+
+
+def set_title(folder, line, master, info):
+    tile = fit_title(master, (line["w"], line["h"]))
+    line.update(x=line["x"] + (line["w"]-tile.width)//2, y=line["y"] + (line["h"]-tile.height)//2,
+                w=tile.width, h=tile.height, file="placed_" + info["master"], master=info["master"],
+                color="rgba(%d,%d,%d,1)" % ink_colour(master))
+    tile.save(folder / line["file"])
+
+
+def finish(folder, layout, model, ai, direction, request="", previous=(), seed=1, *, redesign=True,
+           protected=None, original=None):
     from .poster_ad import _review_phone
     from .layers import load_settings
 
-    with Image.open(folder / "input.png") as original:
-        photo = original.convert("RGB")
+    with Image.open(folder / "input.png") as source:
+        photo = source.convert("RGB")
     lines = layout["texts"]
     if not all(any(line["role"] == role for line in lines) for role in ("headline", "product_name", "price")):
         raise ValueError("제목, 상품명, 가격이 있는 포스터에서 레터링을 만들 수 있습니다.")
@@ -329,33 +453,88 @@ def finish(folder, layout, model, ai, direction, request="", previous=(), seed=1
     texts = [" ".join(t["text"] for t in lines if t["role"] == role)
              for role in ("headline", "product_name", "price")]
     base = compose(layout, folder)
-    art = design(ai, base, texts, direction, request)
-    material = required_text(art, "material", "레터링")
-    record = {"art": art, "direction": direction, "request": request}
-    for i, line in enumerate(lines):
-        if line["role"] != "headline":
-            continue
+    line = next(t for t in lines if t["role"] == "headline")
+    record = {"direction": direction, "request": request, "checks": []}
+
+    def remember(info, art):
+        if protected is not None:
+            protected.update(text=line["text"], info=info, art=art,
+                             files={info[k]: (folder / info[k]).read_bytes() for k in ("raw", "master")})
+
+    if protected and protected["text"] == line["text"]:
+        info = protected["info"]
+        for name, content in protected["files"].items():
+            (folder / name).write_bytes(content)
+        master = Image.open(folder / info["master"]).convert("RGBA")
+        record.update(art=protected["art"], reused=True)
+    else:
+        old = None
+        if line.get("master"):
+            old = Image.open(folder / line["master"]).convert("RGBA")
+            direction += " Preserve existing hue, highlights, outlines, texture and relief unless explicitly changed. "
+            direction += str(layout.get("title_material", ""))
+        art = design(ai, base, texts, direction, request)
+        record["art"] = art
+        material = required_text(art, "material", "레터링")
         with Image.open(folder / line["file"]) as tile:
-            try:
-                styled = letter(model, tile, line["text"], material, seed + i)
-            except ValueError as problem:
-                record["lettering_retry"] = str(problem)
-                print(f"제목 여백을 넓혀 다시 생성: {problem}", flush=True)
-                styled = letter(model, tile, line["text"], material, seed + i + 100, inset=96)
-        line["file"] = f"campaign_{i}.png"
-        styled.save(folder / line["file"])
-    record["checks"] = []
+            for attempt in range(2):
+                info = {}
+                try:
+                    master = letter(model, tile, line["text"], material, seed + attempt*100, ai=ai,
+                                    request=request, folder=folder, info=info, master=old,
+                                    inset=96 if attempt else 48)
+                    break
+                except ValueError as problem:
+                    if attempt:
+                        raise
+                    record["lettering_retry"] = str(problem)
+                    material += ". Correct this issue: " + str(problem)
+        remember(info, art)
+    set_title(folder, line, master, info)
+    layout["title_material"] = record["art"]["material"]
+    record["title"] = info
+    # 글자를 바꾸는 후수정은 원래 배치를 우선한다. 신규 기획은 실제 제목을 보고 지면을 설계한다.
+    if redesign and original is None and layout.get("artwork"):
+        record["design"] = recompose(ai, folder, layout, compose(layout, folder),
+                                     {"target": "composition", "fix": "Unify layout with actual lettering."},
+                                     direction + " " + request)
     for revision in range(3 if redesign else 1):
         image = compose(layout, folder)
         large = export(image, folder)
         phone = _review_phone(ai, image, load_settings()["poster"])
         verdict = critique(ai, large, photo, texts, previous, direction, request)
         if phone["finding"] != "ready":
-            verdict.update(finding="redesign", fix=phone.get("fix") or "Improve phone readability.")
-        record["checks"].append({"phone": phone, "review": verdict})
+            verdict.update(finding="redesign", fix=phone.get("fix") or "Improve phone readability.",
+                           target=phone["finding"])
+        entry = {"phone": phone, "review": verdict}
+        record["checks"].append(entry)
+        if verdict["finding"] == "ready":
+            better, entry["preference"] = prefer_change(ai, original if original is not None else base, image, request)
+            if not better:
+                verdict.update(finding="redesign", target="composition", fix=entry["preference"].get("reason"))
         if verdict["finding"] == "ready" or not redesign or revision == 2:
             break
-        record["checks"][-1]["composition"] = recompose(ai, folder, layout, image, verdict, direction)
+        if verdict.get("target") == "photo" or verdict.get("product_preserved") is False:
+            break
+        if verdict.get("target") == "lettering":
+            if "previous_title" in record:
+                break
+            revised = {}
+            material = layout["title_material"] + ". " + str(verdict.get("fix") or "")
+            replacement = letter(model, master, line["text"], material, seed+200, ai=ai,
+                                 request=request, folder=folder, info=revised, master=master)
+            old_line = line.copy()
+            set_title(folder, line, replacement, revised)
+            improved, entry["title_preference"] = prefer_change(ai, image, compose(layout, folder), request)
+            if not improved:
+                line.update(old_line)
+                break
+            record["previous_title"], record["title"] = info, revised
+            remember(revised, record["art"])
+            continue
+        entry["composition"] = recompose(ai, folder, layout, image, verdict, direction + " " + request)
+    if verdict.get("target") == "lettering" and protected is not None and verdict["finding"] != "ready":
+        protected.clear()
     record["review"] = verdict
     (folder / "campaign.json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
     image.save(folder / "ad.png")

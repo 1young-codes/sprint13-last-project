@@ -11,6 +11,7 @@ edits/history.json은 버전마다 부모 버전, 요청, 실행한 단계, 사�
 """
 
 import argparse
+from copy import deepcopy
 import json
 import shutil
 import sys
@@ -38,10 +39,17 @@ def regenerate_lettering(stage, layout, arguments, tools):
     model = tools.model("qwen")
     model.use_lora(None, 0)
     direction = "Custom commercial lettering"
+    protected = {}
+    original = compose(layout, stage) if layout.get("texts") else None
     for attempt in range(2):
-        verdict = finish(stage, layout, model, tools.ai, direction, request, seed=1 + attempt, redesign=redesign)
+        trial = deepcopy(layout)
+        verdict = finish(stage, trial, model, tools.ai, direction, request, seed=1 + attempt, redesign=redesign,
+                         protected=protected, original=original)
         if verdict["finding"] == "ready":
+            layout.update(trial)
             return
+        if protected and verdict.get("target") != "lettering":
+            break
         direction = "Correct the lettering issue: " + str(verdict.get("fix", ""))
         (stage / "campaign.json").replace(stage / f"lettering_review_{attempt}.json")
     raise ValueError("레터링 검수를 통과하지 못해 원본을 유지했어요. 다른 분위기를 지정해 주세요.")
@@ -104,6 +112,34 @@ def needs_retext(stage: Path, layout: dict, branches: list[str], before: np.ndar
     return None
 
 
+def keep_lettering(stage, layout, title, steps):
+    """다른 항목의 재조판으로 생성형 제목이 일반 글꼴로 바뀌지 않게 한다."""
+    from PIL import Image
+    from ..campaign import set_title
+    from .text_edits import bounds
+
+    if not title:
+        return
+    moves = False
+    for step in steps:
+        branch, args = step["branch"], step["arguments"]
+        if branch == "text_lettering" or branch in ("text_font", "text_emphasis"):
+            return
+        if args.get("role") in ("headline", "all"):
+            if branch not in ("text_size", "text_layout"):
+                return
+            moves = True
+    for i, item in enumerate(layout["texts"]):
+        if item["role"] != "headline" or item.get("master"):
+            continue
+        if moves or any(step["branch"] in IMAGE_EDITS for step in steps):
+            x, y, right, bottom = bounds(lines_of([item], "headline"))
+            title.update(x=x, y=y, w=right-x, h=bottom-y)
+            with Image.open(stage / title["master"]) as master:
+                set_title(stage, title, master, title)
+        layout["texts"][i] = title
+
+
 def apply_plan(folder: Path, steps: list[dict], tools: Tools | None = None, request: str = "") -> dict:
     """steps(라우터가 만든 순서)를 지금 버전에 차례로 적용해 새 버전을 만듭니다. 하나라도 실패하면 새 버전은 없습니다."""
     tools = tools or Tools()
@@ -125,6 +161,13 @@ def apply_plan(folder: Path, steps: list[dict], tools: Tools | None = None, requ
         shutil.copytree(source, stage, ignore=shutil.ignore_patterns("edits"))
         layout = load_layout(stage)
         before = np.asarray(compose(layout | {"texts": []}, stage).convert("RGB"))
+        for item in layout["texts"]:
+            if (item["role"] == "headline" and not item.get("master")
+                    and item.get("file", "").startswith(("designed_headline", "campaign_"))):
+                # 이전 버전에는 원본 경로가 없어 실제 표시 중인 제목을 보존한다.
+                item["master"] = "legacy_" + item["file"]
+                shutil.copyfile(stage / item["file"], stage / item["master"])
+        title = next((deepcopy(t) for t in layout["texts"] if t.get("master") and t["role"] == "headline"), None)
         for step in steps:
             args = {"request": request} if step["branch"] == "text_lettering" else step["arguments"]
             notes += EDITS[step["branch"]](stage, layout, args, tools) or []
@@ -145,6 +188,7 @@ def apply_plan(folder: Path, steps: list[dict], tools: Tools | None = None, requ
                 except ValueError:
                     raise no_room from None
                 notes += ["새 시점 사진에 제목 자리가 없어 사진을 조금 줄였어요.", *retext(stage, layout)]
+        keep_lettering(stage, layout, title, steps)
         if tools.review and "text_lettering" not in branches:
             from .visual_review import verify_edit
 
@@ -153,7 +197,7 @@ def apply_plan(folder: Path, steps: list[dict], tools: Tools | None = None, requ
             (stage / "review.json").write_text(json.dumps(checks, ensure_ascii=False, indent=2), encoding="utf-8")
         image = compose(layout, stage)
         image.save(stage / "ad.png")
-        if "text_lettering" not in branches and (stage / "print.png").exists():
+        if (stage / "print.png").exists():
             from ..campaign import export
 
             export(image, stage)
