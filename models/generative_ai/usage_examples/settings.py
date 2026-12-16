@@ -35,6 +35,8 @@ def conditions(names: list[str] | None = None) -> list[dict]:
     table = {c["name"]: c for c in load_settings()["conditions"]}
     if names is None:
         return list(table.values())
+    serving = load_settings()["serving"]
+    table[serving["name"]] = serving
     unknown = [n for n in names if n not in table]
     if unknown:
         raise ValueError(f"없는 조건: {', '.join(unknown)} (가능: {', '.join(table)})")
