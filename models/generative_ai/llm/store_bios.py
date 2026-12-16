@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from pathlib import Path
 from time import monotonic
 
@@ -10,6 +11,15 @@ logger = logging.getLogger(__name__)
 PROMPT_PATH = Path(__file__).resolve().parent / "prompts" / "store_bios.md"
 MAX_BIOS = 3
 MAX_BIO_LENGTH = 150  # 인스타그램 소개 칸 길이 제한
+
+
+def _without_shop(text: str, name: str) -> str:
+    """상호와 문장 부호만 덧붙인 후보를 구분한다."""
+    compact = re.sub(r"[\s.,!?·|:~]+", "", text)
+    shop = re.sub(r"[\s.,!?·|:~]+", "", name)
+    if shop:
+        compact = re.sub(rf"^{re.escape(shop)}(?:은|는|이|가)?|{re.escape(shop)}$", "", compact)
+    return compact
 
 
 def generate_store_bios(store_name: str, category: str = "", mood: str = "", note: str = "") -> list[str]:
@@ -80,10 +90,13 @@ def generate_store_bios(store_name: str, category: str = "", mood: str = "", not
         return []
 
     bios: list[str] = []
+    draft = _without_shop(note, name)
     for item in raw:
         bio = " ".join(item.split())  # 줄바꿈과 겹친 빈칸을 한 칸으로
         # 150자를 넘으면 인스타그램에 붙여 넣을 수 없다. 자르면 문장이 끊기므로 그 후보는 뺀다
         if not bio or len(bio) > MAX_BIO_LENGTH or bio in bios:
+            continue
+        if draft and _without_shop(bio, name) == draft:
             continue
         bios.append(bio)
         if len(bios) == MAX_BIOS:
