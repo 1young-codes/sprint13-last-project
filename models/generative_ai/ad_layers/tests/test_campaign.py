@@ -69,8 +69,12 @@ def test_layout_revision_keeps_subject_and_rebuilds_sales_copy(monkeypatch, tmp_
                 layers=[{"start": [0, 0], "segments": [[0, 0, 0, 1000, 0, 1000], [0, 1000, 1000, 1000, 1000, 1000]],
                          "from": "red", "to": "red", "axis": [0, 0, 1, 1], "opacity": [1, 1]}])
     monkeypatch.setattr(campaign, "references", lambda: [])
-    monkeypatch.setattr(campaign, "ask_stage", lambda *a: plan)
-    campaign.recompose(None, tmp_path, layout, base, {}, "")
+    valid = plan["layers"][0]
+    plan["layers"] = [valid | {"segments": valid["segments"] * 5}]
+    responses = iter([plan, valid])
+    monkeypatch.setattr(campaign, "ask_stage", lambda *a: next(responses))
+    result = campaign.recompose(None, tmp_path, layout, base, {}, "")
+    assert result["path_repair"] and result["layers"] == [valid]
     im = compose(layout, tmp_path)
     assert im.getpixel((210, 530)) == (255, 255, 255)
     assert im.getpixel((40, 500)) == (238, 32, 0)

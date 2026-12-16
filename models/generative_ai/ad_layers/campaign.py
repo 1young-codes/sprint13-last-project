@@ -232,7 +232,18 @@ price:{box:[...],ink:key,badge:"none"|"pill"|"outline",paper:key}}. """ + BENCHM
     pixels = np.asarray(scene, dtype=np.float32)
     shadow = np.asarray(surface.filter(ImageFilter.GaussianBlur(width / 32)), dtype=np.float32) / 255
     for layer in layers:
-        paint, strength = _shape(layer, scene.size, palette)
+        try:
+            paint, strength = _shape(layer, scene.size, palette)
+        except ValueError as error:
+            fixed = ask_stage(ai, "poster_recompose", """Repair only this invalid background path.
+Return a single JSON object {start:[x,y],segments:[[cx,cy,cx,cy,x,y]],from:key,to:key,
+axis:[x,y,x,y],opacity:[1,1],blur:0}. Simplify to at most FOUR cubic segments, each six numbers,
+coordinates 0..1000. Preserve the intended shape and palette keys.""",
+                              dict(layer=layer, palette=palette, error=str(error)), [])
+            paint, strength = _shape(fixed, scene.size, palette)
+            layer.clear()
+            layer.update(fixed)
+            plan["path_repair"] = str(error)
         paint = paint * (1 - .36 * shadow[..., None])
         pixels += (paint - pixels) * ((1-alpha)*strength)[..., None]
     painted = Image.fromarray(pixels.clip(0, 255).astype(np.uint8))
