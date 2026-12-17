@@ -45,9 +45,9 @@ export default function AdStudio() {
 
 // 광고 하나
 const posterStages = [
-  ['brief', '확정한 글자에 맞춰 구도 기획'],
+  ['brief', '광고 문구와 구도 기획'],
   ['scene', '상품 사진과 배경 생성'],
-  ['typeset', '제목과 가격 배치'],
+  ['typeset', '맞춤 제목 생성과 배치'],
   ['review', '완성본 검수와 보정'],
   ['mobile', '휴대폰 화면 확인'],
   ['compose', '최종 시안 저장'],

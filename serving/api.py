@@ -62,7 +62,7 @@ POSTS = ("product_photo", "usage_example")
 AD_DIR = Path(os.environ.get("API_AD_DIR", "/data/outputs/ads"))  # 레이어 광고 결과 폴더(layout.json, ad.png)
 EDIT_FAILED = "광고를 고치지 못했습니다. 이전 광고는 그대로입니다."
 EDIT_TIMEOUT = 1200  # 각도 분기는 광고 전체를 다시 만든다
-AD_CREATE_TIMEOUT = 3600  # 시안당 상한. 촬영·레터링 재시도와 재기획 포함
+AD_CREATE_TIMEOUT = 900  # 시안당 상한. 1단계 고속 포스터 생성 기준
 AD_FAILED = "광고를 만들지 못했습니다. 다시 시도해 주세요."
 AD_CANCELLED = "광고 만들기를 그만두었습니다."
 AD_STAGES = ("brief", "scene", "typeset", "review", "mobile", "compose")
@@ -1195,7 +1195,7 @@ def create_app() -> FastAPI:
         usage_example: str = Form(""),
         notes: str = Form(""),
         idea: str = Form(""),
-        designs: int = Form(3, ge=1, le=3),
+        designs: int = Form(1, ge=1, le=3),
         ratio: str = Form("1:1", pattern="^(1:1|4:5|9:16)$"),
     ):
         if ad_command is None:

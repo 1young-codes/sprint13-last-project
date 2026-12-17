@@ -13,11 +13,11 @@ export const SERVER_RESTARTED = '서버가 다시 켜져 작업을 찾을 수 �
 export const PLAN_LOST = '수정 요청을 다시 입력해 주세요.'
 
 // 예상 시간 (계약 2장. VM에서 재 보고 바꾼다)
-// 기획·모델 준비 시간과 시안별 생성 시간을 분리한다. 대기열은 포함하지 않는다.
-export function createEstimate(total = 2, elapsed = 0) {
-  // 기존 첫 시안 실측 18분에 레터링·독립 검수 시간을 더한 추정치다.
-  const low = Math.ceil((120 + total * 1080 - elapsed) / 60)
-  const high = Math.ceil((120 + total * 1800 - elapsed) / 60)
+// 기획·모델 준비·레터링 시간과 시안별 생성 시간을 분리한다. 대기열은 포함하지 않는다.
+export function createEstimate(total = 1, elapsed = 0) {
+  // 1단계 고속 파이프라인(steps=20, 단일 레터링 재사용, 경량 검수) 기준 추정치다.
+  const low = Math.ceil((120 + total * 180 - elapsed) / 60)
+  const high = Math.ceil((120 + total * 300 - elapsed) / 60)
   if (high <= 0) return '예상보다 오래 걸리고 있어요'
   if (low <= 0) return `약 ${high}분 이내로 예상해요`
   const range = `${low}~${high}분`

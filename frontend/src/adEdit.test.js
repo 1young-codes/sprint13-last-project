@@ -5,9 +5,10 @@ import { createEstimate, designLabel, checkAdForm, createProgressText, editProgr
 // 계약 문서(#80) 3-2의 수정 계획 예시
 const step = (branch, layer, summary) => ({ branch, label: branch, layer, summary, arguments: {} })
 test('생성 예상 시간은 시안 수와 경과 시간에 따라 바뀐다', () => {
-  assert.match(createEstimate(1), /20~32분/)
-  assert.match(createEstimate(2, 2400), /22분 이내/)
-  assert.notEqual(createEstimate(1), createEstimate(3))
+  assert.match(createEstimate(1), /5~7분/)
+  assert.match(createEstimate(2), /8~12분/)
+  assert.match(createEstimate(2, 540), /3분 이내/)
+  assert.notEqual(createEstimate(1), createEstimate(2))
   assert.notEqual(createEstimate(2, 60), createEstimate(2, 180))
   assert.match(createEstimate(2, 9000), /오래/)
   assert.match(createProgressText({ stage: 'mobile' }), /휴대폰/)

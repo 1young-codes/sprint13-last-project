@@ -31,7 +31,7 @@ export default function AdForm({ studio }) {
         {ads?.length > 0 && <button type="button" className="link" onClick={showList}>← 광고 목록</button>}
       </div>
       <h1>광고로 만들 제품을 알려주세요</h1>
-      <p className="lead">슬로건을 고르고 글자 디자인을 확인한 다음, 포스터를 완성해요.</p>
+      <p className="lead">사진 한 장과 상품 정보를 넣으면 맞춤 제목과 배경이 들어간 광고 포스터를 만듭니다.</p>
       <div className="card form">
         <label className="field-label">제품 사진</label>
         <PhotoDrop previewUrl={photoUrl} onChange={changePhoto} />
@@ -69,15 +69,15 @@ export default function AdForm({ studio }) {
         )}
         {!USE_SAMPLE && (
           <fieldset className="ad-designs">
-            <legend className="field-label">최종 포스터 시안 수</legend>
+            <legend className="field-label">포스터 시안 수</legend>
             <div className="chips">
-              {[1, 2, 3].map((count) => (
+              {[1, 2].map((count) => (
                 <button key={count} type="button" aria-pressed={form.designs === count}
                   className={form.designs === count ? 'chip on' : 'chip'}
                   onClick={() => setField('designs', count)}>{count}개</button>
               ))}
             </div>
-            <p className="hint">글자 확정 후 {createEstimate(form.designs)}. 검수에 통과한 시안만 보여드려요.</p>
+            <p className="hint">{createEstimate(form.designs)}. 검수를 거쳐 완성본을 보여드려요.</p>
           </fieldset>
         )}
         {textField('idea', '원하는 분위기', '예: 햇살 드는 나무 식탁 위', { optional: true })}
@@ -89,7 +89,7 @@ export default function AdForm({ studio }) {
       <div className="footer">
         <span className="hint">
           {check.canStart
-            ? '첫 단계에서는 문구 후보만 만들어요.'
+            ? `광고 만들기를 누르면 바로 시작합니다. ${createEstimate(form.designs)}`
             : check.missing.length > 0
               ? `아직 안 넣은 칸: ${check.missing.join(', ')}`
               : check.tooLong.length > 0
@@ -97,7 +97,7 @@ export default function AdForm({ studio }) {
                 : '가격을 확인해 주세요.'}
         </span>
         <button type="button" className="primary" disabled={!check.canStart || submitting} onClick={startCreate}>
-          {submitting ? '보내는 중…' : '슬로건 만들기'}
+          {submitting ? '보내는 중…' : '광고 만들기'}
         </button>
       </div>
     </section>

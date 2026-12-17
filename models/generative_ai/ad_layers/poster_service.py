@@ -245,20 +245,45 @@ def approved_scene(model, mask, ai, photo, concept, texts, size, settings, folde
     return dict(concept=concept, texts=texts, plate_attempts=attempts, product_verified=True), None
 
 
-def run(photo_path, fields_path, output, idea="", count=3, ratio="1:1", draft=None):
+def make_title(model, ai, photo, text, direction, idea, folder, steps=20):
+    """1단계 고속 생성에서 쓸 맞춤 제목 레터링 마스터를 한 번만 만든다."""
+    folder.mkdir(parents=True, exist_ok=True)
+    font, treatment = LETTER_STYLES[0]
+    art = campaign.design(ai, photo, [text], direction + " " + treatment, idea)
+    art["material"] = treatment + " " + art["material"]
+    guide = title_guide(text, font, 0)
+    info = {}
+    for attempt in range(2):
+        info = {}
+        try:
+            master = campaign.letter(model, guide, text, art["material"], 100 + attempt * 100,
+                                     inset=96 if attempt else 48, steps=steps, folder=folder,
+                                     info=info, ai=ai, request=idea)
+            break
+        except ValueError as exc:
+            if attempt:
+                raise
+            ai.report("review", step="poster_title_check", finding="rejected", reason=str(exc)[:180])
+    files = {info[k]: (folder / info[k]).read_bytes() for k in ("raw", "master") if k in info and (folder / info[k]).is_file()}
+    return master, dict(locked=True, text=text, art=art, info=info, style=idea, files=files)
+
+
+def run(photo_path, fields_path, output, idea="", count=1, ratio="1:1", draft=None):
     from openai import OpenAIError
     from ..photo_retouch.interpret import Interpreter
 
     settings = campaign.configure(load_settings(), ratio, count)
+    settings["generation"] = {**settings["generation"], "steps": 20}
     size = campaign.SIZES[ratio]
     rule = settings["poster"]
-    rule["owner_direction"] = idea
+    rule.update(owner_direction=idea, copy_proof_tries=2, plate_tries=2, replan=False)
     fields = load_fields(fields_path)
     photo = ImageOps.exif_transpose(Image.open(photo_path)).convert("RGB")
     stage = output.parent / ".tmp" / f"{output.name}.staging"
     ai = Progress(Interpreter(), count)
     ai.report("brief")
     locked_title = None
+    title = None
     if draft:
         state = json.loads((draft / "state.json").read_text(encoding="utf-8"))
         if state["phase"] != "poster":
@@ -281,6 +306,7 @@ def run(photo_path, fields_path, output, idea="", count=3, ratio="1:1", draft=No
     history = {"current": ORIGINAL, "versions": []}
     renderers = None
     previous = []
+    fallback = None
     for index, concept in enumerate(concepts[:count], 1):
         ai.index = index
         ai.report("scene")
@@ -291,52 +317,35 @@ def run(photo_path, fields_path, output, idea="", count=3, ratio="1:1", draft=No
             if renderers is None:
                 renderers = poster_ad._load_renderers()
             model, mask = renderers
-            approved = False
-            protected = locked_title or {}
-            for revision in range(2):
-                if locked_title:
-                    meta, issue = approved_scene(model, mask, ai, photo, concept, texts, size, settings, folder, title)
-                else:
-                    ok = poster_ad.make_poster(model, ai, photo, concept, texts, size, settings, folder, mask_model=mask)
-                    if not ok or not poster_ad.is_poster_completed(folder):
-                        break
-                    meta = json.loads((folder / "poster.json").read_text(encoding="utf-8"))
-                    last = meta["attempts"][-1]
-                    phone = last.get("phone_reviews", [])
-                    if not phone or phone[-1]["finding"] != "ready" or phone[-1]["file"] != last.get("candidate_file"):
-                        # 배색 정보가 없거나 비교 검수에서 원안이 채택돼도 최종 파일을 확인한다.
-                        with Image.open(folder / "ad.png") as image:
-                            mobile = poster_ad._review_phone(ai, image, rule)
-                        last.setdefault("phone_reviews", []).append({"file": "ad.png", **mobile})
-                        if mobile["finding"] != "ready":
-                            ai.report("mobile", finding="rejected")
-                            break
-                direction = concept["campaign"]
-                if meta is None:
-                    decision = {"finding": "redesign", "fix": issue}
-                else:
-                    layout = editable_layout(folder, photo, fields, meta)
-                    try:
-                        decision = campaign.finish(folder, layout, model, ai, direction, idea, previous,
-                                                   seed=index * 10 + revision, protected=protected)
-                    except ValueError as exc:
-                        decision = {"finding": "redesign", "fix": str(exc)}
-                ai.report("review", step="commercial_gate", attempt=revision+1,
-                          finding=decision["finding"], reason=str(decision.get("fix", ""))[:500])
-                if decision["finding"] == "ready":
+            direction = concept["campaign"]
+            if locked_title is None:
+                title, locked_title = make_title(model, ai, photo, brief["headline"], direction, idea,
+                                                 stage / "title", settings["generation"]["steps"])
+                rule["approved_title"] = campaign.on_white(title)
+            meta, issue = approved_scene(model, mask, ai, photo, concept, texts, size, settings, folder, title)
+            if meta is None:
+                decision = {"finding": "redesign", "fix": issue}
+                layout = None
+            else:
+                layout = editable_layout(folder, photo, fields, meta)
+                try:
+                    decision = campaign.finish(folder, layout, model, ai, direction, idea, previous,
+                                               seed=index * 10, protected=locked_title, fast=True)
+                except ValueError as exc:
+                    decision = {"finding": "redesign", "fix": str(exc)}
+            ai.report("review", step="commercial_gate", attempt=1,
+                      finding=decision["finding"], reason=str(decision.get("fix", ""))[:500])
+            if decision["finding"] == "ready":
+                save_layout(layout, folder)
+                validate_output(folder)
+                previous.append(poster_ad.to_float(Image.open(folder / "ad.png").convert("RGB")))
+            else:
+                if (fallback is None and layout is not None and decision.get("product_preserved") is not False
+                        and (folder / "ad.png").is_file()):
                     save_layout(layout, folder)
                     validate_output(folder)
-                    previous.append(poster_ad.to_float(Image.open(folder / "ad.png").convert("RGB")))
-                    approved = True
-                    break
-                if revision:
-                    break
-                folder.rename(stage / f"redesign-{index}")
-                retry = {**rule, "concepts": 1, "directions": [direction]}
-                revised = {**brief, "message": brief.get("message", "") + " Redesign: " + str(decision.get("fix"))}
-                concept = poster_ad.plan_concepts(ai, photo, fields, revised, retry, diversity_seed=index+100,
-                                                  avoid_layout=concept["creative_axes"]["macro_layout"])[0]
-            if not approved:
+                    (folder / "poster.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+                    fallback = (index, folder)
                 ai.report("review", finding="rejected")
                 continue
         except (ValueError, OSError, OpenAIError):
@@ -354,6 +363,13 @@ def run(photo_path, fields_path, output, idea="", count=3, ratio="1:1", draft=No
         else:
             history["first_candidate"] = index
         ai.report("review", finding="accepted", version=version)
+    if not accepted.exists() and fallback is not None:
+        fb_index, fb_folder = fallback
+        dest = version_folder(accepted, ORIGINAL)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        fb_folder.rename(dest)
+        history["first_candidate"] = fb_index
+        ai.report("review", finding="accepted", version=ORIGINAL)
     if not accepted.exists():
         raise UserFacingError("검수를 통과한 시안이 없습니다. 사진이나 강조할 특징을 바꿔 다시 시도해 주세요.")
     ai.report("compose")
@@ -374,7 +390,7 @@ if __name__ == "__main__":
     parser.add_argument("--ratio", choices=campaign.SIZES, default="1:1")
     parser.add_argument("--draft", type=Path)
     parser.add_argument("--idea", default="")
-    parser.add_argument("--count", type=int, choices=(1, 2, 3), default=3)
+    parser.add_argument("--count", type=int, choices=(1, 2, 3), default=1)
     args = parser.parse_args()
     try:
         run(args.photo, args.fields, args.output, args.idea, args.count, args.ratio, args.draft)

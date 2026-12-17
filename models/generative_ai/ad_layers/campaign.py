@@ -148,7 +148,7 @@ def fit_title(master, size, angle=0):
     return ImageOps.contain(glyphs, size, Image.Resampling.LANCZOS)
 
 
-def letter(model, tile, text, material, seed, *, inset=48, ai=None, request="", folder=None, info=None, master=None, edit=None):
+def letter(model, tile, text, material, seed, *, inset=48, steps=20, ai=None, request="", folder=None, info=None, master=None, edit=None):
     """생성한 글자 가장자리의 백색 매트를 제거한다. 원래 글자 상자 안에서 종횡비를 유지한다."""
     size = (1024, 512) if tile.width > 1.6 * tile.height else (896, 896)
     guide = Image.new("RGB", size, "white")
@@ -172,7 +172,7 @@ def letter(model, tile, text, material, seed, *, inset=48, ai=None, request="", 
                   'Keep all syllables intact, with clean margins on pure white. Do not add any other content.')
     if inset > 48:
         prompt += " Shrink the whole wordmark into the centre. Leave all four outer margins completely white."
-    raw = model.edit(guide, prompt, seed, 25, size=size).convert("RGB")
+    raw = model.edit(guide, prompt, seed, steps, size=size).convert("RGB")
     if info is not None:
         key = hashlib.sha256(raw.tobytes()).hexdigest()[:20]
         info["raw"] = f"proof_{key}.png"
@@ -238,11 +238,11 @@ brand awareness, format and resolution. Require professional retail quality. Ret
     return ads[index]
 
 
-def critique(ai, image, photo, texts, previous, direction, request=""):
+def critique(ai, image, photo, texts, previous, direction, request="", *, skip_blind=False, use_refs=True):
     phone = image.resize((360, round(image.height*360/image.width)), Image.Resampling.LANCZOS)
     proof = ImageOps.contain(image, (1536, 1920), Image.Resampling.LANCZOS)
     images = [to_float(x) for x in (proof, phone, photo, *previous)]
-    refs = references()
+    refs = references() if use_refs else []
     decision = ask_stage(ai, "poster_commercial", """You are an independent commercial art director deciding
 whether to release a paid Korean retail campaign. Check the independent standard of a professional shop
 promotion. 8 means ready to run without changes, 10 exceptional, 6 needs specific visible corrections.
@@ -269,7 +269,7 @@ product_preserved:true/false, mobile:true/false, fix:concrete redesign instructi
                   for k in ("concept", "craft", "hierarchy"))
           and all(decision.get(k) is True for k in ("distinct", "product_preserved", "mobile"))
           and bool(str(decision.get("comparison") or "").strip()))
-    if ok and min(decision[k] for k in ("concept", "craft", "hierarchy")) < 8:
+    if not skip_blind and ok and min(decision[k] for k in ("concept", "craft", "hierarchy")) < 8:
         check = comparable(ai, proof, refs) if refs else {"ready": False}
         decision["blind"] = check
         ok = check.get("ready") is True and bool(str(check.get("reason") or "").strip())
@@ -293,7 +293,7 @@ def offer_tile(painted, line):
     return tile, x, y
 
 
-def recompose(ai, folder, layout, image, critique, direction):
+def recompose(ai, folder, layout, image, critique, direction, *, use_refs=True):
     """제품 화소와 승인된 한글을 고정하고 지면·제목·판매 정보를 함께 재설계한다."""
     from .poster_graphic import _shape, _numbers
     from PIL import ImageColor
@@ -335,7 +335,7 @@ axis:[x,y,x,y],opacity:[1,1],blur:0}], headline:{box:[...]}, product_name:{box:[
 price:{box:[...],ink:key,badge:"none"|"pill"|"outline",paper:key}}. """ + BENCHMARK,
                      dict(problem=critique, direction=direction, size=image.size, title_rgb=ink_colour(master),
                           copy={t["role"]: t["text"] for t in lines}),
-                     [to_float(image), to_float(surface.convert("RGB")), to_float(on_white(master)), *references()])
+                     [to_float(image), to_float(surface.convert("RGB")), to_float(on_white(master)), *(references() if use_refs else [])])
     palette = plan.get("palette")
     layers = [] if local else plan.get("layers")
     if not (isinstance(palette, dict) and palette and all(isinstance(c, str) and len(c) == 7 and c.startswith("#")
@@ -447,7 +447,7 @@ def set_title(folder, line, master, info):
 
 
 def finish(folder, layout, model, ai, direction, request="", previous=(), seed=1, *, redesign=True,
-           protected=None, original=None):
+           protected=None, original=None, fast=False):
     from .poster_ad import _review_phone
     from .layers import load_settings
 
@@ -505,25 +505,28 @@ def finish(folder, layout, model, ai, direction, request="", previous=(), seed=1
     record["title"] = info
     record["approved"] = locked
     # 글자를 바꾸는 후수정은 원래 배치를 우선한다. 신규 기획은 실제 제목을 보고 지면을 설계한다.
+    use_refs = not fast
     if redesign and original is None and layout.get("artwork"):
         record["design"] = recompose(ai, folder, layout, compose(layout, folder),
                                      {"target": "composition", "fix": "Unify layout with actual lettering."},
-                                     direction + " " + request)
-    for revision in range(3 if redesign else 1):
+                                     direction + " " + request, use_refs=use_refs)
+    max_revisions = (2 if fast else 3) if redesign else 1
+    for revision in range(max_revisions):
         image = compose(layout, folder)
         large = export(image, folder)
         phone = _review_phone(ai, image, load_settings()["poster"])
-        verdict = critique(ai, large, photo, texts, previous, direction, request)
+        verdict = (critique(ai, large, photo, texts, previous, direction, request, skip_blind=True, use_refs=False)
+                   if fast else critique(ai, large, photo, texts, previous, direction, request))
         if phone["finding"] != "ready":
             verdict.update(finding="redesign", fix=phone.get("fix") or "Improve phone readability.",
                            target=phone["finding"])
         entry = {"phone": phone, "review": verdict}
         record["checks"].append(entry)
-        if verdict["finding"] == "ready":
+        if verdict["finding"] == "ready" and not fast:
             better, entry["preference"] = prefer_change(ai, original if original is not None else base, image, request)
             if not better:
                 verdict.update(finding="redesign", target="composition", fix=entry["preference"].get("reason"))
-        if verdict["finding"] == "ready" or not redesign or revision == 2:
+        if verdict["finding"] == "ready" or not redesign or revision == max_revisions - 1:
             break
         if verdict.get("target") == "photo" or verdict.get("product_preserved") is False:
             break
@@ -543,7 +546,7 @@ def finish(folder, layout, model, ai, direction, request="", previous=(), seed=1
             record["previous_title"], record["title"] = info, revised
             remember(revised, record["art"])
             continue
-        entry["composition"] = recompose(ai, folder, layout, image, verdict, direction + " " + request)
+        entry["composition"] = recompose(ai, folder, layout, image, verdict, direction + " " + request, use_refs=use_refs)
     if not locked and verdict.get("target") == "lettering" and protected is not None and verdict["finding"] != "ready":
         protected.clear()
     record["review"] = verdict

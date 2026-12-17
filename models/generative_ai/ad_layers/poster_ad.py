@@ -249,14 +249,15 @@ def _edit_copy(ai, photo, inputs, rule, *, previous=None, problem=None):
 
     # 확정 직전에는 이전 판단을 가린 채 실제 원문·상품·가격을 대조합니다. 새 제목도 같은 검수를 받습니다.
     # 첫 교정이 표기나 초점 일부만 고친 경우 최종 교정안까지 확인합니다.
-    for attempt in range(4):
+    proof_tries = rule.get("copy_proof_tries", 4)
+    for attempt in range(proof_tries):
         if len(headline) > MAX_HEADLINE_LENGTH or squeeze(headline) in exclude:
             raise ValueError("문구 비교에서 사용할 수 없는 대안을 받았습니다")
         request = rule["copy_proof_prompt"] + json.dumps({**inputs, "headline": headline}, ensure_ascii=False)
         proof = parse_json(ai.ask("poster_copy_proof", images, request, model=rule["check_model"]))
         if proof.get("finding") == "ready":
             break
-        if attempt == 3 or proof.get("finding") != "rewrite":
+        if attempt == proof_tries - 1 or proof.get("finding") != "rewrite":
             raise ValueError("판매자 정보와 사진에 맞는 제목을 고르지 못했습니다")
         reason = required_text(proof, "reason", "문구 검수")
         choice.setdefault("rejected", headline)
@@ -2606,9 +2607,10 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
     rule, generation = settings["poster"], settings["generation"]
     prompt = plate_request(concept, rule)
     base_seed, steps = generation["seed"], generation["steps"]
+    plate_tries = rule.get("plate_tries", 3)
     attempts = []
     source, repair = photo, None
-    for attempt in range(3):
+    for attempt in range(plate_tries):
         # 원본부터 다시 시작하면 중간에 지운 소품의 인쇄도 되살아납니다.
         if source is photo and any(step["lettering"] for step in attempts):
             prompt += "\n" + rule["replace_surface_prompt"]
@@ -2617,7 +2619,7 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
         entry = {"seed": base_seed + attempt, "prompt": prompt, "lettering": seen,
                  "source": "original" if source is photo else "previous_plate", "repair": repair}
         attempts.append(entry)
-        if seen is None and attempt < 2:
+        if seen is None and attempt < plate_tries - 1:
             # 판독 오류 때문에 새로 촬영하거나 실제로 읽힌 문자를 무시하지 않습니다.
             entry["reread"] = True
             entry["lettering"] = seen = read_lettering(ai, plate, rule)
@@ -2627,7 +2629,7 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
             if folder is not None:
                 entry["candidate_file"] = f"rejected_plate_s{entry['seed']}.png"
                 plate.save(folder / entry["candidate_file"])
-            if attempt == 2:
+            if attempt == plate_tries - 1:
                 break
             # 생성된 가짜 단어를 다음 프롬프트에 복사하면 같은 자리에 다시 새겨질 수 있습니다.
             if repair == "clean_surface":
@@ -2643,14 +2645,14 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
                                previous=source if touchup else None, issue=attempts[-2]["review"] if touchup else None)
         source, repair = photo, None
         entry["review"] = review
-        if folder is not None and review["finding"] in PLATE_REPAIRS and attempt < 2:
+        if folder is not None and review["finding"] in PLATE_REPAIRS and attempt < plate_tries - 1:
             entry["candidate_file"] = f"rejected_plate_s{entry['seed']}.png"
             plate.save(folder / entry["candidate_file"])
-        if review["finding"] == "retouch" and not touchup and attempt < 2:
+        if review["finding"] == "retouch" and not touchup and attempt < plate_tries - 1:
             source, repair = plate, "retouch"
             prompt = "\n".join((rule["retouch_prompt"], review["fix"], review["keep"]))
             continue
-        if review["finding"] in ("ground", "retouch") and attempt < 2 and concept.get("product_palette"):
+        if review["finding"] in ("ground", "retouch") and attempt < plate_tries - 1 and concept.get("product_palette"):
             revised = _plan_ground(ai, photo, concept, concept["product_palette"], rule,
                                    previous=plate, feedback=review)
             if revised is concept:
@@ -2659,7 +2661,7 @@ def make_plate(model, ai, photo: Image.Image, concept: dict, size: tuple[int, in
             prompt = plate_request(concept, rule)
             repair = "ground"
             continue
-        if review["finding"] != "photo" or attempt == 2:
+        if review["finding"] != "photo" or attempt == plate_tries - 1:
             break
         # 편집기에 전달하는 원본 한 장에서 재현할 장면만 지시하고, 그래픽은 복구 뒤에 비교합니다.
         if attempt:

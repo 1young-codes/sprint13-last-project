@@ -9,6 +9,8 @@ from models.generative_ai.ad_layers.layers import compose, load_layout
 from models.generative_ai.ad_layers.post_edit.run import load_history, revert
 from models.generative_ai.photo_retouch import interpret
 
+REAL_APPROVED_SCENE = service.approved_scene
+
 
 @pytest.fixture
 def poster(tmp_path, monkeypatch):
@@ -22,10 +24,19 @@ def poster(tmp_path, monkeypatch):
     monkeypatch.setattr(service.poster_ad, "_load_renderers", lambda: (None, None))
     monkeypatch.setattr(service.poster_ad, "_review_phone", lambda *args: {"finding": "ready"})
 
-    def render(model, ai, source, concept, texts, size, settings, folder, **kwargs):
+    def fake_title(model, ai, source, text, direction, idea, folder, steps=20):
+        folder.mkdir(parents=True, exist_ok=True)
+        tile = Image.new("RGBA", (60, 20), "orange")
+        tile.save(folder / "master.png")
+        tile.convert("RGB").save(folder / "raw.png")
+        info = dict(master="master.png", raw="raw.png")
+        files = {k: (folder / k).read_bytes() for k in ("raw.png", "master.png")}
+        return tile, dict(locked=True, text=text, art=dict(material="gloss"), info=info, style=idea, files=files)
+
+    def fake_scene(model, mask, ai, source, concept, texts, size, settings, folder, title):
         if concept["i"] == 1:
-            return False
-        folder.mkdir()
+            return None, "reframe"
+        folder.mkdir(parents=True)
         image = Image.new("RGBA", source.size, "white")
         image.save(folder / "plate.png")
         Image.new("L", source.size, 255).save(folder / "subject_mask.png")
@@ -36,16 +47,15 @@ def poster(tmp_path, monkeypatch):
             layer.save(folder / f"layer_{role}.png")
             image.alpha_composite(layer)
         image.convert("RGB").save(folder / "ad.png")
-        meta = dict(ok=True, product_verified=True, text_ok=True, style_verified=True, texts=texts, attempts=[{}])
-        (folder / "poster.json").write_text(json.dumps(meta), encoding="utf-8")
-        return True
+        return dict(concept=concept, texts=texts, plate_attempts=[], product_verified=True), None
 
-    monkeypatch.setattr(service.poster_ad, "make_poster", render)
+    monkeypatch.setattr(service, "make_title", fake_title)
+    monkeypatch.setattr(service, "approved_scene", fake_scene)
     return photo, fields, output
 
 
 def test_only_approved_versions_are_selectable_and_identical(poster):
-    service.run(*poster)
+    service.run(*poster, count=3)
     folder = poster[-1]
     history = load_history(folder)
     assert history["first_candidate"] == 1
@@ -61,22 +71,29 @@ def test_only_approved_versions_are_selectable_and_identical(poster):
 def test_failed_second_model_call_retains_first_design(poster, monkeypatch):
     from openai import OpenAIError
 
-    render = service.poster_ad.make_poster
+    scene = service.approved_scene
 
-    def fail_second(model, ai, *args, **kwargs):
+    def fail_second(model, mask, ai, *args, **kwargs):
         if ai.index == 2:
             raise OpenAIError("unavailable")
-        return render(model, ai, *args, **kwargs)
+        return scene(model, mask, ai, *args, **kwargs)
 
-    monkeypatch.setattr(service.poster_ad, "make_poster", fail_second)
+    monkeypatch.setattr(service, "approved_scene", fail_second)
     service.run(*poster, count=2)
     history = load_history(poster[-1])
     assert history["requested"] == 2 and history["first_candidate"] == 1
     assert history["versions"] == []
 
 
-def test_phone_rejection_blocks_publication(poster, monkeypatch):
-    monkeypatch.setattr(service.poster_ad, "_review_phone", lambda *args: {"finding": "price"})
+def test_soft_critique_fallback_preserves_verified_product_poster(poster, monkeypatch):
+    monkeypatch.setattr(service.campaign, "finish", lambda *a, **kw: {"finding": "redesign", "product_preserved": True})
+    service.run(*poster, count=1, ratio="4:5")
+    assert load_history(poster[-1])["ratio"] == "4:5"
+    assert load_history(poster[-1])["first_candidate"] == 1
+
+
+def test_broken_product_is_rejected_without_fallback(poster, monkeypatch):
+    monkeypatch.setattr(service.campaign, "finish", lambda *a, **kw: {"finding": "redesign", "product_preserved": False})
     with pytest.raises(service.UserFacingError, match="통과"):
         service.run(*poster, count=1)
     assert not poster[-1].exists()
@@ -94,19 +111,25 @@ def test_progress_never_reverses_on_repairs(capsys):
     assert values == sorted(values) and values[-1] == 99
 
 
-def test_replan_only_after_independent_review(poster, monkeypatch):
-    findings = iter(["redesign", "ready"])
-    monkeypatch.setattr(service.campaign, "finish", lambda *a, **kw: {"finding": next(findings), "fix": "reframe"})
-    service.run(*poster, count=1, ratio="4:5")
-    assert load_history(poster[-1])["ratio"] == "4:5"
-    assert (poster[-1].parent / ".tmp" / "out.staging" / "redesign-1").is_dir()
+def test_single_title_master_reused_across_designs_in_fast_mode(poster, monkeypatch):
+    titles = []
+    orig_title = service.make_title
 
+    def record_title(*args, **kwargs):
+        titles.append(args[3])
+        return orig_title(*args, **kwargs)
 
-def test_no_unapproved_fallback(poster, monkeypatch):
-    monkeypatch.setattr(service.campaign, "finish", lambda *a, **kw: {"finding": "redesign"})
-    with pytest.raises(service.UserFacingError):
-        service.run(*poster, count=1)
-    assert not poster[-1].exists()
+    fast_flags = []
+
+    def check_finish(*args, **kwargs):
+        fast_flags.append(kwargs.get("fast"))
+        return {"finding": "ready"}
+
+    monkeypatch.setattr(service, "make_title", record_title)
+    monkeypatch.setattr(service.campaign, "finish", check_finish)
+    service.run(*poster, count=3)
+    assert titles == ["길쭉한 떡"]
+    assert fast_flags == [True, True]
 
 
 def test_guided_poster_uses_chosen_master_without_redrawing(poster, tmp_path, monkeypatch):
@@ -126,6 +149,7 @@ def test_guided_poster_uses_chosen_master_without_redrawing(poster, tmp_path, mo
         Image.new("RGBA", (300, 120), "orange").save(draft / name)
     proof = dict(headline="내 제목", info=info, art=dict(material="gloss"))
     (draft / "2.json").write_text(json.dumps(proof), encoding="utf8")
+    monkeypatch.setattr(service, "approved_scene", REAL_APPROVED_SCENE)
     monkeypatch.setattr(service.poster_ad, "make_plate", lambda *a, **k: (
         Image.new("RGB", a[4], "white"), [dict(lettering=[], review=dict(finding="ready"))]))
     monkeypatch.setattr(service.poster_ad, "_compute_subject_mask", lambda model, im: np.ones((im.height, im.width), bool))

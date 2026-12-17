@@ -3,7 +3,7 @@ import { drawAdImage, shrinkPhoto } from './sampleImages.js'
 // 서버 없이 쓰는 광고 만들기·고치기(후수정, #74) 예시. 계약 문서(docs/ad-post-edit-integration-contract.md, #80)의 응답 모양과 순서를 흉내 낸다.
 // frontend/.env.local의 VITE_API_URL이 비어 있으면 adApi.js가 이 파일을 쓴다. 돌려주는 값은 adApi.js와 같은 { ok, body } 모양이다.
 //   - 광고 그림은 sampleImages.js가 올린 사진 위에 제목과 품목·가격을 얹어 그린다 ('예시 · 광고' 표시가 붙음)
-//   - 만들기: awaiting(슬로건과 글자 승인) → queued(앞에 1개 → 0개) → running(brief → scene → typeset → compose) → ready. 품목에 "오류"를 넣으면 실패
+//   - 만들기: queued(앞에 1개 → 0개) → running(brief → scene → typeset → compose) → ready. 품목에 "오류"를 넣으면 실패
 //   - 고치기 요청은 몇 가지 낱말로만 해석한다. "예쁘게", "느낌"처럼 막연하면 되묻는다(clarify). 요청에 "오류"를 넣으면 실패
 //   - 글자와 색감·밝기 수정은 금방, 배경·조명 같은 사진 수정은 조금 더 오래 걸린다
 //   - 새로고침해도 이어서 볼 수 있게 광고 기록을 브라우저(sessionStorage)에 적어 둔다. 창을 닫으면 사라진다
@@ -156,8 +156,7 @@ export async function createAd({ photo, fields }) {
   ads[id] = {
     id,
     createdAt: Date.now(),
-    status: 'awaiting',
-    draft: { phase: 'slogan', revision: 1, slogans: [headline], headline, proofs: [], style: '' },
+    status: 'creating',
     fields: { product_name: fields.product_name, unit: fields.unit, price_krw: Number(fields.price_krw), usage_example: fields.usage_example, notes: fields.notes },
     photo: shrunk,
     versions: [{ id: 'original', parent: null, request: '', notes: [], created: null, look: { headline, footer } }],
