@@ -186,21 +186,27 @@ class MossImageModel:
                  steps: int, cfg: float) -> Image.Image:
         """embeds, negative: encode_prompts()로 저장한 인코딩 [토큰, 4096]."""
         from diffusers.hooks import HookRegistry
-        from diffusers.hooks.hooks import CacheContext, _set_cache_context  # diffusers 0.43 방식
+        from diffusers.hooks.hooks import CacheContext
         from diffusers.hooks.mag_cache import _MAG_CACHE_BLOCK_HOOK, _MAG_CACHE_LEADER_BLOCK_HOOK, apply_mag_cache
 
         transformer = self.pipe.transformer
         config = None if self.calibration is not None else mag_cache_config(self.ratios, steps)
         recorder = ContextRecorder(transformer.layers) if self.calibration is not None else None
         registry = HookRegistry.check_if_exists_or_initialize(transformer)
+        manager = None
         if config is not None:
             apply_mag_cache(transformer, config)
+            # 보정 때 저장된 하위 훅 목록에는 나중에 설치한 캐시가 빠질 수 있습니다.
+            # 첫 블록의 훅이 모든 블록과 공유하는 상태를 직접 전환합니다.
+            head = HookRegistry.check_if_exists_or_initialize(transformer.layers[0])
+            manager = head.get_hook(_MAG_CACHE_LEADER_BLOCK_HOOK).state_manager
         # 공식 반복문은 한 단계에 긍정, 부정 순서로 생성 모델을 부릅니다. 갈래마다 MagCache 상태를 따로 둡니다
         contexts = itertools.cycle(["cond", "uncond"] if cfg != 1 else ["cond"])
 
         def forward(*args, **kwargs):
             name = next(contexts)
-            _set_cache_context(transformer, CacheContext(name))
+            if manager is not None:
+                manager.set_context(CacheContext(name))
             if recorder:
                 recorder.context = name
             return type(transformer).forward(transformer, *args, **kwargs)
@@ -212,7 +218,8 @@ class MossImageModel:
                               generator=torch.Generator(device="cpu").manual_seed(seed)).images[0]
         finally:
             del transformer.forward
-            _set_cache_context(transformer, None)
+            if manager is not None:
+                manager.set_context(None)
             if config is not None:
                 registry.remove_hook(_MAG_CACHE_LEADER_BLOCK_HOOK, recurse=True)
                 registry.remove_hook(_MAG_CACHE_BLOCK_HOOK, recurse=True)
