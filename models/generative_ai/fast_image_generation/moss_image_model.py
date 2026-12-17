@@ -183,7 +183,7 @@ class MossImageModel:
 
     @torch.inference_mode()
     def generate(self, embeds: torch.Tensor, negative: torch.Tensor, width: int, height: int, seed: int,
-                 steps: int, cfg: float) -> Image.Image:
+                 steps: int, cfg: float, *, on_step=None) -> Image.Image:
         """embeds, negative: encode_prompts()로 저장한 인코딩 [토큰, 4096]."""
         from diffusers.hooks import HookRegistry
         from diffusers.hooks.hooks import CacheContext, _set_cache_context  # diffusers 0.43 방식
@@ -198,12 +198,19 @@ class MossImageModel:
         # 공식 반복문은 한 단계에 긍정, 부정 순서로 생성 모델을 부릅니다. 갈래마다 MagCache 상태를 따로 둡니다
         contexts = itertools.cycle(["cond", "uncond"] if cfg != 1 else ["cond"])
 
+        completed = 0
+
         def forward(*args, **kwargs):
+            nonlocal completed
             name = next(contexts)
             _set_cache_context(transformer, CacheContext(name))
             if recorder:
                 recorder.context = name
-            return type(transformer).forward(transformer, *args, **kwargs)
+            output = type(transformer).forward(transformer, *args, **kwargs)
+            if on_step and (name == "uncond" or cfg == 1):
+                completed += 1
+                on_step(completed, steps)
+            return output
 
         transformer.forward = forward
         try:

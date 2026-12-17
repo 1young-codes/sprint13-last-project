@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { formatElapsed } from '../../postForm.js'
 import { API_URL } from '../../api/postApi.js'
 import { advanceAd, getAd, proofUrl, cancelAd } from '../../api/adApi.js'
 import { H, W, initial, loadImage, render, withPhone } from './portraitCanvas.js'
@@ -21,6 +22,40 @@ async function api(path, opts) {
   const data=await res.json()
   if(!res.ok) throw Error(data.detail || '서버 요청에 실패했어요.')
   return data
+}
+
+const imageStages = {
+  portrait_reference:'인물 설명을 영어로 정리 중',
+  portrait_scene:'배경 설명을 영어로 정리 중',
+  portrait_encode:'그림에 쓸 문구 변환 중',
+  portrait_load:'이미지 모델 준비 중',
+  portrait_draw:'이미지 생성 중',
+  portrait_save:'사진 저장 중',
+  portrait_finish:'결과 불러오는 중',
+}
+
+function ImageProgress({ad, busy}) {
+  const label=busy==='초안 불러오는 중' ? (ad.phase==='reference'?'참조 사진 생성 중':'배경 만드는 중') : busy
+  const [seconds,setSeconds]=useState(()=>ad?.status==='running'?ad.progress?.elapsed||0:0)
+  useEffect(()=>{
+    const timer=setInterval(()=>setSeconds(s=>s+1),1000)
+    return ()=>clearInterval(timer)
+  },[])
+  const p=ad?.progress ?? {}
+  const queued=ad?.status==='queued'
+  const running=ad?.status==='running'
+  const preparing=ad?.phase==='slogan'
+  const elapsed=running ? Math.max(seconds,p.elapsed||0) : seconds
+  const stage=queued ? '대기 중 · 앞에 '+(ad.queue_position??0)+'건'
+    : preparing && running ? '앱 설명과 슬로건 준비 중'
+    : running ? imageStages[p.step] || '생성 준비 중' : '요청 전송 중'
+  const percent=running && !preparing ? p.percent : undefined
+  return <div className="portrait-progress" role="status">
+    <strong>{label}</strong><span>{formatElapsed(elapsed*1000)} 경과</span>
+    <progress aria-label={label} max="100" value={percent}/>
+    <span>{stage}{running && p.iterations ? ' · '+p.iteration+' / '+p.iterations+'단계' : ''}</span>
+    <b>{percent!=null ? percent+'%' : ''}</b>
+  </div>
 }
 
 function Photo({label, onImage, onError}) {
@@ -222,6 +257,8 @@ export default function PortraitStudio({close}) {
   function resetPhoto(fn,image){
     fn(image);setPerson(null);setPoints([])
   }
+  const makingImage=busy==='참조 사진 생성 중'||busy==='배경 만드는 중'||
+    (busy==='초안 불러오는 중' && ['reference','background'].includes(ad?.phase))
   const disabled=!!busy||!name.trim()||!features.trim()
   return <section className="page portraits">
     <div className="ad-head">
@@ -246,7 +283,8 @@ export default function PortraitStudio({close}) {
       <div>
         <div className="portrait-buttons">{tabs.map((t,i)=><button key={t} aria-pressed={i===step} onClick={()=>tab(i)}>{t}</button>)}</div>
         <div className="card portrait-form">
-          {busy && <p role="status">{busy}… {ad?.status==='queued'?'대기 중':ad?.status==='running'&&ad.progress?.candidate>0?ad.progress.candidate+' / '+ad.progress.total:''}</p>}
+          {makingImage && <ImageProgress ad={ad} busy={busy}/>}
+          {busy && !makingImage && <p role="status">{busy}… {ad?.status==='queued'?'대기 중':ad?.status==='running'&&ad.progress?.candidate>0?ad.progress.candidate+' / '+ad.progress.total:''}</p>}
           {error && <p role="alert">{error}</p>}
           {step===0 && <>
             <h3>어떤 앱을 홍보할까요?</h3>
@@ -260,6 +298,8 @@ export default function PortraitStudio({close}) {
               {generated?'참조 사진 다시 생성':'참조 사진 생성'}
             </button>
             {generated && <>
+              {ad?.status==='awaiting' && ad.phase==='reference' && !ad.message &&
+                <p>참조 사진 생성 완료 · 100%</p>}
               <img className="portrait-reference" src={generated} alt="생성한 참조 사진"/>
               <button className="secondary" disabled={!!busy||reference?.source===generated} onClick={()=>run('참조 사진 적용 중',async()=>{
                 const image=await loadImage(generated)

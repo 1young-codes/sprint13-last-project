@@ -462,7 +462,7 @@ def ad_create_process(ad_id: str) -> None:
                     out.flush()
                     with lock:
                         ad["stage"] = stage
-                        ad["progress"] = {key: event[key] for key in ("candidate", "total", "elapsed", "attempt", "step", "percent")
+                        ad["progress"] = {key: event[key] for key in ("candidate", "total", "elapsed", "attempt", "step", "percent", "iteration", "iterations")
                                           if key in event}
                 elif line.strip():
                     last = line.strip()

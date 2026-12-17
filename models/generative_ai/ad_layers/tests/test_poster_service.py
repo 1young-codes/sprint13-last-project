@@ -199,3 +199,43 @@ def test_word_edit_only_cuts_separated_words():
     assert word_box(tile, "위쪽 잔액을 한곳에", "곳") is None
     assert word_box(tile, "위쪽 한곳에 한곳에", "한곳에") is None
     assert word_box(tile, "위쪽 한곳에", "한곳에") is None
+
+
+def test_reference_uses_snapshot_and_reports_drawing_steps(tmp_path, monkeypatch, capsys):
+    import torch
+    from models.generative_ai.ad_layers import portrait
+    from models.generative_ai.fast_image_generation import moss_image_model as moss
+    from models.generative_ai.usage_examples import generate
+
+    class Model:
+        merged_layers = 5
+        name = "snapshot"
+
+        def __init__(self, weights, strength):
+            assert weights == "moss-snapshot-lokr-10ep.safetensors"
+            assert strength == .6
+
+        def generate(self, *args, on_step):
+            on_step(15, 30)
+            on_step(30, 30)
+            return Image.new("RGB", (4, 5))
+
+    def translate(ai, step, instruction, data):
+        assert "English" in instruction and data["brief"] == "정장"
+        return {"prompt": "One adult wearing a suit"}
+
+    def encode(prompts, folder):
+        assert prompts[0].startswith("One adult")
+        assert prompts[1].startswith(portrait.NEGATIVE_PROMPT) and "extra fingers" in prompts[1]
+        return {p: p for p in prompts}
+
+    monkeypatch.setattr(generate, "lora_file", lambda condition: condition["file"])
+    monkeypatch.setattr(portrait, "ask_stage", translate)
+    monkeypatch.setattr(moss, "encode_prompts", encode)
+    monkeypatch.setattr(moss, "MossImageModel", Model)
+    monkeypatch.setattr(torch, "load", lambda p, **kw: p)
+    state = {"phase":"reference", "scene":"정장", "revision":2, "ad_id":"123abc"}
+    assert portrait.generate_image(service.Progress(None, 1), tmp_path, state) == {"reference":2}
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [e["iteration"] for e in events if e["step"] == "portrait_draw"] == [0, 15, 30]
+    assert [e["percent"] for e in events] == [10, 24, 40, 68, 95, 97, 99]

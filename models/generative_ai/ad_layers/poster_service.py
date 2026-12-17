@@ -43,7 +43,7 @@ class Progress:
             if details.get("finding") in ("accepted", "failed", "rejected"):
                 fraction = 1
             value = 10 + 87 * (self.index - 1 + fraction) / self.count
-        self.percent = max(self.percent, round(value))
+        self.percent = max(self.percent, round(details.pop("percent", value)))
         print(json.dumps(dict(stage=stage, candidate=self.index, total=self.count, percent=self.percent,
                               elapsed=round(time.monotonic() - self.started), **details),
                          ensure_ascii=False), flush=True)
