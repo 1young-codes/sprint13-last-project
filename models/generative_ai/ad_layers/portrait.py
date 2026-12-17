@@ -1,6 +1,13 @@
-"""인물 포스터에서 글자와 배경만 생성한다. 인물과 화면은 브라우저에서 합친다."""
+"""인물 포스터의 참조 사진과 배경, 문구를 생성한다. 셀카 합성은 브라우저에서 한다."""
 from .reference_moss import NEGATIVE_PROMPT
 from .creative_brief import ask_stage, required_text, MAX_HEADLINE_LENGTH
+
+
+PERSON_NEGATIVE = (
+    "distorted face, duplicate face, misaligned eyes, malformed pupils, unnatural teeth, waxy skin, "
+    "unnatural body proportions, elongated neck, dislocated shoulders, extra arms, missing limbs, "
+    "broken wrists, distorted hands, extra fingers, missing fingers, fused fingers, duplicated thumbs"
+)
 
 
 def copy_options(ai, fields, brief):
@@ -27,9 +34,10 @@ def generate_image(ai, draft, state):
     from ..usage_examples.settings import load_settings
 
     kind = state["phase"]
-    condition = load_settings()["serving"] if kind == "reference" else {}
+    generates_person = kind == "reference"
+    condition = load_settings()["serving"] if generates_person else {}
     weights = lora_file(condition)
-    if kind == "reference":
+    if generates_person:
         scene = ask_stage(ai, "portrait_reference", """Translate the requested presenter into an English studio
 photography prompt under 90 words. Return JSON with prompt only. Exactly one adult, waist up,
 facing the camera, both shoulders in frame, looking straight ahead, unobstructed face, natural smile.
@@ -37,17 +45,18 @@ They hold one smartphone upright beside the chest with the entire blank display 
 fingers behind the screen. Plain neutral backdrop, soft light. Respect requested outfit and styling.""",
                           {"brief": state["scene"]})
         prompt = required_text(scene, "prompt", "참조 사진") + ". Photorealistic, sharp face, front-facing phone display."
-        negative = "multiple people, cropped head, profile, extra fingers, distorted hands, phone back, text, logos"
+        negative = (f"{PERSON_NEGATIVE}, multiple people, cropped head, profile, phone back, "
+                    "fingers covering the display, fingers fused with phone, text, logos")
     else:
         scene = ask_stage(ai, "portrait_scene", """Describe an empty vertical 4:5 background for an app ad.
     Return JSON with prompt in English, under 90 words. Honor the requested light and colors.
     Leave negative space where the person and headline will go. No lettering, people, devices or logos.""",
                           {"brief": state["scene"], "app": state["fields"]["product_name"]})
         prompt = required_text(scene, "prompt", "배경") + ". Empty setting, no people, no letters or logos."
-        negative = "portrait, face, people, hands, text, captions, watermark, letters, smartphone"
+        negative = "portrait, face, people, hands, text, captions, letters, smartphone"
     negative = f"{NEGATIVE_PROMPT}, {negative}"
     ai.index = ai.count = 1
-    ai.report("scene", step="portrait_encode", percent=10, prompt=prompt, negative=negative)
+    ai.report("scene", step="portrait_encode", percent=10, generates_person=generates_person, prompt=prompt, negative=negative)
     files = encode_prompts([prompt, negative], draft / "embeddings")
     ai.report("scene", step="portrait_load", percent=24)
     model = MossImageModel(weights, condition.get("strength", 1.0))

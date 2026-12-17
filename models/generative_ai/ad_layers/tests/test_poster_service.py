@@ -201,7 +201,8 @@ def test_word_edit_only_cuts_separated_words():
     assert word_box(tile, "위쪽 한곳에", "한곳에") is None
 
 
-def test_reference_uses_snapshot_and_reports_drawing_steps(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("phase", ["reference", "background"])
+def test_portrait_conditions_and_drawing_steps(tmp_path, monkeypatch, capsys, phase):
     import torch
     from models.generative_ai.ad_layers import portrait
     from models.generative_ai.fast_image_generation import moss_image_model as moss
@@ -212,8 +213,11 @@ def test_reference_uses_snapshot_and_reports_drawing_steps(tmp_path, monkeypatch
         name = "snapshot"
 
         def __init__(self, weights, strength):
-            assert weights == "moss-snapshot-lokr-10ep.safetensors"
-            assert strength == .6
+            if phase == "reference":
+                assert weights == "moss-snapshot-lokr-10ep.safetensors"
+                assert strength == .6
+            else:
+                assert weights is None
 
         def generate(self, *args, on_step):
             on_step(15, 30)
@@ -221,21 +225,31 @@ def test_reference_uses_snapshot_and_reports_drawing_steps(tmp_path, monkeypatch
             return Image.new("RGB", (4, 5))
 
     def translate(ai, step, instruction, data):
-        assert "English" in instruction and data["brief"] == "정장"
+        assert "English" in instruction
+        if phase == "background":
+            return {"prompt": "Empty studio"}
         return {"prompt": "One adult wearing a suit"}
 
     def encode(prompts, folder):
-        assert prompts[0].startswith("One adult")
-        assert prompts[1].startswith(portrait.NEGATIVE_PROMPT) and "extra fingers" in prompts[1]
+        assert prompts[1].startswith(portrait.NEGATIVE_PROMPT)
+        if phase == "reference":
+            assert prompts[0].startswith("One adult")
+            assert portrait.PERSON_NEGATIVE in prompts[1] and "fused fingers" in prompts[1]
+            assert "fingers covering the display" in prompts[1]
+        else:
+            assert "people" in prompts[1] and "misaligned eyes" not in prompts[1]
+            assert "fused fingers" not in prompts[1]
         return {p: p for p in prompts}
 
-    monkeypatch.setattr(generate, "lora_file", lambda condition: condition["file"])
+    monkeypatch.setattr(generate, "lora_file", lambda condition: condition.get("file"))
     monkeypatch.setattr(portrait, "ask_stage", translate)
     monkeypatch.setattr(moss, "encode_prompts", encode)
     monkeypatch.setattr(moss, "MossImageModel", Model)
     monkeypatch.setattr(torch, "load", lambda p, **kw: p)
-    state = {"phase":"reference", "scene":"정장", "revision":2, "ad_id":"123abc"}
-    assert portrait.generate_image(service.Progress(None, 1), tmp_path, state) == {"reference":2}
+    state = {"phase": phase, "scene": "정장" if phase == "reference" else "사람 없는 스튜디오",
+             "fields": {"product_name": "자막"}, "revision": 2, "ad_id": "123abc"}
+    assert portrait.generate_image(service.Progress(None, 1), tmp_path, state) == {phase: 2}
     events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert events[0]["generates_person"] == (phase == "reference")
     assert [e["iteration"] for e in events if e["step"] == "portrait_draw"] == [0, 15, 30]
     assert [e["percent"] for e in events] == [10, 24, 40, 68, 95, 97, 99]
