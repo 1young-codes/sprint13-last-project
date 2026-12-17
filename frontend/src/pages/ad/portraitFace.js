@@ -1,4 +1,5 @@
 import { canvas, loadImage } from './portraitCanvas.js'
+import { refineMatte } from './portraitMatte.js'
 import { API_URL } from '../../api/postApi.js'
 
 let models
@@ -94,8 +95,11 @@ export async function portrait(selfie,reference,cutout,onProgress) {
       }
       if(visible<values.length*.01) throw Error('인물을 찾지 못했어요. 배경 제거를 끄거나 다른 사진을 골라 주세요.')
       a.putImageData(pixels,0,0)
-      ctx.globalCompositeOperation='destination-in'
-      ctx.drawImage(alpha,0,0,source.width,source.height)
+      const full=canvas(source.width,source.height).getContext('2d')
+      full.drawImage(alpha,0,0,source.width,source.height)
+      const photo=ctx.getImageData(0,0,source.width,source.height)
+      refineMatte(photo,full.getImageData(0,0,source.width,source.height).data)
+      ctx.putImageData(photo,0,0)
     })
   }
   return result
