@@ -1502,8 +1502,10 @@ img.avatar, .logo-choice img {
   background: #f0f1f4;
 }
 
+/* 칸 너비를 고정해, 버전이 많아도 광고가 넓어지지 않고 버전 목록만 옆으로 넘긴다 */
 .ad-left {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
