@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { createContext, useState } from 'react'
 import { connectInstagram, disconnectInstagram, loadAccount } from '../api/authApi.js'
 import { loadStore, saveStore } from '../api/storeApi.js'
 import { clearFeed, loadFeed } from '../api/feedApi.js'
@@ -33,6 +33,8 @@ function saveTab(id) {
     // 저장이 안 되는 브라우저: 새로고침하면 게시글 만들기부터 보인다
   }
 }
+
+export const StoreContext = createContext(null)
 
 export function useApp() {
   const [account, setAccount] = useState(loadAccount) // 연결된 인스타그램 계정 (없으면 null)

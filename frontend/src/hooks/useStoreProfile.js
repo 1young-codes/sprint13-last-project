@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { USE_SAMPLE } from '../api/postApi.js'
 import { getStoreBios } from '../api/storeProfileApi.js'
 import { downloadLogo, logoDataUrl } from '../storeLogo.js'
 import { LOGO_STYLES, logoStyle } from '../storeProfile.js'
@@ -19,12 +20,12 @@ export function useStoreProfile({ store, onSave }) {
 
   const chosen = logoStyle(store.logoStyle).id
   const logos = useMemo(
-    () => LOGO_STYLES.map((style) => ({ id: style.id, label: style.label, url: logoDataUrl(store.name, style.id, PREVIEW_SIZE) })),
+    () => !USE_SAMPLE ? [] : LOGO_STYLES.map((style) => ({ id: style.id, label: style.label, url: logoDataUrl(store.name, style.id, PREVIEW_SIZE) })),
     [store.name],
   )
 
   function chooseLogo(id) {
-    onSave({ ...store, logoStyle: id })
+    onSave({ ...store, logoStyle: id, logoPath: null })
   }
 
   function download() {

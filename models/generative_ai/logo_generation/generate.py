@@ -1,5 +1,6 @@
 """모델을 하나씩 올려 공통 작업을 생성합니다. GPU 의존성은 실제 실행 시에만 읽습니다."""
 
+from contextlib import AbstractContextManager
 import gc
 import json
 from pathlib import Path
@@ -15,6 +16,31 @@ from .settings import load_settings, project_path, save_json
 MODEL_NAMES = ("qwen", "moss", "qwen_rgba")
 
 
+class LogoSteps(AbstractContextManager):
+    """이 작업의 진행 막대만 교체한다. Qwen은 update를, MOSS는 반복자를 쓴다."""
+
+    def __init__(self, report):
+        self.report = report
+
+    def __call__(self, iterable=None, total=None):
+        self.total = total if total is not None else len(iterable)
+        self.step = 0
+        self.report("drawing", 0, self.total)
+        return self if iterable is None else self.iterate(iterable)
+
+    def iterate(self, iterable):
+        for item in iterable:
+            yield item
+            self.update()
+
+    def update(self, n=1):
+        self.step += n
+        self.report("drawing", self.step, self.total)
+
+    def __exit__(self, *args):
+        return False
+
+
 def mask_for_image(model, image: Image.Image):
     from ..photo_retouch.product_mask import product_mask
 
@@ -23,7 +49,7 @@ def mask_for_image(model, image: Image.Image):
 
 def run_generation(briefs_data: dict, output_dir: Path, *, models: tuple[str, ...] = ("qwen", "moss"),
                    use_birefnet: bool = False, low_vram: bool = False, limit: int | None = None,
-                   model_factories: dict | None = None) -> dict:
+                   model_factories: dict | None = None, on_progress=None) -> dict:
     settings = load_settings()
     output_dir = Path(output_dir)
     if not models or len(set(models)) != len(models) or set(models) - set(MODEL_NAMES):
@@ -56,6 +82,8 @@ def run_generation(briefs_data: dict, output_dir: Path, *, models: tuple[str, ..
         try:
             if not pending:
                 continue
+            if on_progress:
+                on_progress("loading")
             custom = name in factories
             if not custom:
                 import torch
@@ -86,6 +114,8 @@ def run_generation(briefs_data: dict, output_dir: Path, *, models: tuple[str, ..
                 from ..photo_retouch.product_mask import load_mask_model
 
                 mask_model = load_mask_model(low_vram=low_vram)
+            if on_progress:
+                model.pipe.progress_bar = LogoSteps(on_progress)
             for job in pending:
                 directory = output_dir / job["id"] / name
                 directory.mkdir(parents=True, exist_ok=True)
@@ -105,6 +135,8 @@ def run_generation(briefs_data: dict, output_dir: Path, *, models: tuple[str, ..
                         positive = torch_module.load(positive, map_location="cpu", weights_only=True)
                         negative = torch_module.load(negative, map_location="cpu", weights_only=True)
                     raw = model.generate(positive, negative, size, size, seed, parameters["steps"], parameters["cfg"])
+                if on_progress:
+                    on_progress("cutout")
                 raw.save(directory / "raw.png")
                 if name == "qwen_rgba":
                     # 네이티브 알파는 색 기반 분리를 거치지 않으며 원본 해상도 그대로 보존합니다.
@@ -119,6 +151,8 @@ def run_generation(briefs_data: dict, output_dir: Path, *, models: tuple[str, ..
                     hint = mask_for_image(mask_model, raw) if mask_model is not None else None
                     diagnostic = process_logo_image(raw, directory, polarity=job["background_polarity"],
                                                     mask_hint=hint, settings=settings)
+                if on_progress:
+                    on_progress("completed")
                 stats["diagnostics"][job["id"]] = diagnostic
                 stats["parameters"][job["id"]] = parameters | {"seed": seed, "size": size}
                 stats["generated"] += 1

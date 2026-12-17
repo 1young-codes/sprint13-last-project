@@ -1,12 +1,11 @@
 import Start from '../pages/Start.jsx'
 import AccountGuide from '../pages/AccountGuide.jsx'
-import AppPages from '../pages/AppPages.jsx'
+import TabContent from '../components/TabContent.jsx'
 import { TABS } from '../hooks/useApp.js'
 
 // 컴퓨터 화면의 틀: 위쪽 줄(이름, 탭, 계정)과 탭별 화면.
 // 동작은 hooks/useApp.js가 맡고, 이 파일은 모양만 맡는다. 휴대폰 전용 화면은 이 파일 대신 다른 틀을 만들면 된다.
 //   app: useApp()이 돌려준 값
-
 export default function DesktopApp({ app }) {
   const { account, connecting, connect, disconnect, showGuide, setShowGuide, current, setCurrent } = app
 
@@ -27,8 +26,6 @@ export default function DesktopApp({ app }) {
       </div>
     )
   }
-
-  // 계정을 연결한 뒤: 위쪽 탭과 탭별 화면
 
   return (
     <div className="app">
@@ -56,7 +53,7 @@ export default function DesktopApp({ app }) {
         </span>
       </header>
       <main className="content">
-        <AppPages app={app} />
+        <TabContent app={app} />
       </main>
     </div>
   )

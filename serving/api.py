@@ -420,6 +420,19 @@ def run_ad_task(ad_id: str) -> None:
         ad.update(update, stage=None)
 
 
+def logo_progress(logo_id: str) -> dict:
+    # 완료 목록은 마지막에만 쓴다. 중간 결과를 재시작 뒤 완료된 작업으로 오인하지 않게 한다.
+    try:
+        return json.loads((LOGO_DIR / logo_id / "progress.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"stage": "planning", "total": 4, "candidates": []}
+
+
+def logo_images(logo_id: str, items: list[dict]) -> list[dict]:
+    return [{"model": item["model"], "seed": item["seed"],
+             "image_url": f"/logos/{logo_id}/candidates/{n}.png"} for n, item in enumerate(items)]
+
+
 def logo_candidates(logo_id: str) -> list[dict] | None:
     """다 만든 로고 후보(모델, 시드, 이미지 파일). 아직 없거나 없는 작업이면 None."""
     path = LOGO_DIR / logo_id / "candidates.json"
@@ -468,8 +481,8 @@ def run_logo_task(logo_id: str) -> None:
             return
         waiting.remove(logo_id)
         running += 1
-        logo["status"] = "running"
-    started = time.perf_counter()
+        started = time.perf_counter()
+        logo.update(status="running", started=started)
     try:
         logo_create_process(logo_id)
         update = {"status": "ready"}
@@ -1312,24 +1325,33 @@ def create_app() -> FastAPI:
 
     @app.get("/logos/{logo_id}")
     def logo_status(logo_id: str):
+        result = {}
         with lock:
             logo = logos.get(logo_id)
             if logo is not None and logo["status"] != "ready":
-                return {key: logo[key] for key in ("logo_id", "status", "message", "fields", "created")} | {
-                    "queue_position": waiting.index(logo_id) + running if logo["status"] == "queued" else None,
-                    "candidates": []}
+                result = {key: logo[key] for key in ("logo_id", "status", "message", "fields", "created")}
+                if logo["status"] != "running":
+                    position = waiting.index(logo_id) + running if logo["status"] == "queued" else None
+                    return result | {"queue_position": position, "candidates": []}
+                elapsed = int(time.perf_counter() - logo["started"])
+        if result:
+            progress = logo_progress(logo_id)
+            items = progress.pop("candidates")
+            return result | {"queue_position": None, "elapsed_seconds": elapsed, "progress": progress,
+                             "candidates": logo_images(logo_id, items)}
         items = logo_candidates(logo_id)  # 메모리에 없으면(서버를 다시 켠 뒤) 디스크에서 찾는다
         if items is None:
             raise HTTPException(status_code=404, detail="없는 로고 작업입니다.")
         fields = json.loads((LOGO_DIR / logo_id / "fields.json").read_text(encoding="utf-8"))
         return {"logo_id": logo_id, "status": "ready", "message": "", "fields": fields,
                 "created": logo["created"] if logo else None, "queue_position": None,
-                "candidates": [{"model": item["model"], "seed": item["seed"],
-                                "image_url": f"/logos/{logo_id}/candidates/{n}.png"} for n, item in enumerate(items)]}
+                "candidates": logo_images(logo_id, items)}
 
     @app.get("/logos/{logo_id}/candidates/{n}.png")
     def logo_file(logo_id: str, n: int):
-        items = logo_candidates(logo_id) or []
+        with lock:
+            active = logos.get(logo_id, {}).get("status") == "running"
+        items = logo_progress(logo_id)["candidates"] if active else logo_candidates(logo_id) or []
         if not 0 <= n < len(items):
             raise HTTPException(status_code=404, detail="없는 로고 후보입니다.")
         return FileResponse(LOGO_DIR / logo_id / items[n]["file"], media_type="image/png")

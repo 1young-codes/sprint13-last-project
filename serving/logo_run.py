@@ -54,10 +54,22 @@ def main(fields_path: Path, output: Path) -> None:
     base = settings["generation"]["seed"]
     jobs = [compile_job({"id": f"seed{i}", **owner}, brief, settings, seed=base + i) for i in range(SEEDS)]
     save_json(output / "briefs.json", {"jobs": jobs})
-    run_generation({"jobs": jobs}, output, models=MODELS)
-    candidates = [{"model": model, "seed": job["seed"], "file": f"{job['id']}/{model}/normalized.png"}
-                  for model in MODELS for job in jobs if (output / job["id"] / model / "normalized.png").is_file()]
-    save_json(output / "candidates.json", {"brief": brief, "candidates": candidates})
+    total = len(jobs) * len(MODELS)
+
+    def candidates():
+        return [{"model": model, "seed": job["seed"], "file": f"{job['id']}/{model}/normalized.png"}
+                for model in MODELS for job in jobs if (output / job["id"] / model / "normalized.png").is_file()]
+
+    def report(stage, step=0, steps=0):
+        items = candidates()
+        if stage == "completed":
+            stage = "finishing" if len(items) == total else "loading"
+        save_json(output / "progress.json", {
+            "stage": stage, "step": step, "steps": steps, "total": total, "candidates": items,
+        })
+
+    run_generation({"jobs": jobs}, output, models=MODELS, on_progress=report)
+    save_json(output / "candidates.json", {"brief": brief, "candidates": candidates()})
 
 
 if __name__ == "__main__":

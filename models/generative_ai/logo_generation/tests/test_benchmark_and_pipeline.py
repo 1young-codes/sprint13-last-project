@@ -112,6 +112,18 @@ class MockMoss:
         return image
 
 
+def test_step_reporting_for_both_pipelines():
+    from models.generative_ai.logo_generation.generate import LogoSteps
+
+    events = []
+    bar = LogoSteps(lambda *values: events.append(values))
+    with bar(total=2) as progress:
+        progress.update()
+        progress.update()
+    assert list(bar([3, 1])) == [3, 1]
+    assert events == [("drawing", i, 2) for i in (0, 1, 2)] * 2
+
+
 def test_mock_pipeline_resume_report_and_native_alpha(tmp_path, monkeypatch):
     monkeypatch.setenv("LOGO_GEN_CUTOUT_CANVAS_SIZE", "128")
     data, calls, encoded = jobs(), [], []

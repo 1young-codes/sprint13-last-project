@@ -1467,6 +1467,28 @@ def test_logo_makes_four_candidates_and_reads_from_disk_after_restart(client, lo
     assert client.post(f"/logos/{logo_id}/cancel").status_code == 409
 
 
+def test_logo_streams_only_finished_candidates(client, logo_dir, monkeypatch):
+    logo_id = "20261216-080704-abcdef"
+    folder = logo_dir / logo_id
+    folder.mkdir(parents=True)
+    monkeypatch.setitem(api.logos, logo_id, dict(logo_id=logo_id, status="running", message="", fields=LOGO_FIELDS,
+                                               created=None, started=time.perf_counter() - 12))
+    url = f"/logos/{logo_id}"
+    assert client.get(url).json()["progress"]["stage"] == "planning"
+    Image.new("RGBA", (8, 8)).save(folder / "first.png")
+    candidate = {"file": "first.png", "model": "qwen", "seed": 100}
+    progress = dict(stage="drawing", step=8, steps=25, total=4, candidates=[candidate])
+    (folder / "progress.json").write_text(json.dumps(progress), encoding="utf-8")
+    body = client.get(url).json()
+    assert body["elapsed_seconds"] >= 12 and body["progress"]["step"] == 8
+    assert body["status"] == "running" and len(body["candidates"]) == 1
+    assert client.get(body["candidates"][0]["image_url"]).status_code == 200
+    assert client.get(url + "/candidates/1.png").status_code == 404
+    del api.logos[logo_id]
+    assert client.get(url).status_code == 404
+    assert client.get(url + "/candidates/0.png").status_code == 404
+
+
 def test_logo_failure_and_timeout_leave_no_folder(client, logo_dir, monkeypatch):
     body = wait_logo(client, client.post("/logos", data={**LOGO_FIELDS, "store_name": "고장"}).json()["logo_id"])
     assert body["status"] == "failed" and body["message"] == api.LOGO_FAILED and body["candidates"] == []
