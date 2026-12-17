@@ -13,6 +13,13 @@ from .layers import to_float
 SCOPES = ("color", "shape", "effect", "size")
 
 
+def review_image(tile):
+    # 흰 획이 배경에 묻히지 않도록 검수용 배경만 바꾼다.
+    canvas = Image.new("RGB", tile.size, "#697487")
+    canvas.paste(tile, mask=tile.getchannel("A"))
+    return to_float(canvas)
+
+
 def propose(master, headline, request):
     from ..photo_retouch.interpret import Interpreter
 
@@ -28,7 +35,7 @@ All four suggestions are required even if not requested, but recommend only requ
 Return JSON {"analysis":"...","color":"...","shape":"...","effect":"...","size":"...",
 "hex":"#RRGGBB","target":"...","color_target":"","recommended":[]}.
 hex is #RRGGBB. color_target is an exact substring or empty for global. recommended is a list of keys.
-No marketing copy. No markdown.""", dict(headline=headline, request=request), [to_float(campaign.on_white(master))])
+No marketing copy. No markdown.""", dict(headline=headline, request=request), [review_image(master)])
     plan = {key: required_text(result, key, "글자 분석") for key in (*SCOPES, "analysis", "hex")}
     plan["target"] = result.get("target") or ""
     plan["color_target"] = result.get("color_target") or ""
@@ -90,6 +97,34 @@ def enlarge(master, box, increase=.25):
     return out
 
 
+def round_corners(master):
+    """두꺼운 획의 튀어나온 모서리만 깎고 가는 획과 속공간을 보존한다."""
+    from scipy.ndimage import distance_transform_edt, find_objects, label
+
+    alpha = np.asarray(master.getchannel("A"))
+    mask = alpha >= 128
+    radius = max(2, min(14, round(min(master.size) * .014)))
+    inside = distance_transform_edt(np.pad(mask, 1))[1:-1, 1:-1]
+    cores = inside > radius
+    if not cores.any():
+        return None
+    dist = distance_transform_edt(~cores)
+    opacity = np.clip(radius + 1 - dist, 0, 1)
+    changed = np.minimum(alpha, np.rint(255 * opacity)).astype("uint8")
+    # 가는 장식이나 끊어지는 획은 해당 부분만 원본으로 되돌린다.
+    labels, _ = label(mask)
+    for index, box in enumerate(find_objects(labels), 1):
+        part = labels[box] == index
+        retained = part & (changed[box] >= 128)
+        if retained.sum() < part.sum() * .92 or label(retained)[1] != 1:
+            changed[box][part] = alpha[box][part]
+    if not (mask & (changed < 128)).any():
+        return None
+    out = master.copy()
+    out.putalpha(Image.fromarray(changed))
+    return out
+
+
 def revise(draft, state, ai):
     plan = state["revision_plan"]
     source = json.loads((draft / f"{plan['selected']}.json").read_text(encoding="utf-8"))
@@ -110,40 +145,53 @@ def revise(draft, state, ai):
     ai.lettering = True
     ai.report("typeset", step="poster_proof_edit")
     tile = None
-    if plan["scopes"] == ["color"]:
+    global_color = "color" in changes and not plan["color_target"]
+    geometry = dict(changes)
+    if global_color:
+        geometry.pop("color")
+    if set(geometry) == {"shape"} and re.fullmatch(
+            r"[^.,]*(?:모서리|꼭짓점|끝부분|끝을|끝단)[가-힣 ]*(?:둥글게|둥글리|라운드)[가-힣 ]*[.]?", geometry["shape"]):
+        tile = round_corners(master)
+    elif not geometry:
+        tile = master
+    elif set(geometry) == {"color"}:
         target = plan["color_target"]
-        if not target:
-            tile = recolor(master, plan["hex"])
-        elif box := word_box(master, text, target):
+        if box := word_box(master, text, target):
             tile = master.copy()
             tile.paste(recolor(master.crop(box), plan["hex"]), box)
-    elif plan["scopes"] == ["size"] and (box := word_box(master, text, plan["target"])):
+    elif set(geometry) == {"size"} and (box := word_box(master, text, plan["target"])):
         percent = re.search(r"(\d+(?:\.\d+)?)\s*%", plan["size"])
         increase = float(percent[1]) / 100 if percent else .25
         if 0 < increase <= 1 and not re.search(r"축소|줄이|작게|배로", plan["size"]):
             tile = enlarge(master, box, increase)
-    if tile is not None:
-        key = hashlib.sha256(tile.tobytes()).hexdigest()[:20]
-        info.update(master=f"master_{key}.png", raw=f"proof_{key}.png", check={"rgb": campaign.ink_colour(tile)})
-        tile.save(draft / info["master"])
-        campaign.on_white(tile).save(draft / info["raw"])
-    else:
+    local = tile is not None
+    if not local:
         from ..fast_image_generation.qwen_image_model import QwenImageModel
 
         model = QwenImageModel()
         model.use_lora(None, 0)
+        edit = json.dumps(geometry, ensure_ascii=False)
         campaign.letter(model, master, text, "Preserve the reference except for the approved edits.",
-                        state["revision"], ai=ai, request=instruction, master=master, folder=draft,
-                        info=info, edit=instruction)
+                        state["revision"], ai=ai, request=edit, master=master, folder=draft,
+                        info=info, edit=edit)
         tile = Image.open(draft / info["master"]).convert("RGBA")
-    if plan["scopes"] != ["color"] or plan["color_target"]:
+    if global_color:
+        tile = recolor(tile, plan["hex"])
+    if local or global_color:
+        key = hashlib.sha256(tile.tobytes()).hexdigest()[:20]
+        info.update(master=f"master_{key}.png", raw=f"proof_{key}.png", check={"rgb": campaign.ink_colour(tile)})
+        tile.save(draft / info["master"])
+        campaign.on_white(tile).save(draft / info["raw"])
+    if not local or "size" in changes or ("color" in changes and not global_color):
         verdict = ask_stage(ai, "poster_proof_verify", """Compare original and edited Korean lettering.
 Require visible completion of ALL approved changes and retention of unrequested features including
 line breaks, spelling, relative sizes, shapes, colour and finish. Ignore global scaling.
-Return JSON {accepted:boolean, reason:string}.""", changes, [to_float(campaign.on_white(t)) for t in (master, tile)])
+Return JSON {accepted:boolean, reason:string}.""", changes, [review_image(t) for t in (master, tile)])
         if verdict.get("accepted") is not True:
             raise ValueError("수정 범위 검수 실패")
         info["revision_check"] = verdict
+    else:
+        info["revision_check"] = {"method": "direct", "scopes": plan["scopes"]}
     number = -3 * state["revision"]
     art = dict(source["art"], material=source["art"]["material"] + " / " + instruction)
     proof = dict(headline=text, info=info, art=art, style=instruction, parent=plan["selected"])

@@ -253,3 +253,30 @@ def test_portrait_conditions_and_drawing_steps(tmp_path, monkeypatch, capsys, ph
     assert events[0]["generates_person"] == (phase == "reference")
     assert [e["iteration"] for e in events if e["step"] == "portrait_draw"] == [0, 15, 30]
     assert [e["percent"] for e in events] == [10, 24, 40, 68, 95, 97, 99]
+
+
+def test_white_rounded_proof_preserves_original(tmp_path):
+    from types import SimpleNamespace
+    from models.generative_ai.ad_layers import proof_edit
+
+    original = Image.new("RGBA", (400, 400))
+    draw = ImageDraw.Draw(original)
+    draw.rectangle((10, 10, 190, 190), fill="#004ccc")
+    draw.rectangle((70, 70, 130, 130), fill=(0, 0, 0, 0))
+    draw.line((300, 20, 300, 180), fill="#004ccc")
+    original.save(tmp_path / "base.png")
+    source = dict(headline="강의", info={"master": "base.png"}, art={"material": "ink"})
+    (tmp_path / "-26.json").write_text(json.dumps(source), encoding="utf-8")
+    plan = dict(selected=-26, scopes=["shape", "color"], shape="글자의 각진 모서리를 둥글게 다듬는다.",
+                color="흰색", hex="#FFFFFF", color_target="")
+    state = dict(revision_plan=plan, headline="강의", proofs=[-26], revision=10)
+    result = proof_edit.revise(tmp_path, state, SimpleNamespace(report=lambda *a, **kw: None))
+    assert result["proofs"] == [-30]
+    record = json.loads((tmp_path / "-30.json").read_text(encoding="utf-8"))
+    tile = Image.open(tmp_path / record["info"]["master"])
+    assert tile.getpixel((10, 10))[3] < 128
+    assert tile.getpixel((40, 40)) == (255, 255, 255, 255)
+    assert tile.getpixel((100, 100))[3] == 0
+    assert tile.getpixel((300, 50))[3] == 255
+    assert Image.open(tmp_path / "base.png").tobytes() == original.tobytes()
+    assert proof_edit.review_image(tile)[40, 40].mean() > proof_edit.review_image(tile)[0, 0].mean()
