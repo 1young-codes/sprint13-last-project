@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -7,6 +8,42 @@ from pathlib import Path
 import pytest
 
 SERVING = Path(__file__).resolve().parents[1]
+
+
+def test_logo_progress_publishes_each_saved_candidate(tmp_path, monkeypatch):
+    from serving import logo_run
+
+    monkeypatch.setattr(logo_run, "use_default_moss_steps", lambda: None)
+    monkeypatch.setattr(logo_run, "load_settings", lambda: {"generation": {"seed": 1}})
+    monkeypatch.setattr(logo_run, "create_interpreter", lambda settings: None)
+    monkeypatch.setattr(logo_run, "normalize_owner_input", lambda fields: fields)
+    monkeypatch.setattr(logo_run, "interpret_brief", lambda *args, **kwargs: {})
+    monkeypatch.setattr(logo_run, "compile_job", lambda job, *args, seed: dict(job, seed=seed))
+    final = tmp_path / "candidates.json"
+    progress = tmp_path / "progress.json"
+    files = []
+
+    def generate(data, output, *, models, on_progress):
+        for model in models:
+            for job in data["jobs"]:
+                on_progress("drawing", 1, 30)
+                assert json.loads(progress.read_text(encoding="utf-8"))["step"] == 1
+                path = output / job["id"] / model / "normalized.png"
+                path.parent.mkdir(parents=True)
+                path.touch()
+                files.append(path.relative_to(output).as_posix())
+                on_progress("completed")
+                state = json.loads(progress.read_text(encoding="utf-8"))
+                assert [item["file"] for item in state["candidates"]] == files
+                assert not final.exists()
+
+    monkeypatch.setattr(logo_run, "run_generation", generate)
+    fields = tmp_path / "fields.json"
+    fields.write_text("{}", encoding="utf-8")
+    logo_run.main(fields, tmp_path)
+    state = json.loads(progress.read_text(encoding="utf-8"))
+    assert state["stage"] == "finishing" and len(files) == 4
+    assert json.loads(final.read_text(encoding="utf-8"))["candidates"] == state["candidates"]
 
 
 @pytest.mark.parametrize("env, dotenv, expected", [

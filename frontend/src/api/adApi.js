@@ -116,25 +116,7 @@ export function revertAdVersion(adId, version) {
 
 // ---- 내려받기 ----
 
-// 광고 사진을 파일로 저장한다. 서버 주소가 화면 주소와 달라 <a download>만으로는 안 되므로 받아서 저장한다.
-// 돌려주는 값: true(저장함) 또는 false(못 받음)
-export async function downloadAd(imageUrl, fileName) {
-  try {
-    const response = await fetch(imageUrl)
-    if (!response.ok) return false
-    const url = URL.createObjectURL(await response.blob())
-    const link = document.createElement('a')
-    link.href = url
-    link.download = fileName
-    document.body.append(link)
-    link.click()
-    link.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-    return true
-  } catch {
-    return false
-  }
-}
+export { downloadImage as downloadAd } from './downloadImage.js'
 
 // ---- 새로고침해도 이어서 보기 ----
 
