@@ -83,9 +83,16 @@ export default function LogoGenerator({ store, onSave, logo }) {
       <p className="hint">{store.name} · {store.category} 정보로 투명 배경 로고를 만듭니다.</p>
       {!busy && (
         <div className="footer">
-          <span className="hint">모양이나 색을 바꾸려면 이전 단계로 돌아가세요.</span>
-          <button className="secondary" onClick={() => { setDownloadError(false); start(store, true) }}>
-            {paths.length ? 'AI 로고 다시 만들기' : '다시 시도'}
+          <span className="hint">
+            {paths.length
+              ? '모양이나 색을 바꾸려면 이전 단계로 돌아가세요.'
+              : '버튼을 누르면 로고 4개를 만듭니다. 대기 시간 외에 약 12분 걸립니다.'}
+          </span>
+          <button
+            className={paths.length ? 'secondary' : 'primary'}
+            onClick={() => { setDownloadError(false); start(store, Boolean(job)) }}
+          >
+            {paths.length ? 'AI 로고 다시 만들기' : job?.status === 'failed' || error ? '다시 시도' : 'AI 로고 만들기'}
           </button>
         </div>
       )}

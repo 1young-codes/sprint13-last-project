@@ -19,7 +19,7 @@ export async function requestLogo(url, options = {}) {
 // 같은 입력으로 결과에 다시 들어가면 새 작업을 만들지 않고 기존 번호를 조회한다.
 const pending = new Map()
 
-export async function startLogo(api, store, regenerate = false) {
+function logoRequest(api, store) {
   const fields = {
     store_name: store.name, category: store.category, mood: store.mood, note: store.bio,
     logo_type: store.logoOptions?.logo_type || 'symbol_only',
@@ -27,18 +27,30 @@ export async function startLogo(api, store, regenerate = false) {
   }
   const form = new FormData()
   for (const [key, value] of Object.entries(fields)) form.set(key, value?.trim() || '')
-  if (!form.get('category')) throw new Error('입력 단계에서 업종을 입력해 주세요.')
   const key = 'store-sns.logo:' + api + ':' + form.get('store_name')
   const input = JSON.stringify(Object.fromEntries(form))
+  return { form, key, input }
+}
+
+export function savedLogoId(api, store) {
+  const { form, key, input } = logoRequest(api, store)
+  if (!form.get('category')) return null
+  try {
+    const saved = JSON.parse(localStorage.getItem(key))
+    return saved?.input === input && saved.id ? saved.id : null
+  } catch {
+    return null
+  }
+}
+
+export async function startLogo(api, store, regenerate = false) {
+  const { form, key, input } = logoRequest(api, store)
+  if (!form.get('category')) throw new Error('입력 단계에서 업종을 입력해 주세요.')
   const token = key + ':' + input
   if (pending.has(token)) return pending.get(token)
   if (!regenerate) {
-    try {
-      const saved = JSON.parse(localStorage.getItem(key))
-      if (saved?.input === input && saved.id) return saved.id
-    } catch {
-      // 이전 형식의 작업 번호만으로는 입력 조건을 비교할 수 없다.
-    }
+    const saved = savedLogoId(api, store)
+    if (saved) return saved
   }
 
   const request = requestLogo(api + '/logos', { method: 'POST', body: form }).then(result => {

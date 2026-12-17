@@ -7,7 +7,7 @@ import { useStoreForm } from '../hooks/useStoreForm.js'
 import ProfileResultStep from './storeSetup/ProfileResultStep.jsx'
 
 // 가게 설정 (처음 한 번): ① 입력 → ② 결과
-// ① 가게 정보와 로고 모양을 입력하고 다음을 누르면 로고 생성을 요청한다. ② 프로필 사진에 쓸 로고와 소개글을 보여 준다(storeSetup/ProfileResultStep.jsx).
+// ① 가게 정보와 로고 모양을 입력하고 저장한다. ② 프로필 사진에 쓸 로고 생성과 소개글을 보여 준다(storeSetup/ProfileResultStep.jsx).
 // 동작은 hooks/useStoreForm.js가 맡고, 이 파일은 컴퓨터 화면의 모양만 맡는다.
 //   store: 저장된 가게 정보, onSave(store): 저장하기
 export default function StoreSetup({ store, onSave }) {
@@ -25,7 +25,7 @@ export default function StoreSetup({ store, onSave }) {
     if (!canNext) return
     const saved = save()
     setStep('result')
-    if (!USE_SAMPLE) logo.start(saved)
+    if (!USE_SAMPLE) logo.resume(saved)
   }
 
   // 결과에서 고른 소개글을 한 줄 소개로 저장한다. 입력 칸에도 같은 글을 넣어 두어야 돌아왔을 때 예전 글로 덮어쓰지 않는다
@@ -118,7 +118,7 @@ export default function StoreSetup({ store, onSave }) {
                 <input type="text" name="avoid" value={options.avoid} onChange={setOption} maxLength={MAX_STORE_BIO} placeholder="예: 복잡한 무늬" />
               </label>
             </div>
-            <p className="hint">‘다음’을 누르면 저장 후 로고 4개를 만듭니다. 대기 시간 외에 약 12분 걸립니다. 입력이 같으면 이전 작업을 이어서 봅니다.</p>
+            <p className="hint">다음 화면에서 ‘AI 로고 만들기’를 누르면 로고 4개를 만듭니다. 대기 시간 외에 약 12분 걸립니다.</p>
           </>
         )}
 

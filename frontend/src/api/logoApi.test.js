@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { startLogo, logoPaths, requestLogo } from './logoApi.js'
+import { startLogo, savedLogoId, logoPaths, requestLogo } from './logoApi.js'
 
 test('가게 정보와 선택한 로고 모양을 한 번만 보낸다', async t => {
   const send = t.mock.method(globalThis, 'fetch', async () => Response.json({ logo_id: 'abc' }, { status: 202 }))
@@ -43,9 +43,12 @@ test('같은 입력은 작업 번호를 이어 쓰고 색 변경과 다시 만�
   let count = 0
   t.mock.method(globalThis, 'fetch', async () => Response.json({ logo_id: String(++count) }))
   const store = { name: '바다', category: '수산물' }
+  assert.equal(savedLogoId('/api', store), null)
   assert.equal(await startLogo('/api', store), '1')
+  assert.equal(savedLogoId('/api', { ...store, logoPath: '/photo' }), '1')
   assert.equal(await startLogo('/api', { ...store, logoPath: '/photo' }), '1')
   store.logoOptions = { colors: '금색' }
+  assert.equal(savedLogoId('/api', store), null)
   assert.equal(await startLogo('/api', store), '2')
   assert.equal(await startLogo('/api', store, true), '3')
 })

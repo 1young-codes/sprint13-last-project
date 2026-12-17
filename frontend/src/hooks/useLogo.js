@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { API_URL, POLL_MS } from '../api/postApi.js'
-import { startLogo, requestLogo, logoPaths } from '../api/logoApi.js'
+import { startLogo, savedLogoId, requestLogo, logoPaths } from '../api/logoApi.js'
 
 export function useLogo() {
   const [id, setId] = useState(null)
@@ -75,10 +75,19 @@ export function useLogo() {
     setRetry(n => n + 1)
   }
 
+  function resume(store) {
+    if (waiting || action) return
+    const saved = savedLogoId(API_URL, store)
+    if (saved === id) return
+    setError('')
+    setId(saved)
+    setJob(null)
+  }
+
   function refresh() {
     setError('')
     setRetry(n => n + 1)
   }
 
-  return { job, waiting, action, error, start, cancel, refresh }
+  return { job, waiting, action, error, start, resume, cancel, refresh }
 }
