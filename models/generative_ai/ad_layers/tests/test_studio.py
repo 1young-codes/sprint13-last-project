@@ -62,7 +62,7 @@ def test_observe_search_edit_and_select_the_best_version(tmp_path, draft, monkey
 
     class Agent:
         def ask(self, step, images, request, *, model):
-            assert model == "gpt-6-luna"
+            assert model == "gpt-6.1-terra"
             stages.append(step)
             data = json.loads(request.split("Input JSON follows:\n", 1)[1])
             if step == "studio_look":

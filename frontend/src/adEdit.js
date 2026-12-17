@@ -13,15 +13,33 @@ export const SERVER_RESTARTED = '서버가 다시 켜져 작업을 찾을 수 �
 export const PLAN_LOST = '수정 요청을 다시 입력해 주세요.'
 
 // 예상 시간 (계약 2장. VM에서 재 보고 바꾼다)
-export const CREATE_ESTIMATE = '보통 6분쯤 걸려요.'
+// 기획·모델 준비·레터링 시간과 시안별 생성 시간을 분리한다. 대기열은 포함하지 않는다.
+export function createEstimate(total = 1, elapsed = 0) {
+  // 1단계 고속 파이프라인(steps=20, 단일 레터링 재사용, 경량 검수) 기준 추정치다.
+  const low = Math.ceil((120 + total * 180 - elapsed) / 60)
+  const high = Math.ceil((120 + total * 300 - elapsed) / 60)
+  if (high <= 0) return '예상보다 오래 걸리고 있어요'
+  if (low <= 0) return `약 ${high}분 이내로 예상해요`
+  const range = `${low}~${high}분`
+  return elapsed ? `약 ${range} 남음` : `예상 ${range} · 대기 시간 제외`
+}
+
+export function designLabel(item, versions) {
+  if (item.candidate) return `시안 ${item.candidate}`
+  if (!versions.some((v) => v.candidate)) return versionName(item.id)
+  const edits = versions.filter((v) => !v.candidate)
+  return `${edits.findIndex((v) => v.id === item.id) + 1}번째 수정`
+}
 export const FAST_ESTIMATE = '30초쯤 걸려요.'
-export const SLOW_ESTIMATE = '사진을 고치는 수정이라 2~3분쯤 걸려요.'
+export const SLOW_ESTIMATE = '이미지를 새로 그리고 검수해 몇 분 걸릴 수 있어요.'
 
 // 만드는 중 단계별 문장 (계약 3-2 GET /ads/{ad_id})
 const STAGE_TEXT = {
   brief: '광고 문구와 구도를 기획하는 중입니다',
   scene: '상품에 맞는 배경 사진을 만드는 중입니다',
   typeset: '잘 읽히는 자리에 글자를 배치하는 중입니다',
+  review: '상품과 글자, 배치를 검수하고 있어요',
+  mobile: '휴대폰 크기에서도 잘 읽히는지 확인하고 있어요',
   compose: '광고를 마무리하는 중입니다',
 }
 
@@ -33,7 +51,15 @@ function queueText(position) {
 // 광고 만들기 상태 → 안내 문장
 export function createProgressText(ad) {
   if (ad?.status === 'queued') return queueText(ad.queue_position)
-  return STAGE_TEXT[ad?.stage] ?? '광고를 준비하는 중입니다'
+  const detail = {
+    poster_material: '상품에 맞는 질감으로 제목을 새로 그리고 있어요',
+    poster_commercial: '완성본을 실제 광고와 비교해 검수하고 있어요',
+    poster_recompose: '검수 결과에 맞춰 배경과 글자 배치를 다시 디자인하고 있어요',
+    poster_blind_review: '실제 광고와 나란히 놓고 한 번 더 비교하고 있어요',
+    poster_price_colour: '가격이 또렷하게 보이도록 색을 조정하고 있어요',
+    poster_support_options: '상품명과 가격을 읽기 좋은 자리에 배치하고 있어요',
+  }
+  return detail[ad?.progress?.step] ?? STAGE_TEXT[ad?.stage] ?? '광고를 준비하는 중입니다'
 }
 
 // 광고 고치기 상태 → 안내 문장 (고치기 응답에는 stage가 없다)
@@ -47,7 +73,7 @@ export const isEditing = (status) => status === 'queued' || status === 'running'
 
 // 빠른 수정: 글자만, 또는 색감·밝기(image_tone)만. 색감·밝기는 사진 수정이지만 그래픽 메모리 없이 몇 초면 끝난다 (계약 3-2)
 export function isFastPlan(steps) {
-  return steps.every((step) => step.layer === 'text' || step.branch === 'image_tone')
+  return steps.every((step) => (step.layer === 'text' && step.branch !== 'text_lettering') || step.branch === 'image_tone')
 }
 
 // POST /ads/{ad_id}/edit 또는 .../answer 응답(수정 계획)을 화면 값으로 바꾼다.

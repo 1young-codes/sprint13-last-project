@@ -35,7 +35,7 @@ export default function AdList({ studio }) {
                 <img src={item.image_url} alt={`${item.product_name} 광고`} loading="lazy" />
                 <strong>{item.product_name}</strong>
                 <span className="hint">
-                  {versionName(item.current)} · 버전 {item.version_count}개
+                  {item.candidate ? `시안 ${item.candidate}` : versionName(item.edit_number ? `v${item.edit_number}` : item.current)} · 버전 {item.version_count}개
                 </span>
               </button>
             </li>

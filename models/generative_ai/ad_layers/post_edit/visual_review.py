@@ -125,6 +125,8 @@ def verify_edit(ai, source, stage, layout, steps):
              "price": {"price"}, "support": {"product_name", "price"}}.get(check["finding"])
     if not roles:
         raise ValueError("수정 결과에서 상품과 문구를 확인할 수 없어 이전 광고를 유지했어요.")
+    if "headline" in roles and any(t.get("master") for t in layout["texts"]):
+        raise ValueError("기존 레터링을 유지하면서 수정할 수 없어 이전 광고를 유지했어요.")
     for key, action in (("ink", _change_ink), ("placement", _reflow)):
         with TemporaryDirectory(dir=stage.parent) as other:
             trial = Path(other) / "candidate"

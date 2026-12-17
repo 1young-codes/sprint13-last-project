@@ -1,9 +1,26 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { checkAdForm, createProgressText, editProgressText, readPlan, versionName } from './adEdit.js'
+import { createEstimate, designLabel, checkAdForm, createProgressText, editProgressText, readPlan, versionName } from './adEdit.js'
 
 // 계약 문서(#80) 3-2의 수정 계획 예시
 const step = (branch, layer, summary) => ({ branch, label: branch, layer, summary, arguments: {} })
+test('생성 예상 시간은 시안 수와 경과 시간에 따라 바뀐다', () => {
+  assert.match(createEstimate(1), /5~7분/)
+  assert.match(createEstimate(2), /8~12분/)
+  assert.match(createEstimate(2, 540), /3분 이내/)
+  assert.notEqual(createEstimate(1), createEstimate(2))
+  assert.notEqual(createEstimate(2, 60), createEstimate(2, 180))
+  assert.match(createEstimate(2, 9000), /오래/)
+  assert.match(createProgressText({ stage: 'mobile' }), /휴대폰/)
+  assert.match(createProgressText({ stage: 'review', progress: { step: 'poster_commercial' } }), /실제 광고/)
+  assert.match(createProgressText({ stage: 'typeset', progress: { step: 'poster_material' } }), /질감/)
+})
+
+test('미통과 시안 번호를 건너뛰어도 수정 횟수는 따로 센다', () => {
+  const options = [{ id: 'original', candidate: 1 }, { id: 'v1', candidate: 3 }, { id: 'v2' }]
+  assert.deepEqual(options.map((item) => designLabel(item, options)), ['시안 1', '시안 3', '1번째 수정'])
+})
+
 const planned = {
   plan_id: '3f9a1c2b7d10',
   status: 'planned',
@@ -53,4 +70,9 @@ test('광고 만들기 입력: 사진·품목·가격이 필수, 가격은 0보�
   assert.equal(checkAdForm({ ...form, price: '0' }, true).priceError, true)
   assert.equal(checkAdForm({ ...form, price: '2만원' }, true).canStart, false)
   assert.deepEqual(checkAdForm({ ...form, idea: 'a'.repeat(201) }, true).tooLong, ['분위기'])
+})
+
+test('생성형 제목은 빠른 글꼴 교체와 소요 시간 안내가 다르다', () => {
+  assert.equal(readPlan({ steps: [step('text_lettering', 'text', '레터링')] }).fast, false)
+  assert.equal(readPlan({ steps: [step('text_font', 'text', '글꼴')] }).fast, true)
 })

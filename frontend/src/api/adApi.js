@@ -60,6 +60,8 @@ export async function createAd({ photo, form }) {
     usage_example: form.usageExample.trim(),
     notes: form.notes.trim(),
     idea: form.idea.trim(),
+    designs: String(form.designs ?? 1),
+    ratio: form.ratio ?? '1:1',
   }
   if (USE_SAMPLE) return sample.createAd({ photo, fields })
   const data = new FormData()
@@ -70,6 +72,13 @@ export async function createAd({ photo, form }) {
 }
 
 // 광고 하나의 상태: { status, stage, queue_position, message, current, image_url, fields, created, editing_plan_id }
+export const planProof = (id, number, data) => USE_SAMPLE
+  ? sample.planProof(id)
+  : call(adUrl(id, `/proofs/${number}/plan`), '글자를 분석하지 못했어요.', postJson(data))
+export const proofUrl = (id, number) => adUrl(id, `/proofs/${number}`)
+export const advanceAd = (id, data) => (USE_SAMPLE ? sample.advanceAd(id, data)
+  : call(adUrl(id, '/advance'), '선택한 단계로 넘어가지 못했어요.', postJson(data)))
+
 export const getAd = (adId) => (USE_SAMPLE ? sample.getAd(adId) : call(adUrl(adId), '광고 상태를 받지 못했습니다.'))
 
 // 만드는 중인 광고를 그만둔다. 이미 끝났으면 409인데, 화면은 무시하고 최신 상태를 보여 주면 된다

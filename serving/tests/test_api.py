@@ -1138,11 +1138,44 @@ def test_plan_made_before_another_edit_is_refused(client, ad):
     assert client.post(f"/ads/{ad}/edit/{old}/apply").status_code == 409
 
 
+def test_style_request_still_offers_fonts_when_retrieval_only_found_size(tmp_path, monkeypatch):
+    from models.generative_ai.ad_layers.post_edit import router
+
+    monkeypatch.setattr(api, "editor", lambda: (None, None))
+    text = "글자를 좀 더 세련되게"
+    question = {"part": text, "question": "크기를 바꿀까요?", "choices": [{"branch": "text_size", "label": "크기"}]}
+    monkeypatch.setattr(router, "plan", lambda *args: {"steps": [], "clarify": [question]})
+    plan = api.plan_edit(tmp_path, text)
+    choices = [c["branch"] for c in plan["clarify"][0]["choices"]]
+    assert "text_font:elegant" in choices and choices.count("text_lettering") == 1
+    reply = api.answer_clarify(tmp_path, text, "text_lettering")
+    assert reply["steps"][0]["branch"] == "text_lettering" and not reply["clarify"]
+
+
+def test_font_followup_keeps_pending_question_and_completed_steps(client, ad, monkeypatch):
+    from models.generative_ai.ad_layers.post_edit import router
+
+    text = "글자를 좀 더 세련되게"
+    question = {"part": text, "question": "무엇을 바꿀까요?", "choices": [{"branch": "text_font", "label": "폰트"}]}
+    monkeypatch.setattr(api, "plan_edit", lambda *args: {"steps": [dict(STEP)], "clarify": [question]})
+    monkeypatch.setattr(router, "plan_parts", lambda *args: {"steps": [], "clarify": [question]})
+    plan = client.post(f"/ads/{ad}/edit", json={"request": text}).json()
+    url = f"/ads/{ad}/edit/{plan['plan_id']}"
+    second = client.post(url + "/answer", json={"answers": ["text_font"]}).json()
+    assert second["steps"] == plan["steps"]
+    assert any(c["branch"] == "text_font:modern" for c in second["clarify"][0]["choices"])
+    assert client.post(url + "/apply").status_code == 409
+    assert client.post(url + "/answer", json={"answers": ["text_font:unknown"]}).status_code == 422
+    final = client.post(url + "/answer", json={"answers": ["text_font:modern"]}).json()
+    assert not final["clarify"] and len(final["steps"]) == 2
+    assert {"tone": "modern"} in [step["arguments"] for step in final["steps"]]
+
+
 def test_clarify_must_be_answered_before_apply(client, ad, monkeypatch):
     choices = [{"branch": "text_size", "label": "글자 크기"}, {"branch": "text_font", "label": "폰트"}]
     monkeypatch.setattr(api, "plan_edit", lambda folder, request: {
         "steps": [], "clarify": [{"part": "제목 좀 세게", "question": "어떻게 바꿀까요?", "choices": choices}]})
-    monkeypatch.setattr(api, "answer_clarify", lambda folder, part, branch: [dict(STEP, branch=branch, part=part)])
+    monkeypatch.setattr(api, "answer_clarify", lambda folder, part, branch: {"steps": [dict(STEP, branch=branch, part=part)], "clarify": []})
     plan = client.post(f"/ads/{ad}/edit", json={"request": "제목 좀 세게"}).json()
     url = f"/ads/{ad}/edit/{plan['plan_id']}"
     assert plan["clarify"][0]["choices"] == choices and "part" not in plan["clarify"][0]
@@ -1204,7 +1237,25 @@ print("Loading pipeline components...", flush=True)  # 라이브러리가 섞어
 print(json.dumps({"stage": "brief"}), flush=True)
 print(json.dumps({"stage": "nope"}), flush=True)
 staging = Path(output).parent / ".tmp" / (Path(output).name + ".staging")
-staging.mkdir()
+if "--draft" in sys.argv:
+    draft = Path(sys.argv[sys.argv.index("--draft")+1])
+    state = json.loads((draft/"state.json").read_text(encoding="utf-8"))
+    if state["phase"] != "poster":
+        if state["phase"] == "slogan":
+            result = {"slogans":["참도미 한 점","입안 가득"]}
+        else:
+            if state["style"] == "실패" and not state.get("revision_plan"):
+                sys.exit(1)
+            Image.open(photo).save(draft/"master.png")
+            result = {"headline":state["headline"],"proofs":[-6,-7,-8]}
+            if state.get("revision_plan"):
+                result["proofs"] = [-12]
+            for number in result["proofs"]:
+                (draft/f"{number}.json").write_text(json.dumps({"info":{"master":"master.png"}}))
+            print(json.dumps({"stage":"typeset","candidate":3,"total":3}), flush=True)
+        (draft/f"{state['revision']}.json").write_text(json.dumps(result), encoding="utf-8")
+        sys.exit(0)
+staging.mkdir(parents=True)
 name = fields["product_name"]
 if name == "느림":
     time.sleep(30)
@@ -1215,7 +1266,9 @@ if name == "고장":
     sys.exit(1)
 Image.open(photo).save(staging / "input.png")
 Image.new("RGB", (40, 50)).save(staging / "ad.png")
-layout = {"fields": fields, "created": "2026-12-09T15:00:00", "idea": idea}
+count = int(sys.argv[sys.argv.index("--count") + 1]) if "--count" in sys.argv else 3
+layout = {"fields": fields, "created": "2026-12-09T15:00:00", "idea": idea, "count": count,
+          "ratio": sys.argv[sys.argv.index("--ratio") + 1] if "--ratio" in sys.argv else "1:1"}
 (staging / "layout.json").write_text(json.dumps(layout, ensure_ascii=False), encoding="utf-8")
 print(json.dumps({"stage": "compose"}), flush=True)
 staging.rename(output)
@@ -1248,6 +1301,48 @@ def wait_ad(client, ad_id, until=("ready", "failed", "cancelled")):
             return body
         time.sleep(0.05)
     raise AssertionError(f"광고가 {until}이 되지 않았습니다")
+
+
+@pytest.mark.parametrize("count", [1, 2, 3])
+def test_ad_design_count(client, ad_dir, count):
+    ad_id = post_ad(client, designs=count, idea="식탁").json()["ad_id"]
+    assert wait_ad(client, ad_id)["status"] == "ready"
+    layout = json.loads((ad_dir / ad_id / "layout.json").read_text(encoding="utf-8"))
+    assert (layout["count"], layout["idea"]) == (count, "식탁")
+
+
+@pytest.mark.parametrize("count", [0, 4])
+def test_invalid_design_count_never_enqueues(client, ad_dir, count):
+    assert post_ad(client, designs=count).status_code == 422
+
+
+@pytest.mark.parametrize("ratio", ["1:1", "4:5", "9:16"])
+def test_poster_ratio(client, ad_dir, ratio):
+    ad_id = post_ad(client, designs=1, ratio=ratio).json()["ad_id"]
+    assert wait_ad(client, ad_id)["status"] == "ready"
+    folder = ad_dir / ad_id
+    assert json.loads((folder / "layout.json").read_text(encoding="utf-8"))["ratio"] == ratio
+    Image.new("RGB", (80, 100)).save(folder / "print.png")
+    assert client.get(f"/ads/{ad_id}/versions/original/ad.png").content == (folder / "print.png").read_bytes()
+
+
+def test_invalid_ratio_rejected(client, ad_dir):
+    assert post_ad(client, ratio="16:9").status_code == 422
+
+
+def test_designs_do_not_count_as_edits_in_list(client, ad):
+    folder = api.AD_DIR / ad
+    versions = []
+    for vid in ("v1", "v2"):
+        saved = api.post_edit.version_folder(folder, vid)
+        saved.mkdir(parents=True)
+        (saved / "layout.json").write_text("{}", encoding="utf-8")
+        versions.append(dict(id=vid, parent="original", request="", notes=[], created=None))
+    versions[0]["candidate"] = 3
+    api.post_edit.save_history(folder, dict(first_candidate=1, current="v2", versions=versions))
+    assert client.get("/ads").json()["ads"][0]["edit_number"] == 1
+    api.post_edit.revert(folder, "v1")
+    assert client.get("/ads").json()["ads"][0]["candidate"] == 3
 
 
 def test_ad_is_made_listed_and_read_from_disk_after_restart(client, ad_dir):
@@ -1357,7 +1452,7 @@ def test_interpret_failure_is_502_and_answer_can_be_retried(client, ad, monkeypa
     monkeypatch.setattr(api, "answer_clarify", broken)
     url = f"/ads/{ad}/edit/" + client.post(f"/ads/{ad}/edit", json={"request": "제목 좀 세게"}).json()["plan_id"]
     assert client.post(f"{url}/answer", json={"answers": ["text_size"]}).status_code == 502
-    monkeypatch.setattr(api, "answer_clarify", lambda folder, part, branch: [dict(STEP, branch=branch)])
+    monkeypatch.setattr(api, "answer_clarify", lambda folder, part, branch: {"steps": [dict(STEP, branch=branch)], "clarify": []})
     assert client.post(f"{url}/answer", json={"answers": ["text_size"]}).json()["clarify"] == []
 
 
@@ -1474,3 +1569,50 @@ def test_logo_bad_input_is_422(client, logo_dir, fields, detail):
 def test_logo_without_models_is_409(client, logo_dir, monkeypatch):
     monkeypatch.setattr(api, "logo_command", None)
     assert client.post("/logos", data=LOGO_FIELDS).status_code == 409
+
+
+def test_guided_ad_two_approvals_resume_retry_and_cancel(client, ad_dir, monkeypatch):
+    def create():
+        res = client.post("/ads/guided", data=AD_FIELDS, files={"photo": ("p.png", png(), "image/png")})
+        return res.json()["ad_id"]
+
+    ad = create()
+    url = f"/ads/{ad}"
+
+    def submit(action, revision, **data):
+        return client.post(url + "/advance", json=dict(action=action, revision=revision, **data))
+
+    first = wait_ad(client, ad, ("awaiting",))
+    assert first["phase"] == "slogan" and first["slogans"][0] == "참도미 한 점"
+    assert not (ad_dir/ad).exists() and ad not in api.waiting
+    api.ads.pop(ad)
+    assert client.get(url).json()["slogans"] == first["slogans"]
+    assert submit("poster", 1, selected=1).status_code == 422
+    assert submit("lettering", 1, headline=" ").status_code == 422
+    assert submit("lettering", 1, headline="내가 쓴 제목").status_code == 202
+    assert submit("lettering", 1, headline="또").status_code == 409
+    second = wait_ad(client, ad, ("awaiting",))
+    assert second["proofs"] == [-6, -7, -8] and second["headline"] == "내가 쓴 제목"
+    assert second["progress"]["total"] == 3
+    for number in second["proofs"]:
+        assert client.get(url + f"/proofs/{number}").status_code == 200
+    assert not (ad_dir/ad).exists()
+    assert submit("lettering", 2, headline="새 문구", style="실패").status_code == 202
+    retry = wait_ad(client, ad, ("awaiting",))
+    assert retry["message"] and retry["proofs"] == [-6, -7, -8] and retry["headline"] == second["headline"]
+    assert submit("poster", 3, selected=3).status_code == 422
+    from models.generative_ai.ad_layers import proof_edit
+    monkeypatch.setattr(proof_edit, "propose", lambda *args: {"color_target": "", "hex": "#112233"})
+    plan = client.post(url + "/proofs/-7/plan", json={"revision": 3, "request": "색만"}).json()
+    assert submit("revise", 3, selected=-8, plan_id=plan["plan_id"], scopes=["color"]).status_code == 409
+    assert submit("revise", 3, selected=-7, plan_id=plan["plan_id"], scopes=["bad"]).status_code == 422
+    assert submit("revise", 3, selected=-7, plan_id=plan["plan_id"], scopes=["color"]).status_code == 202
+    revised = wait_ad(client, ad, ("awaiting",))
+    assert revised["proofs"] == [-6, -7, -8, -12] and not revised["message"]
+    assert submit("poster", 4, selected=-12).status_code == 202
+    assert wait_ad(client, ad)["status"] == "ready"
+    assert not api.draft_dir(ad).exists()
+    other = create()
+    wait_ad(client, other, ("awaiting",))
+    assert client.post(f"/ads/{other}/cancel").json()["status"] == "cancelled"
+    assert not api.draft_dir(other).exists()

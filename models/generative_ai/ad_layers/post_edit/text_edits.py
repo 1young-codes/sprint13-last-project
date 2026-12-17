@@ -444,6 +444,16 @@ def rewrite(stage, layout, arguments, tools):
         fields["price_krw"] = int(digits)
     else:
         next(extra for extra in overrides(layout)["extras"] if extra["role"] == role)["text"] = text
+    # 판매 정보 한 항목만 바꾸는 경우 기존 지면과 다른 타일을 그대로 유지한다.
+    item = next((t for t in layout["texts"] if t["role"] == role and t.get("guide")), None)
+    if item and role in ("price", "product_name"):
+        from ..campaign import offer_tile
+
+        item["text"] = f"{fields['price_krw']:,}원" if role == "price" else text
+        tile, x, y = offer_tile(compose(layout | {"texts": []}, stage), item)
+        item.update(x=x, y=y, w=tile.width, h=tile.height)
+        tile.save(stage / item["file"])
+        return []
     return retext(stage, layout)
 
 

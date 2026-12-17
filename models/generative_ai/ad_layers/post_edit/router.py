@@ -212,6 +212,10 @@ def plan_parts(ai, retriever: Retriever, folder: Path, parts: list[dict]) -> dic
     dynamic = dynamic_choices(layout)
     candidates = [part.get("branches") or retriever.search(part["text"], part.get("query", "")) for part in parts]
     texts = [part["text"] for part in parts]
+    for i, text in enumerate(texts):
+        if ("branches" not in parts[i] and any(w in text for w in ("글자", "글씨", "제목", "텍스트", "레터링", "타이포"))
+                and any(w in text for w in ("광고처럼", "광고 포스터", "상업", "레터링", "입체", "질감", "새로 그", "타이포", "외곽선", "음영"))):
+            candidates[i] = ["text_lettering"]
     cards = [[branch_card(key, dynamic) for key in keys] for keys in candidates]
     with Image.open(folder / "ad.png") as poster:
         image = to_float(poster.convert("RGB"))

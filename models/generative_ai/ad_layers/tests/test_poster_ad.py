@@ -3543,6 +3543,15 @@ def test_edge_finding_falls_back_to_ink_recolor_when_contour_does_not_move(tmp_p
     assert last["placement_1to1"]["inks"] == [poster_ad._product_palette(plate, subject)["paper"]]
 
 
+def test_plate_review_checks_owner_framing():
+    photo = Image.new("RGB", (64, 64))
+    rule = load_settings()["poster"] | {"owner_direction": "팬 양쪽 손잡이를 모두 보여 주세요"}
+    ai = FakeAI(READY)
+    poster_ad.review_visual(ai, photo, photo, CONCEPT, TEXTS, rule, stage="plate")
+    assert rule["owner_direction"] in ai.requests[0]
+    assert "Choose photo for any such crop" in ai.requests[0]
+
+
 def test_review_visual_passes_owner_brief_to_poster_review():
     photo = Image.new("RGB", (64, 64), "#ffffff")
     concept = {
