@@ -27,7 +27,7 @@ from pathlib import Path
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +38,7 @@ from models.generative_ai.llm.store_bios import generate_store_bios  # noqa: E40
 from models.generative_ai.llm.usage_suggestions import generate_usage_suggestions_with_reasons  # noqa: E402
 from models.generative_ai.ad_layers.post_edit import run as post_edit  # noqa: E402
 from models.generative_ai.ad_layers.post_edit.router import load_branches  # noqa: E402
+from portrait_head import HeadEdit  # noqa: E402
 from instagram_photo import delete_from_instagram_bucket, upload_for_instagram  # noqa: E402
 from instagram_publish import MAX_PHOTOS, InstagramError, publish_carousel, publish_photo  # noqa: E402
 
@@ -696,6 +697,7 @@ def load_angle_model():
         results, _ = change_camera_angle(photo, [name], models, seed=base_seed + seed)
         return results[0].image
 
+    angle.editor = models["generation"]
     return angle
 
 
@@ -874,6 +876,17 @@ def worker() -> None:
     global running
     while True:
         job_id, redo, redo_failed = work.get()  # redo가 None이면 새 작업, 아니면 다시 만들 함수
+        if isinstance(redo, HeadEdit):
+            with lock:
+                waiting.remove(job_id)
+                running += 1
+            try:
+                redo.run(getattr(make_angle, "editor", None))
+            finally:
+                with lock:
+                    running -= 1
+                del redo
+            continue
         if job_id in plans:  # 후수정은 작업 번호 대신 plan_id로 선다
             run_edit_task(job_id)
             continue
@@ -1191,6 +1204,21 @@ def create_app() -> FastAPI:
 
     from portrait_publish import router as portrait_router
     app.include_router(portrait_router)
+
+    @app.post("/portrait/head")
+    def replace_head(selfie: UploadFile = File(...), reference: UploadFile = File(...)):
+        if ad_command is None and not hasattr(make_angle, "editor"):
+            raise HTTPException(503, "인물 합성 모델이 준비되지 않았어요.")
+        edit = HeadEdit(read_photo(selfie), read_photo(reference))
+        job_id = new_id()
+        with lock:
+            if len(waiting) >= 8:
+                raise HTTPException(429, "작업이 많습니다. 잠시 후 다시 시도해 주세요.")
+            edit.events.put({"ahead": len(waiting) + running})
+            waiting.append(job_id)
+        work.put((job_id, edit, None))
+        return StreamingResponse(edit.stream(), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
     @app.post("/ads/portrait", status_code=202)
     @app.post("/ads/guided", status_code=202)

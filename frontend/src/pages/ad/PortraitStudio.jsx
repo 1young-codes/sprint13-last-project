@@ -58,8 +58,8 @@ function ImageProgress({ad, busy}) {
   </div>
 }
 
-function Photo({label, onImage, onError}) {
-  return <label>{label}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={async e=>{
+function Photo({label, onImage, onError, disabled}) {
+  return <label>{label}<input type="file" disabled={disabled} accept="image/jpeg,image/png,image/webp" onChange={async e=>{
     const file=e.target.files[0]
     if(!file) return
     try {
@@ -135,6 +135,7 @@ export default function PortraitStudio({close}) {
   const [pose,setPose]=useState('네이비 정장에 흰 셔츠를 입은 30대 한국인 남성. 카메라를 보고 미소 지으며 가슴 옆에 스마트폰을 세로로 들어 빈 화면을 정면으로 보여주는 상반신 사진.')
   const [generated,setGenerated]=useState(null)
   const [refVersion,setRefVersion]=useState(0)
+  const [edit,setEdit]=useState(null)
   const [cutout,setCutout]=useState(true)
   const [person,setPerson]=useState(null),[screen,setScreen]=useState(null)
   const [points,setPoints]=useState([])
@@ -284,15 +285,20 @@ export default function PortraitStudio({close}) {
         <div className="portrait-buttons">{tabs.map((t,i)=><button key={t} aria-pressed={i===step} onClick={()=>tab(i)}>{t}</button>)}</div>
         <div className="card portrait-form">
           {makingImage && <ImageProgress ad={ad} busy={busy}/>}
-          {busy && !makingImage && <p role="status">{busy}… {ad?.status==='queued'?'대기 중':ad?.status==='running'&&ad.progress?.candidate>0?ad.progress.candidate+' / '+ad.progress.total:''}</p>}
+          {busy==='머리 전체 합성 중' && <div className="portrait-progress" role="status">
+            <strong>{busy}</strong><span>{edit?.total ? edit.step+' / '+edit.total+'단계' : ''}</span>
+            <progress aria-label={busy} max={edit?.total||1} value={edit?.step}/>
+            <span>{!edit?'사진 확인 중':edit.ahead!=null?'앞에 대기 중인 작업 '+edit.ahead+'건':edit.step===edit.total?'사진 정리 중':'Qwen으로 합성 중'}</span>
+          </div>}
+          {busy && busy!=='머리 전체 합성 중' && !makingImage && <p role="status">{busy}… {ad?.status==='queued'?'대기 중':ad?.status==='running'&&ad.progress?.candidate>0?ad.progress.candidate+' / '+ad.progress.total:''}</p>}
           {error && <p role="alert">{error}</p>}
           {step===0 && <>
             <h3>어떤 앱을 홍보할까요?</h3>
             <label>앱 이름<input value={name} maxLength={30} disabled={!!busy} onChange={e=>{setName(e.target.value);setAd(null)}}/></label>
             <label>앱 설명<textarea rows={3} maxLength={200} disabled={!!busy} value={features} onChange={e=>{setFeatures(e.target.value);setAd(null)}}/></label>
             <h3>사진을 합성해 보세요</h3>
-            <p>참조 사진을 생성하거나 직접 올려 주세요. 내 얼굴로 바꾸려면 정면 셀카도 추가하세요. 생성 요청에는 설명만 보내고 셀카는 브라우저에서 합성합니다.</p>
-            <Photo label="내 셀카 (선택)" onImage={im=>resetPhoto(setSelfie,im)} onError={setError}/>
+            <p>참조 사진을 생성하거나 직접 올려 주세요. 헤어스타일까지 바꾸려면 정수리와 귀가 잘 보이는 정면 셀카도 추가하세요.</p>
+            <Photo disabled={!!busy} label="내 셀카 (선택)" onImage={im=>resetPhoto(setSelfie,im)} onError={setError}/>
             <label>참조 사진으로 만들 인물과 자세<textarea rows={4} maxLength={200} value={pose} onChange={e=>setPose(e.target.value)}/></label>
             <button className="secondary" disabled={disabled||!pose.trim()} onClick={makeReference}>
               {generated?'참조 사진 다시 생성':'참조 사진 생성'}
@@ -308,12 +314,15 @@ export default function PortraitStudio({close}) {
                 resetPhoto(setReference,image)
               })}>{reference?.source===generated?'참조 사진으로 선택됨':'이 사진을 참조로 선택'}</button>
             </>}
-            <Photo key={refVersion} label="또는 참조 사진 직접 올리기" onImage={im=>resetPhoto(setReference,im)} onError={setError}/>
-            {reference && <button className="link" onClick={()=>{resetPhoto(setReference,null);setRefVersion(v=>v+1)}}>참조 사진 빼기</button>}
+            <Photo disabled={!!busy} key={refVersion} label="또는 참조 사진 직접 올리기" onImage={im=>resetPhoto(setReference,im)} onError={setError}/>
+            {reference && <button disabled={!!busy} className="link" onClick={()=>{resetPhoto(setReference,null);setRefVersion(v=>v+1)}}>참조 사진 빼기</button>}
             <label><input type="checkbox" checked={cutout} onChange={e=>setCutout(e.target.checked)}/> 인물 배경 제거</label>
-            <button className="primary" disabled={(!selfie&&!reference)||!!busy} onClick={()=>run('기기에서 인물 처리 중',async()=>{
-              setPerson(await portrait(selfie||reference,selfie?reference:null,cutout));setActive('person');setPoints([])
-            })}>{selfie&&reference?'셀카 얼굴 합성':'인물 배치'}</button>
+            {selfie && reference && <p>합성을 누르면 셀카의 머리 부분과 참조 사진을 프로젝트 서버로 보냅니다. Qwen이 얼굴과 머리카락을 함께 다시 그립니다. GPT에는 사진을 보내지 않습니다.</p>}
+            <button className="primary" disabled={(!selfie&&!reference)||!!busy} onClick={()=>run(selfie&&reference?'머리 전체 합성 중':'기기에서 인물 처리 중',async()=>{
+              setEdit(null)
+              setPerson(await portrait(selfie||reference,selfie?reference:null,cutout,setEdit))
+              setActive('person');setPoints([])
+            })}>{selfie&&reference?'서버에서 머리 전체 합성':'인물 배치'}</button>
             {person && <>
               <Photo label="휴대폰에 표시할 앱 캡처" onImage={im=>{setScreen(im);setPoints([])}} onError={setError}/>
               {screen && <Phone person={person} points={points} setPoints={setPoints}/>}

@@ -1,4 +1,5 @@
-import { canvas, triangle } from './portraitCanvas.js'
+import { canvas, loadImage } from './portraitCanvas.js'
+import { API_URL } from '../../api/postApi.js'
 
 let models
 async function setup() {
@@ -10,7 +11,7 @@ async function setup() {
   const mask = await ImageSegmenter.createFromOptions(files, {
     baseOptions: { modelAssetPath: '/vision/person.tflite' }, outputConfidenceMasks: true,
   })
-  return { face, mask, mesh: FaceLandmarker.FACE_LANDMARKS_TESSELATION }
+  return { face, mask }
 }
 
 function landmarks(face, photo, name) {
@@ -19,36 +20,55 @@ function landmarks(face, photo, name) {
   return points[0].map(({x,y}) => ({x:x*photo.width,y:y*photo.height}))
 }
 
-function faceLayer(selfie, reference, {face,mesh}) {
-  const from=landmarks(face,selfie,'셀카'), to=landmarks(face,reference,'참조 사진')
-  const layer=canvas(reference.width,reference.height), ctx=layer.getContext('2d')
-  for(let i=0;i<mesh.length;i+=3) {
-    const ids=mesh.slice(i,i+3).map(e=>e.start)
-    triangle(ctx,selfie,ids.map(k=>from[k]),ids.map(k=>to[k]))
-  }
-  // 가장자리만 부드럽게 섞어 머리카락과 귀는 참조 사진에 남긴다.
-  const w=Math.abs(to[454].x-to[234].x), h=Math.abs(to[152].y-to[10].y)
-  ctx.globalCompositeOperation='destination-in'
-  ctx.translate((to[454].x+to[234].x)/2,(to[10].y+to[152].y)/2)
-  ctx.rotate(Math.atan2(to[263].y-to[33].y,to[263].x-to[33].x))
-  ctx.scale(Math.max(1,w*.5),Math.max(1,h*.52))
-  const grad=ctx.createRadialGradient(0,0,.68,0,0,1)
-  grad.addColorStop(0,'white')
-  grad.addColorStop(1,'transparent')
-  ctx.fillStyle=grad
-  ctx.fillRect(-2,-2,4,4)
-  return layer
+// 셀카에서 어깨와 배경을 줄이고 머리카락까지 넉넉하게 남긴다.
+function headCrop(photo, points) {
+  const size=Math.max(Math.abs(points[454].x-points[234].x), Math.abs(points[152].y-points[10].y))
+  const cx=(points[454].x+points[234].x)/2
+  const cy=(points[10].y+points[152].y)/2
+  const left=Math.max(0,cx-size), top=Math.max(0,cy-size*1.2)
+  const w=Math.min(photo.width,cx+size)-left, h=Math.min(photo.height,cy+size*.85)-top
+  const crop=canvas(Math.round(w),Math.round(h))
+  crop.getContext('2d').drawImage(photo,-left,-top)
+  return crop
 }
 
-export async function portrait(selfie,reference,cutout) {
-  const source=reference||selfie
-  if(!source) throw Error('인물 사진을 골라 주세요.')
-  if(!cutout && !reference) return source
+async function replaceHead(selfie,reference,face,onProgress) {
+  if(!API_URL) throw Error('머리 합성은 서버 연결이 필요해요.')
+  const head=headCrop(selfie,landmarks(face,selfie,'셀카'))
+  landmarks(face,reference,'참조 사진')
+  const body=new FormData()
+  for(const [name,image] of [['selfie',head],['reference',reference]]){
+    const blob=await new Promise(resolve=>image.toBlob(resolve,'image/jpeg',.97))
+    if(!blob) throw Error('사진을 준비하지 못했어요.')
+    body.append(name,blob,name+'.jpg')
+  }
+  const res=await fetch(API_URL+'/portrait/head',{method:'POST',body})
+  if(!res.ok) throw Error((await res.json()).detail||'합성을 시작하지 못했어요.')
+  const reader=res.body.pipeThrough(new TextDecoderStream()).getReader()
+  let pending=''
+  for(;;){
+    const {done,value}=await reader.read()
+    if(done) throw Error('합성 중 서버 연결이 끊겼어요.')
+    const lines=(pending+value).split('\n')
+    pending=lines.pop()
+    for(const line of lines){
+      if(!line) continue
+      const event=JSON.parse(line)
+      if(event.error) throw Error(event.error)
+      if(event.image) return loadImage('data:image/png;base64,'+event.image)
+      onProgress(event)
+    }
+  }
+}
+
+export async function portrait(selfie,reference,cutout,onProgress) {
+  if(!selfie) throw Error('인물 사진을 골라 주세요.')
+  if(!cutout && !reference) return selfie
   models ??= setup().catch(e=>{models=null; throw e})
   const tools=await models
+  const source=reference ? await replaceHead(selfie,reference,tools.face,onProgress) : selfie
   const result=canvas(source.width,source.height), ctx=result.getContext('2d')
   ctx.drawImage(source,0,0)
-  if(reference && selfie) ctx.drawImage(faceLayer(selfie,reference,tools),0,0)
   if(cutout) {
     tools.mask.segment(source, res=>{
       const m=res.confidenceMasks[0], values=m.getAsFloat32Array()

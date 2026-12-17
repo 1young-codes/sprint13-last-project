@@ -1644,3 +1644,27 @@ def test_portrait_publish(client, monkeypatch):
     assert post("another").status_code == 409
     assert post("owner").json() == post("owner").json() == {"id":"99"}
     assert events == ["upload","post","temp"]
+
+
+def test_portrait_head(client, monkeypatch):
+    import base64
+
+    class Editor:
+        def use_lora(self, file, strength):
+            assert file is None and strength == 0
+
+        def edit_with_reference(self, face, body, prompt, seed, steps, on_step):
+            assert face.size == (640, 640) and body.size == (400, 500)
+            assert "entire head" in prompt and "hairstyle" in prompt
+            on_step(steps, steps)
+            return body
+
+    monkeypatch.setattr(api.make_angle, "editor", Editor(), raising=False)
+    files = {"selfie": ("s.png", png(220, 220)), "reference": ("r.png", png(400, 500))}
+    response = client.post("/portrait/head", files=files)
+    assert response.headers["cache-control"] == "no-store"
+    events = [json.loads(line) for line in response.text.splitlines() if line]
+    assert [e["step"] for e in events if "step" in e] == [0, 25]
+    assert Image.open(io.BytesIO(base64.b64decode(events[-1]["image"]))).size == (400, 500)
+    files["selfie"] = ("bad.jpg", b"bad")
+    assert client.post("/portrait/head", files=files).status_code == 422

@@ -314,7 +314,7 @@ class QwenImageModel:
 
     @torch.inference_mode()
     def edit_with_reference(self, reference: Image.Image, image: Image.Image, prompt: str, seed: int,
-                            steps: int) -> Image.Image:
+                            steps: int, *, on_step=None) -> Image.Image:
         """reference(1번 이미지)를 참고해 image(2번 이미지)를 다시 그립니다. 결과 크기는 aligned_size(image 크기)입니다."""
         from diffusers.models.transformers.transformer_qwenimage21 import QwenImage21KVCache
 
@@ -345,6 +345,8 @@ class QwenImageModel:
                                               kv_cache_mode=mode, return_dict=False)[0]
                 latents = pipe.scheduler.step(prediction[:, -latents.size(1):], t, latents,
                                               return_dict=False)[0].to(latents.dtype)
+                if on_step:
+                    on_step(index + 1, steps)
             return latents
 
         latents = self.run_steps(lambda: denoise(latents), steps)
