@@ -173,7 +173,7 @@ export default function PostCard({
             type="button"
             className="secondary"
             disabled={!canRedo || !onRewrite || editing}
-            title={canRedo ? '이 게시글 문구와 해시태그를 다시 씁니다 (약 15초)' : '다 만들어진 뒤에 쓸 수 있습니다'}
+            title={canRedo ? '이 게시글 문구를 다시 쓰고 표현을 확인한 뒤 해시태그를 만듭니다' : '다 만들어진 뒤에 쓸 수 있습니다'}
             onClick={() => setEditing(true)}
           >
             문구 고치기

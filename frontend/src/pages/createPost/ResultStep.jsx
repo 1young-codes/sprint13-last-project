@@ -149,7 +149,7 @@ export default function ResultStep({
             />
             <button type="submit" className="secondary" disabled={!canRedo || !revise.trim()}>반영</button>
           </div>
-          <p className="hint">두 게시글 문구에 함께 반영됩니다(지금은 문구만, 약 15초). 하나만 고치려면 그 게시글의 "문구 고치기"를 쓰세요.</p>
+          <p className="hint">두 게시글 문구를 함께 고친 뒤 말투와 표현을 한 번 더 확인합니다. 하나만 고치려면 그 게시글의 "문구 고치기"를 쓰세요.</p>
         </form>
       )}
 

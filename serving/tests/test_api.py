@@ -116,13 +116,17 @@ def test_caption_failure_keeps_photos(client, monkeypatch):
 def test_initial_caption_retries_once_after_missing_selection(client, monkeypatch, retry_succeeds):
     missing = "늦은 아침 식사로 즐겨 보세요."
     corrected = "브런치로 즐겨 보세요."
-    replies = iter([missing, corrected if retry_succeeds else missing])
+    # 초안과 검수에서 모두 빠져야 서버가 한 번 더 생성한다.
+    retry = corrected if retry_succeeds else missing
+    replies = iter([missing, missing, retry, retry])
     selections = []
     hashtag_calls = []
 
+    product = "깜빠뉴입니다. 브런치로 좋아요.\n\n둘이 드시나요? 한 조각씩 나눠 보세요.\n\n늦은 아침에도 좋습니다. 가볍게 드세요.\n\n주말이 다가옵니다. 빵을 준비해 보세요."
+
     def respond(data, instructions, properties):
         selections.append(data["usage_selections"])
-        return {"product_caption": "깜빠뉴입니다.", "usage_caption": next(replies)}
+        return {"product_caption": product, "usage_caption": next(replies)}
 
     def hashtags(*args):
         hashtag_calls.append(args)
@@ -135,17 +139,32 @@ def test_initial_caption_retries_once_after_missing_selection(client, monkeypatc
     assert response.status_code == 202
     body = wait_done(client, response.json()["job_id"])
     assert body["status"] == "ready"
-    assert selections == [["브런치"], ["브런치"]]
+    assert selections == [["브런치"]] * 4
     photo, usage = body["product_photo"], body["usage_example"]
     assert photo["image_url"]
     if retry_succeeds:
-        assert (photo["caption"], photo["error"]) == ("깜빠뉴입니다.\n1마리당 25,000원", None)
+        assert (photo["caption"], photo["error"]) == (product + "\n1마리당 25,000원", None)
         assert (usage["caption"], usage["error"]) == (corrected, None)
         assert hashtag_calls == [("깜빠뉴", "브런치", photo["caption"], corrected)]
     else:
         for result in (photo, usage):
             assert (result["caption"], result["hashtags"], result["error"]) == ("", [], api.CAPTION_FAILED)
         assert hashtag_calls == []
+
+
+def test_short_caption_does_not_restart_generation_after_length_retry(monkeypatch):
+    calls = []
+
+    def too_short(data, instructions, properties):
+        calls.append(list(properties))
+        return {"product_caption": "깜빠뉴입니다.", "usage_caption": "브런치로 드세요."}
+
+    monkeypatch.setattr(api, "generate_product_captions", product_captions.generate_product_captions)
+    monkeypatch.setattr(product_captions, "_request_captions", too_short)
+    _, _, error = api.make_texts("short", dict(product_name="깜빠뉴", unit="개", price_krw=5000, usage_example="브런치"))
+    assert error == api.CAPTION_FAILED
+    assert len(calls) == 3
+    assert calls[-1] == ["product_caption"]
 
 
 def test_empty_hashtags_is_not_an_error(client, monkeypatch):
@@ -787,7 +806,7 @@ def test_job_passes_the_same_usage_to_images_and_captions(
     payload = {key: value for key, value in FIELDS.items() if key != "usage_example"}
     if sent_usage is not None:
         payload["usage_example"] = sent_usage
-    response = post(client, {**payload, **extra})
+    response = post(client, {**payload, **extra, "tone": " 밝게 "})
     assert response.status_code == 202
     job_id = response.json()["job_id"]
     initial = wait_done(client, job_id)
@@ -810,7 +829,12 @@ def test_job_passes_the_same_usage_to_images_and_captions(
     expected = {"usage_example": combined, **details}
     assert len(generated) == len(rewritten) == 1
     for fields in (generated[0], rewritten[0]):
+        assert fields["tone"] == "밝게"
         assert {k: v for k, v in fields.items() if k.startswith("usage_")} == expected
+
+
+def test_job_rejects_overlong_tone(client):
+    assert post(client, {**FIELDS, "tone": "가" * 151}).status_code == 422
 
 
 def test_empty_explicit_usage_does_not_fall_back_to_conflicting_legacy_value(client):

@@ -54,7 +54,7 @@ async function errorMessage(response) {
 //   usageExample: 활용 예시, notes: 기타(선택), angles: 고른 각도 id 목록(비면 원본 각도 그대로)
 // 돌려주는 값: { jobId }. 입력이 잘못되면 서버의 한국어 문장을 담은 Error를 던진다.
 export async function createPostJob({
-  photo, productName, unit, priceKrw, usageExample, usageSelections = [], usageNote = '', notes = '', angles = [],
+  photo, productName, unit, priceKrw, usageExample, usageSelections = [], usageNote = '', notes = '', tone = '', angles = [],
 }) {
   if (USE_SAMPLE) return createSampleJob({ photo, productName, unit, priceKrw, usageExample, usageSelections, usageNote, notes, angles })
 
@@ -67,6 +67,7 @@ export async function createPostJob({
   usageSelections.forEach((label) => form.append('usage_selections', label))
   if (usageNote) form.append('usage_note', usageNote)
   form.append('notes', notes)
+  if (tone) form.append('tone', tone)
   angles.forEach((angle) => form.append('angles', angle))
 
   let response

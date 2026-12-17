@@ -417,6 +417,7 @@ input[type='text'] {
 .post-photo {
   display: grid;
   place-items: center;
+  align-self: start;
   aspect-ratio: 1 / 1;
   background: #dde1e8;
   color: var(--muted);
@@ -630,13 +631,12 @@ input[type='text'] {
 
 .post-text {
   flex: 1;
-  max-height: 220px;
-  overflow-y: auto;
   font-size: 14px;
   line-height: 1.6;
 }
 
 .post-text p {
+  white-space: pre-line;
   margin: 0 0 8px;
 }
 

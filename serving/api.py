@@ -33,7 +33,7 @@ from PIL import Image, ImageOps
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from models.generative_ai.llm.hashtags import generate_hashtags  # noqa: E402
-from models.generative_ai.llm.product_captions import generate_product_captions, rewrite_product_captions  # noqa: E402
+from models.generative_ai.llm.product_captions import CaptionLengthError, generate_product_captions, rewrite_product_captions  # noqa: E402
 from models.generative_ai.llm.store_bios import generate_store_bios  # noqa: E402
 from models.generative_ai.llm.usage_suggestions import generate_usage_suggestions_with_reasons  # noqa: E402
 from models.generative_ai.ad_layers.post_edit import run as post_edit  # noqa: E402
@@ -592,6 +592,8 @@ def make_texts(job_id: str, fields: dict) -> tuple[dict, dict, str | None]:
     try:
         try:
             captions = generate_product_captions(**fields)
+        except CaptionLengthError:
+            raise
         except Exception:
             log.warning("%s 문구 생성 실패, 한 번 더 시도합니다", job_id, exc_info=True)
             captions = generate_product_captions(**fields)
@@ -739,6 +741,8 @@ def redo_caption(job_id: str, post: str, request: str) -> None:
     started = time.perf_counter()
     try:
         rewritten = rewrite_product_captions(**job["fields"], target=post, revision_request=request, current_captions=current)
+    except CaptionLengthError:
+        raise
     except Exception:
         # 12/4 시연에서 한 번 실패했고 원인은 확인하지 못했다(AD-85). 한 번 더 해 보고, 또 실패하면 예외를 올린다.
         log.warning("%s 문구 다시 쓰기 실패, 한 번 더 시도합니다", job_id, exc_info=True)
@@ -861,6 +865,7 @@ def create_app() -> FastAPI:
         price_krw: str = Form(""),
         usage_example: str = Form(""),
         notes: str = Form(""),
+        tone: str = Form(""),
         angles: list[str] = Form([]),
         usage_selections: list[str] | None = Form(None),
         usage_note: str | None = Form(None),
@@ -889,6 +894,8 @@ def create_app() -> FastAPI:
         price = price_krw.strip()
         if not price.isdecimal() or int(price) <= 0:
             bad("가격은 0보다 큰 숫자로 입력해 주세요.")
+        if len(tone.strip()) > MAX_STORE_TEXT:
+            bad(f"게시글 말투는 {MAX_STORE_TEXT}자까지 입력해 주세요.")
         unknown = [a for a in angles if a not in PRESET_IDS]
         if unknown:
             bad(f"없는 각도입니다: {', '.join(unknown)}")
@@ -900,6 +907,8 @@ def create_app() -> FastAPI:
         image.save(folder / "input.png")
         fields = {"product_name": product_name.strip(), "unit": unit.strip(), "price_krw": int(price),
                   "usage_example": usage_example.strip(), "notes": notes.strip()}
+        if tone.strip():
+            fields["tone"] = tone.strip()
         if use_usage_details:
             fields.update(usage_selections=selections, usage_note=usage_memo)
         with lock:

@@ -7,10 +7,13 @@ from unittest.mock import patch
 from models.generative_ai.llm.product_captions import generate_product_captions
 
 
+PRODUCT = "도미입니다. 제철이에요.\n\n당일 조업했습니다. 찜으로 좋아요.\n\n한 접시에 담아 보세요. 나눠 드세요.\n\n손님이 오시나요? 도미찜을 추천해요."
+
+
 class ProductCaptionsTest(unittest.TestCase):
     @patch.dict(os.environ, clear=True)
     @patch("models.generative_ai.llm.product_captions.OpenAI")
-    def test_returns_both_captions_from_one_request(self, openai):
+    def test_writes_then_reviews_both_captions_before_adding_price(self, openai):
         inputs = {
             "product_name": "도미",
             "unit": "kg",
@@ -19,7 +22,7 @@ class ProductCaptionsTest(unittest.TestCase):
             "notes": "제철 도미, 당일 조업, 원기 회복, 건강한 한 끼",
         }
         model_captions = {
-            "product_caption": "당일 조업한 제철 도미입니다.",
+            "product_caption": PRODUCT,
             "usage_caption": "기운이 빠지는 날, 따뜻한 도미찜에 쪽파를 올려 든든한 저녁을 즐겨 보세요.",
         }
         create = openai.return_value.__enter__.return_value.responses.create
@@ -38,14 +41,17 @@ class ProductCaptionsTest(unittest.TestCase):
         for field in ("product_caption", "usage_caption"):
             self.assertIsInstance(captions[field], str)
             self.assertTrue(captions[field].strip())
-        openai.assert_called_once_with(max_retries=0)
-        create.assert_called_once()
-        request = create.call_args.kwargs
-        self.assertEqual(request["model"], "gpt-6-luna")
+        self.assertEqual(create.call_count, 2)
+        request, review = (call.kwargs for call in create.call_args_list)
+        self.assertEqual(json.loads(review["input"])["draft"], model_captions)
+        self.assertIn("최종 교정", review["instructions"])
+        self.assertEqual(request["model"], "gpt-6.1-terra")
         self.assertNotIn("reasoning", request)
         prompt = Path(__file__).resolve().parents[1] / "prompts" / "product_captions.md"
-        self.assertEqual(request["instructions"], prompt.read_text(encoding="utf-8"))
-        self.assertEqual(json.loads(request["input"]), inputs)
+        self.assertTrue(request["instructions"].startswith(prompt.read_text(encoding="utf-8")))
+        self.assertEqual(json.loads(request["input"]), {k: v for k, v in inputs.items() if k not in ("unit", "price_krw")})
+        self.assertNotIn("unit", json.loads(review["input"]))
+        self.assertNotIn("price_krw", json.loads(review["input"]))
         self.assertCountEqual(
             request["text"]["format"]["schema"]["required"],
             ["product_caption", "usage_caption"],
@@ -57,11 +63,11 @@ class ProductCaptionsTest(unittest.TestCase):
         create = openai.return_value.__enter__.return_value.responses.create
         create.return_value.status = "completed"
         create.return_value.output_text = json.dumps(
-            {"product_caption": "제철 도미입니다.", "usage_caption": "저녁에 도미찜을 즐겨 보세요."}
+            {"product_caption": PRODUCT, "usage_caption": "저녁에 도미찜을 즐겨 보세요."}
         )
         for settings, model, effort in (
-            ({"OPENAI_CAPTION_MODEL": " gpt-6.1-terra "}, "gpt-6.1-terra", ""),
-            ({"OPENAI_CAPTION_REASONING_EFFORT": "low"}, "gpt-6-luna", "low"),
+            ({"OPENAI_CAPTION_MODEL": " custom-caption-model "}, "custom-caption-model", ""),
+            ({"OPENAI_CAPTION_REASONING_EFFORT": "low"}, "gpt-6.1-terra", "low"),
             (
                 {
                     "OPENAI_CAPTION_MODEL": "gpt-6.1-terra",
@@ -74,9 +80,10 @@ class ProductCaptionsTest(unittest.TestCase):
             with self.subTest(settings=settings), patch.dict(os.environ, settings):
                 create.reset_mock()
                 captions = generate_product_captions("도미", "kg", 25000, "도미찜")
-                create.assert_called_once()
+                self.assertEqual(create.call_count, 2)
                 request = create.call_args.kwargs
-                self.assertEqual(request["model"], model)
+                for call in create.call_args_list:
+                    self.assertEqual(call.kwargs["model"], model)
                 if effort:
                     self.assertEqual(request["reasoning"], {"effort": effort})
                 else:
@@ -91,7 +98,7 @@ class ProductCaptionsTest(unittest.TestCase):
             {"product_caption": "버터 스콘입니다.", "usage_caption": "주말 브런치에 곁들여 보세요."}
         )
 
-        captions = generate_product_captions("스콘", "6개입 한 상자", 18000, "주말 브런치")
+        captions = generate_product_captions("스콘", "6개입 한 상자", 18000, "주말 브런치", tone="한 줄로")
 
         self.assertEqual(captions["product_caption"], "버터 스콘입니다.\n6개입 한 상자당 18,000원")
         self.assertEqual(json.loads(create.call_args.kwargs["input"])["notes"], "")
