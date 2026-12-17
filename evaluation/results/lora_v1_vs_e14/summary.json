@@ -1,0 +1,352 @@
+{
+  "mode": "style",
+  "base": "V1",
+  "compare_to": "V1",
+  "n_common_images": 100,
+  "sample_ids": [
+    "baseline-001",
+    "baseline-007",
+    "baseline-011",
+    "baseline-013",
+    "baseline-017",
+    "baseline-023",
+    "baseline-027",
+    "baseline-029",
+    "baseline-033",
+    "baseline-039",
+    "baseline-043",
+    "baseline-045",
+    "baseline-049",
+    "baseline-055",
+    "baseline-059",
+    "baseline-061",
+    "baseline-065",
+    "baseline-071",
+    "baseline-075",
+    "baseline-077",
+    "baseline-081",
+    "baseline-087",
+    "baseline-091",
+    "baseline-093",
+    "baseline-097",
+    "baseline-103",
+    "baseline-107",
+    "baseline-109",
+    "baseline-113",
+    "baseline-119",
+    "baseline-123",
+    "baseline-125",
+    "baseline-129",
+    "baseline-135",
+    "baseline-139",
+    "baseline-141",
+    "baseline-145",
+    "baseline-151",
+    "baseline-155",
+    "baseline-157",
+    "baseline-161",
+    "baseline-167",
+    "baseline-171",
+    "baseline-173",
+    "baseline-177",
+    "baseline-183",
+    "baseline-187",
+    "baseline-189",
+    "baseline-193",
+    "baseline-199",
+    "baseline-203",
+    "baseline-205",
+    "baseline-209",
+    "baseline-215",
+    "baseline-219",
+    "baseline-221",
+    "baseline-225",
+    "baseline-231",
+    "baseline-235",
+    "baseline-237",
+    "baseline-241",
+    "baseline-247",
+    "baseline-251",
+    "baseline-253",
+    "baseline-257",
+    "baseline-263",
+    "baseline-267",
+    "baseline-269",
+    "baseline-273",
+    "baseline-279",
+    "baseline-283",
+    "baseline-285",
+    "baseline-289",
+    "baseline-295",
+    "baseline-299",
+    "baseline-301",
+    "baseline-305",
+    "baseline-311",
+    "baseline-315",
+    "baseline-317",
+    "baseline-321",
+    "baseline-327",
+    "baseline-331",
+    "baseline-333",
+    "baseline-337",
+    "baseline-343",
+    "baseline-347",
+    "baseline-349",
+    "baseline-353",
+    "baseline-359",
+    "baseline-363",
+    "baseline-365",
+    "baseline-369",
+    "baseline-375",
+    "baseline-379",
+    "baseline-381",
+    "baseline-385",
+    "baseline-391",
+    "baseline-395",
+    "baseline-397"
+  ],
+  "candidates": {
+    "V1": "C:\\Users\\dasdk\\Downloads\\기존로라-새 로라 비교2\\results",
+    "E14-06": "C:\\Users\\dasdk\\Downloads\\기존로라-새 로라 비교2\\results",
+    "E14-10": "C:\\Users\\dasdk\\Downloads\\기존로라-새 로라 비교2\\results"
+  },
+  "real_dir": "models\\generative_ai\\usage_examples\\photos",
+  "target_dir": null,
+  "mask_dir": null,
+  "summary": [
+    {
+      "candidate": "V1",
+      "n_images": 100,
+      "is_base": true,
+      "is_compare_to": true,
+      "cmmd": 109.2131,
+      "dino_mmd": 0.4172,
+      "clip_score": 30.3321,
+      "pick_score": 22.4401,
+      "dino_vs_base": 1.0,
+      "vlm_wins": null,
+      "vlm_losses": null,
+      "vlm_ties": null,
+      "vlm_win_rate": null,
+      "vlm_weighted_win_rate": null,
+      "vlm_natural_texture": null,
+      "vlm_no_artifacts": null,
+      "vlm_prompt_and_structure": null,
+      "vlm_mean_score": null,
+      "delta_cmmd": 0.0,
+      "delta_dino_mmd": 0.0,
+      "delta_clip_score": 0.0,
+      "delta_pick_score": 0.0,
+      "delta_dino_vs_base": 0.0
+    },
+    {
+      "candidate": "E14-06",
+      "n_images": 100,
+      "is_base": false,
+      "is_compare_to": false,
+      "cmmd": 110.869,
+      "dino_mmd": 0.297,
+      "clip_score": 30.3921,
+      "pick_score": 22.309,
+      "dino_vs_base": 0.8302,
+      "vlm_wins": 49,
+      "vlm_losses": 51,
+      "vlm_ties": 0,
+      "vlm_win_rate": 0.49,
+      "vlm_weighted_win_rate": 0.49,
+      "vlm_natural_texture": 3.81,
+      "vlm_no_artifacts": 3.47,
+      "vlm_prompt_and_structure": 4.06,
+      "vlm_mean_score": 3.78,
+      "delta_cmmd": 1.6559,
+      "delta_dino_mmd": -0.1202,
+      "delta_clip_score": 0.06,
+      "delta_pick_score": -0.1311,
+      "delta_dino_vs_base": -0.1698
+    },
+    {
+      "candidate": "E14-10",
+      "n_images": 100,
+      "is_base": false,
+      "is_compare_to": false,
+      "cmmd": 119.3654,
+      "dino_mmd": 0.3124,
+      "clip_score": 30.0716,
+      "pick_score": 21.994,
+      "dino_vs_base": 0.7973,
+      "vlm_wins": 54,
+      "vlm_losses": 46,
+      "vlm_ties": 0,
+      "vlm_win_rate": 0.54,
+      "vlm_weighted_win_rate": 0.54,
+      "vlm_natural_texture": 3.91,
+      "vlm_no_artifacts": 3.58,
+      "vlm_prompt_and_structure": 4.23,
+      "vlm_mean_score": 3.907,
+      "delta_cmmd": 10.1523,
+      "delta_dino_mmd": -0.1048,
+      "delta_clip_score": -0.2605,
+      "delta_pick_score": -0.4461,
+      "delta_dino_vs_base": -0.2027
+    }
+  ],
+  "by_category": {
+    "cosmetic": [
+      {
+        "candidate": "V1",
+        "n_images": 20,
+        "clip_score": 30.0759,
+        "pick_score": 22.3057,
+        "dino_vs_base": 1.0
+      },
+      {
+        "candidate": "E14-06",
+        "n_images": 20,
+        "clip_score": 31.0706,
+        "pick_score": 22.1153,
+        "dino_vs_base": 0.8039
+      },
+      {
+        "candidate": "E14-10",
+        "n_images": 20,
+        "clip_score": 30.3639,
+        "pick_score": 21.7971,
+        "dino_vs_base": 0.7651
+      }
+    ],
+    "food": [
+      {
+        "candidate": "V1",
+        "n_images": 20,
+        "clip_score": 30.0892,
+        "pick_score": 22.6647,
+        "dino_vs_base": 1.0
+      },
+      {
+        "candidate": "E14-06",
+        "n_images": 20,
+        "clip_score": 30.0853,
+        "pick_score": 22.4992,
+        "dino_vs_base": 0.8914
+      },
+      {
+        "candidate": "E14-10",
+        "n_images": 20,
+        "clip_score": 29.6841,
+        "pick_score": 22.2904,
+        "dino_vs_base": 0.8533
+      }
+    ],
+    "household": [
+      {
+        "candidate": "V1",
+        "n_images": 20,
+        "clip_score": 30.7695,
+        "pick_score": 22.5544,
+        "dino_vs_base": 1.0
+      },
+      {
+        "candidate": "E14-06",
+        "n_images": 20,
+        "clip_score": 30.6451,
+        "pick_score": 22.2799,
+        "dino_vs_base": 0.8344
+      },
+      {
+        "candidate": "E14-10",
+        "n_images": 20,
+        "clip_score": 30.2788,
+        "pick_score": 22.0484,
+        "dino_vs_base": 0.8175
+      }
+    ],
+    "product": [
+      {
+        "candidate": "V1",
+        "n_images": 20,
+        "clip_score": 30.7343,
+        "pick_score": 22.623,
+        "dino_vs_base": 1.0
+      },
+      {
+        "candidate": "E14-06",
+        "n_images": 20,
+        "clip_score": 30.3422,
+        "pick_score": 22.7378,
+        "dino_vs_base": 0.8686
+      },
+      {
+        "candidate": "E14-10",
+        "n_images": 20,
+        "clip_score": 30.0183,
+        "pick_score": 22.3207,
+        "dino_vs_base": 0.8552
+      }
+    ],
+    "store": [
+      {
+        "candidate": "V1",
+        "n_images": 20,
+        "clip_score": 29.9919,
+        "pick_score": 22.0526,
+        "dino_vs_base": 1.0
+      },
+      {
+        "candidate": "E14-06",
+        "n_images": 20,
+        "clip_score": 29.8173,
+        "pick_score": 21.913,
+        "dino_vs_base": 0.7529
+      },
+      {
+        "candidate": "E14-10",
+        "n_images": 20,
+        "clip_score": 30.013,
+        "pick_score": 21.5135,
+        "dino_vs_base": 0.6951
+      }
+    ]
+  },
+  "vlm": {
+    "E14-06": {
+      "total": 100,
+      "wins": 49,
+      "losses": 51,
+      "ties": 0,
+      "win_rate": 0.49,
+      "weighted_win_rate": 0.49,
+      "candidate_means": {
+        "natural_texture": 3.81,
+        "no_artifacts": 3.47,
+        "prompt_and_structure": 4.06
+      },
+      "baseline_means": {
+        "natural_texture": 3.81,
+        "no_artifacts": 3.42,
+        "prompt_and_structure": 4.29
+      },
+      "mean_score": 3.78,
+      "baseline_mean_score": 3.84
+    },
+    "E14-10": {
+      "total": 100,
+      "wins": 54,
+      "losses": 46,
+      "ties": 0,
+      "win_rate": 0.54,
+      "weighted_win_rate": 0.54,
+      "candidate_means": {
+        "natural_texture": 3.91,
+        "no_artifacts": 3.58,
+        "prompt_and_structure": 4.23
+      },
+      "baseline_means": {
+        "natural_texture": 3.77,
+        "no_artifacts": 3.43,
+        "prompt_and_structure": 4.31
+      },
+      "mean_score": 3.907,
+      "baseline_mean_score": 3.837
+    }
+  }
+}
