@@ -1,0 +1,294 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { API_URL } from '../../api/postApi.js'
+import { advanceAd, getAd, proofUrl, cancelAd } from '../../api/adApi.js'
+import { H, W, initial, loadImage, render, withPhone } from './portraitCanvas.js'
+import { portrait } from './portraitFace.js'
+import AdApproval from './AdApproval.jsx'
+import './PortraitStudio.css'
+
+const names = {person:'인물', title:'제목', logo:'로고'}
+const tabs = ['인물', '배경', '글자', '로고', '게시']
+const promo = '해외 강연과 강의 영상에 한국어 자막을 붙이는 Windows 및 Android 앱. 기기에서 음성을 받아쓰고 글만 Gemini에 전달합니다.'
+const scene = '네이비와 코발트블루 조명, 뒤쪽에 흐릿한 스튜디오 창문, 앱 출시 광고 사진용 배경'
+const form = fields => {
+  const body = new FormData()
+  for (const [k,v] of Object.entries(fields)) body.append(k,v)
+  return {method:'POST', body}
+}
+async function api(path, opts) {
+  if (!API_URL) throw Error('이미지 생성과 게시에는 실제 서버 연결이 필요해요.')
+  const res=await fetch(API_URL+path,opts)
+  const data=await res.json()
+  if(!res.ok) throw Error(data.detail || '서버 요청에 실패했어요.')
+  return data
+}
+
+function Photo({label, onImage, onError}) {
+  return <label>{label}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={async e=>{
+    const file=e.target.files[0]
+    if(!file) return
+    try {
+      if(file.size>15*1024*1024) throw Error('15MB 이하 파일을 선택해 주세요.')
+      onImage(await loadImage(file))
+    } catch {onError('15MB 이하의 사진 파일을 확인해 주세요.')}
+  }} /></label>
+}
+
+function Phone({person,points,setPoints}) {
+  const ref=useRef()
+  useEffect(()=>{
+    const ctx=ref.current.getContext('2d')
+    ctx.drawImage(person,0,0)
+    ctx.fillStyle='#12edaf'
+    points.forEach(({x,y})=>{ctx.beginPath();ctx.arc(x,y,person.width/80,0,7);ctx.fill()})
+  },[person,points])
+  return <div>
+    <p>사진에서 휴대폰 화면의 왼쪽 위부터 시계 방향으로 네 모서리를 눌러 주세요. ({points.length}/4)</p>
+    <canvas ref={ref} width={person.width} height={person.height} onClick={e=>{
+      const r=e.currentTarget.getBoundingClientRect()
+      if(points.length<4) setPoints([...points,{x:(e.clientX-r.left)*person.width/r.width,y:(e.clientY-r.top)*person.height/r.height}])
+    }}/>
+    <button className="link" onClick={()=>setPoints([])}>모서리 다시 지정</button>
+  </div>
+}
+
+function Publish({canvasRef,caption,setCaption,enabled}) {
+  const [key,setKey]=useState('')
+  const [account,setAccount]=useState(null)
+  const [result,setResult]=useState(null)
+  const [error,setError]=useState('')
+  const [busy,setBusy]=useState(false)
+  async function send(confirmPost) {
+    if(confirmPost && !window.confirm('@'+account.username+'에 현재 포스터와 글을 실제로 게시할까요?')) return
+    setBusy(true)
+    setError('')
+    try {
+      const headers={'X-Publish-Key':key}
+      if(!confirmPost) setAccount(await api('/portrait/account',{headers}))
+      else {
+        const photo=await new Promise(resolve=>canvasRef.current.toBlob(resolve,'image/jpeg',.96))
+        if(!photo) throw Error('포스터를 저장하지 못했어요.')
+        setResult(await api('/portrait/publish',{...form({photo,caption,username:account.username}),headers}))
+      }
+    } catch(e){setError(e.message)}
+    finally {setBusy(false)}
+  }
+  return <>
+    <label>게시글<textarea rows={6} maxLength={2200} value={caption} onChange={e=>setCaption(e.target.value)}/></label>
+    <button className="secondary" onClick={()=>{
+      const a=document.createElement('a')
+      a.download='인물광고.png'
+      a.href=canvasRef.current.toDataURL()
+      a.click()
+    }}>포스터 저장 · 1080 × 1350</button>
+    <p>실제 계정을 확인한 뒤 게시를 확정하면 완성 이미지가 서버와 임시 저장소를 거쳐 Instagram에 전달됩니다.</p>
+    <label>서버 게시 키<input type="password" autoComplete="off" placeholder="인스타그램 비밀번호가 아닙니다" value={key}
+      disabled={busy} onChange={e=>{setAccount(null);setKey(e.target.value)}}/></label>
+    {!account ? <button className="secondary" disabled={busy} onClick={()=>send(false)}>게시 계정 확인</button>
+      : <button className="primary" disabled={!enabled||busy||!!result||!caption.trim()} onClick={()=>send(true)}>@{account.username}에 실제 게시</button>}
+    {result && <p>게시 완료 {result.permalink && <a href={result.permalink} target="_blank" rel="noreferrer">게시물 열기</a>}</p>}
+    {error && <p role="alert">{error}</p>}
+  </>
+}
+
+export default function PortraitStudio({close}) {
+  const [step,setStep]=useState(0)
+  const [name,setName]=useState('영상 번역 오버레이')
+  const [features,setFeatures]=useState(promo)
+  const [cta,setCta]=useState('Windows · Android')
+  const [selfie,setSelfie]=useState(null),[reference,setReference]=useState(null)
+  const [refVersion,setRefVersion]=useState(0)
+  const [cutout,setCutout]=useState(true)
+  const [person,setPerson]=useState(null),[screen,setScreen]=useState(null)
+  const [points,setPoints]=useState([])
+  const combined=useMemo(()=>withPhone(person,screen,points),[person,screen,points])
+  const [layers,setLayers]=useState(initial),[active,setActive]=useState('person')
+  const [shadow,setShadow]=useState(28)
+  const [color,setColor]=useState('#2753a0'),[bg,setBg]=useState(null),[prompt,setPrompt]=useState(scene)
+  const [headline,setHeadline]=useState('외국어 강의도\n한국어 자막으로')
+  const [title,setTitle]=useState(null),[logo,setLogo]=useState(null),[logos,setLogos]=useState([])
+  const [caption,setCaption]=useState(promo)
+  const [ad,setAd]=useState(null),[busy,setBusy]=useState(''),[error,setError]=useState('')
+  const [approval,setApproval]=useState(false)
+  const canvasRef=useRef(),drag=useRef(),running=useRef(false)
+  const layer=layers[active]
+  const update=values=>setLayers(old=>({...old,[active]:{...old[active],...values}}))
+  useEffect(()=>{
+    render(canvasRef.current,{layers,person:combined,logo,title,bg,name,cta,headline,color,shadow})
+  },[layers,combined,logo,title,bg,name,cta,headline,color,shadow])
+
+  useEffect(()=>{
+    const id=new URLSearchParams(window.location.search).get('draft')
+    if(!id || !/^\d{8}-\d{6}-[a-f0-9]{6}$/.test(id)) return
+    run('초안 불러오는 중',async()=>{
+      const r=await getAd(id)
+      if(!r.ok || !r.body.portrait) throw Error('인물 포스터 초안을 찾지 못했어요.')
+      const a=await poll(id)
+      setName(a.fields.product_name)
+      setFeatures(a.fields.usage_example)
+      if(a.caption) setCaption(a.caption)
+      if(a.headline) setHeadline(a.headline)
+      if(a.background) setBg(await loadImage(API_URL+'/ads/'+id+'/background/'+a.background))
+    })
+  },[])
+
+  async function run(message,fn) {
+    if(running.current) return
+    running.current=true
+    setBusy(message);setError('')
+    try{await fn()} catch(e){setError(e.message)}
+    finally {running.current=false;setBusy('')}
+  }
+  async function poll(id) {
+    for(;;){
+      const r=await getAd(id)
+      if(!r.ok) throw Error(r.message)
+      const a=r.body
+      setAd(a)
+      if(a.status==='awaiting') {
+        if(a.message) setError(a.message)
+        return a
+      }
+      if(!['queued','running'].includes(a.status)) throw Error(a.message||'생성이 중단됐어요.')
+      await new Promise(resolve=>setTimeout(resolve,2200))
+    }
+  }
+  async function start() {
+    if(ad && ad.status==='awaiting') return ad
+    if(ad && ['queued','running'].includes(ad.status)) return poll(ad.ad_id)
+    const {ad_id}=await api('/ads/portrait',form({product_name:name,usage_example:features,idea:prompt}))
+    const a=await poll(ad_id)
+    if(a.caption) setCaption(old=>old===promo?a.caption:old)
+    return a
+  }
+  async function advance(action,data={}) {
+    if(action==='poster'){
+      return run('글자 불러오는 중',async()=>{
+        setTitle(await loadImage(proofUrl(ad.ad_id,data.selected)))
+        setHeadline(ad.headline);setActive('title');setApproval(false)
+      })
+    }
+    return run('글자 만드는 중',async()=>{
+      const r=await advanceAd(ad.ad_id,{action,revision:ad.revision,...data})
+      if(!r.ok) throw Error(r.message)
+      await poll(ad.ad_id)
+    })
+  }
+  function background(){
+    run('배경 만드는 중',async()=>{
+      const a=await start()
+      const style=prompt.slice(0,135)+' / 인물 중심 '+Math.round(layers.person.x/W*100)+'%, '+Math.round(layers.person.y/H*100)+'%, 제목 중심 '+Math.round(layers.title.x/W*100)+'%, '+Math.round(layers.title.y/H*100)+'%'
+      const r=await advanceAd(a.ad_id,{revision:a.revision,action:'background',style})
+      if(!r.ok) throw Error(r.message)
+      const next=await poll(a.ad_id)
+      if(next.background===next.revision) setBg(await loadImage(API_URL+'/ads/'+a.ad_id+'/background/'+next.background))
+    })
+  }
+  function makeLogos(){
+    run('로고 후보 만드는 중',async()=>{
+      const {logo_id}=await api('/logos',form({store_name:name,category:'앱 서비스',note:features.slice(0,150),logo_type:'symbol_only'}))
+      for(;;){
+        const result=await api('/logos/'+logo_id)
+        if(result.status==='ready'){setLogos(result.candidates);return}
+        if(!['queued','running','creating'].includes(result.status)) throw Error(result.message||'생성에 실패했어요.')
+        await new Promise(resolve=>setTimeout(resolve,3000))
+      }
+    })
+  }
+  function move(e){
+    const d=drag.current
+    if(!d) return
+    const dx=(e.clientX-d.x)*W/e.currentTarget.clientWidth, dy=(e.clientY-d.y)*H/e.currentTarget.clientHeight
+    const clamp=(v,max)=>Math.min(max,Math.max(-max,v))
+    if(d.turn) update({yaw:clamp(d.layer.yaw+dx/5,42),pitch:clamp(d.layer.pitch-dy/5,38)})
+    else update({x:Math.max(0,Math.min(W,d.layer.x+dx)),y:Math.max(0,Math.min(H,d.layer.y+dy))})
+  }
+  function tab(i){
+    setStep(i);setApproval(false);setError('')
+    if(i===0||i===2||i===3) setActive(['person','','title','logo'][i])
+  }
+  function resetPhoto(fn,image){
+    fn(image);setPerson(null);setPoints([])
+  }
+  const disabled=!!busy||!name.trim()||!features.trim()
+  return <section className="page portraits">
+    <div className="ad-head">
+      <button className="link" onClick={()=>{if(!person||window.confirm('편집 화면을 닫으면 기기의 사진 배치가 사라집니다. 닫을까요?'))close()}}>← 광고 만들기</button>
+      <h2>인물 포스터</h2>
+    </div>
+    <div className="portrait-work">
+      <div className="portrait-preview">
+        <canvas ref={canvasRef} width={W} height={H} aria-label="인물 광고 미리보기"
+          onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);drag.current={x:e.clientX,y:e.clientY,layer,turn:active==='person'&&e.shiftKey}}}
+          onPointerMove={move} onLostPointerCapture={()=>{drag.current=null}}
+          onWheel={e=>update({w:Math.max(60,Math.min(1950,layer.w-e.deltaY*.7))})}/>
+        <div className="portrait-buttons">{Object.entries(names).map(([key,text])=>
+          <button key={key} aria-pressed={active===key} onClick={()=>setActive(key)}>{text}</button>)}
+          <button onClick={()=>update(initial[active])}>위치 초기화</button></div>
+        <p>선택한 요소를 드래그해 이동하세요. 휠로 확대하고 Shift를 누른 채 인물을 끌면 기울어집니다.</p>
+        {[[ 'w','너비',60,1950],['rotation','회전',-180,180],...(active==='person'?
+          [['yaw','좌우 기울기',-42,42],['pitch','상하 기울기',-38,38]]:[])].map(([k,t,min,max])=>
+          <label className="portrait-range" key={k}>{t}<input type="range" min={min} max={max} value={layer[k]}
+            onChange={e=>update({[k]:Number(e.target.value)})}/><span>{Math.round(layer[k])}{k==='w'?'px':'°'}</span></label>)}
+      </div>
+      <div>
+        <div className="portrait-buttons">{tabs.map((t,i)=><button key={t} aria-pressed={i===step} onClick={()=>tab(i)}>{t}</button>)}</div>
+        <div className="card portrait-form">
+          {busy && <p role="status">{busy}… {ad?.status==='queued'?'대기 중':ad?.status==='running'&&ad.progress?.candidate>0?ad.progress.candidate+' / '+ad.progress.total:''}</p>}
+          {error && <p role="alert">{error}</p>}
+          {step===0 && <>
+            <h3>어떤 앱을 홍보할까요?</h3>
+            <label>앱 이름<input value={name} maxLength={30} disabled={!!busy} onChange={e=>{setName(e.target.value);setAd(null)}}/></label>
+            <label>앱 설명<textarea rows={3} maxLength={200} disabled={!!busy} value={features} onChange={e=>{setFeatures(e.target.value);setAd(null)}}/></label>
+            <h3>사진을 합성해 보세요</h3>
+            <p>셀카 한 장으로 시작하거나 포즈와 의상을 가져올 참조 사진을 추가하세요. 정면에 가까운 한 명의 사진이 좋아요. 사진은 게시 전까지 이 브라우저에서 처리합니다.</p>
+            <Photo label="내 사진" onImage={im=>resetPhoto(setSelfie,im)} onError={setError}/>
+            <Photo key={refVersion} label="정장·휴대폰 참조 사진 (선택)" onImage={im=>resetPhoto(setReference,im)} onError={setError}/>
+            {reference && <button className="link" onClick={()=>{resetPhoto(setReference,null);setRefVersion(v=>v+1)}}>참조 사진 빼기</button>}
+            <label><input type="checkbox" checked={cutout} onChange={e=>setCutout(e.target.checked)}/> 인물 배경 제거</label>
+            <button className="primary" disabled={!selfie||!!busy} onClick={()=>run('기기에서 인물 처리 중',async()=>{
+              setPerson(await portrait(selfie,reference,cutout));setActive('person');setPoints([])
+            })}>{reference?'셀카 얼굴 합성':'인물 배치'}</button>
+            {person && <>
+              <Photo label="휴대폰에 표시할 앱 캡처" onImage={im=>{setScreen(im);setPoints([])}} onError={setError}/>
+              {screen && <Phone person={person} points={points} setPoints={setPoints}/>}
+            </>}
+          </>}
+          {step===1 && <>
+            <h3>인물 뒤에 어떤 공간을 둘까요?</h3>
+            <label>배경 설명<textarea rows={4} maxLength={135} value={prompt} onChange={e=>setPrompt(e.target.value)}/></label>
+            <button className="primary" disabled={disabled||!prompt.trim()} onClick={background}>배경 생성</button>
+            <Photo label="직접 배경 사진 사용" onImage={setBg} onError={setError}/>
+            <label>기본 배경색 <input type="color" value={color} onChange={e=>{setBg(null);setColor(e.target.value)}}/></label>
+            <label>인물 그림자 <input type="range" min="0" max="80" value={shadow} onChange={e=>setShadow(+e.target.value)}/></label>
+          </>}
+          {step===2 && <>
+            <h3>제목과 다운로드 안내</h3>
+            <label>직접 입력 · 줄바꿈 가능<textarea rows={2} value={headline} maxLength={48} onChange={e=>{setHeadline(e.target.value);setTitle(null)}}/></label>
+            <label>하단 안내<input value={cta} maxLength={40} onChange={e=>setCta(e.target.value)}/></label>
+            {!approval && <button className="primary" disabled={disabled} onClick={()=>run('슬로건 기획 중',async()=>{
+              await start();setApproval(true)
+            })}>{ad?'슬로건과 시안 보기':'슬로건 추천받기'}</button>}
+            {approval && ad && <AdApproval key={ad.revision+ad.status} elapsed={null} studio={{
+              ad, advance, submitting:!!busy,showList:()=>setApproval(false),cancelCreate:async()=>{
+                const r=await cancelAd(ad.ad_id)
+                if(r.ok){setAd(null);setApproval(false)}
+              },
+            }}/>}
+          </>}
+          {step===3 && <>
+            <h3>브랜드 로고</h3>
+            <Photo label="내 로고 또는 앱 아이콘" onImage={setLogo} onError={setError}/>
+            <button className="secondary" disabled={disabled} onClick={makeLogos}>앱 설명으로 로고 4개 만들기</button>
+            <div className="portrait-logos">{logos.map(item=><button key={item.image_url} onClick={()=>run('로고 적용 중',async()=>{
+              setLogo(await loadImage(API_URL+item.image_url));setActive('logo')
+            })}><img src={API_URL+item.image_url} alt={item.model+' 로고'}/></button>)}</div>
+            {logo && <button className="link" onClick={()=>setLogo(null)}>로고 빼기</button>}
+          </>}
+          {step===4 && <Publish canvasRef={canvasRef} caption={caption} setCaption={setCaption} enabled={!!person&&!busy}/>}
+          {step<4 && <button className="secondary" onClick={()=>tab(step+1)}>다음 · {tabs[step+1]}</button>}
+        </div>
+      </div>
+    </div>
+  </section>
+}

@@ -1243,6 +1243,9 @@ if "--draft" in sys.argv:
     if state["phase"] != "poster":
         if state["phase"] == "slogan":
             result = {"slogans":["참도미 한 점","입안 가득"]}
+        elif state["phase"] == "background":
+            Image.new("RGB", (40, 50)).save(draft/f"scene_{state['revision']}.png")
+            result = {"background":state["revision"]}
         else:
             if state["style"] == "실패" and not state.get("revision_plan"):
                 sys.exit(1)
@@ -1594,3 +1597,44 @@ def test_guided_ad_two_approvals_resume_retry_and_cancel(client, ad_dir, monkeyp
     wait_ad(client, other, ("awaiting",))
     assert client.post(f"/ads/{other}/cancel").json()["status"] == "cancelled"
     assert not api.draft_dir(other).exists()
+
+
+def test_portrait_background(client, ad_dir):
+    response = client.post("/ads/portrait", data={"product_name":"자막", "usage_example":"영상 번역"})
+    assert response.status_code == 202
+    key = response.json()["ad_id"]
+    draft = wait_ad(client, key, ("awaiting",))
+    assert draft["portrait"] and draft["fields"]["price_krw"] is None
+    url = f"/ads/{key}"
+    assert client.post(url+"/advance", json={"revision":1,"action":"poster"}).status_code == 422
+    assert client.post(url+"/advance", json={"revision":1,"action":"background","style":"스튜디오"}).status_code == 202
+    scene = wait_ad(client, key, ("awaiting",))
+    assert scene["background"] == 2 and scene["slogans"] == draft["slogans"]
+    assert client.get(url+"/background/2").headers["content-type"] == "image/png"
+    assert client.get(url+"/background/1").status_code == 404
+
+
+def test_portrait_publish(client, monkeypatch):
+    import io
+    import portrait_publish as pub
+
+    monkeypatch.setenv("PORTRAIT_PUBLISH_KEY", "test-key")
+    monkeypatch.setenv("INSTAGRAM_USER_ID", "42")
+    monkeypatch.setenv("INSTAGRAM_ACCESS_TOKEN", "fake")
+    monkeypatch.setattr(pub.ig, "_call", lambda *a, **kw: {"id":"42","username":"owner"})
+    monkeypatch.setattr(pub, "_posts", {})
+    events = []
+    monkeypatch.setattr(pub, "upload_for_instagram", lambda path: events.append("upload") or "temp")
+    monkeypatch.setattr(pub.ig, "publish_photo", lambda url, caption: events.append("post") or {"id":"99"})
+    monkeypatch.setattr(pub, "delete_from_instagram_bucket", events.append)
+    assert client.get("/portrait/account").status_code == 403
+    headers = {"X-Publish-Key":"test-key"}
+    assert client.get("/portrait/account", headers=headers).json()["username"] == "owner"
+    buf = io.BytesIO()
+    Image.new("RGB", (1080,1350)).save(buf, format="JPEG")
+    def post(username):
+        return client.post("/portrait/publish", headers=headers, files={"photo":("ad.jpg",buf.getvalue())},
+                           data={"username":username,"caption":"앱 소개"})
+    assert post("another").status_code == 409
+    assert post("owner").json() == post("owner").json() == {"id":"99"}
+    assert events == ["upload","post","temp"]

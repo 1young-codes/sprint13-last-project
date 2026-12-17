@@ -159,7 +159,15 @@ def title_guide(text, font, variant):
 def prepare_step(draft, state, photo, fields, ai, rule):
     """승인 대기 중에는 생성 프로세스를 남기지 않는다."""
     phase, revision = state["phase"], state["revision"]
-    if phase == "slogan":
+    if phase == "background":
+        from .portrait import background
+
+        result = background(ai, draft, state)
+    elif phase == "slogan" and state.get("portrait"):
+        from .portrait import copy_options
+
+        result = copy_options(ai, fields, state["idea"])
+    elif phase == "slogan":
         brief = poster_ad.plan_poster_copy(ai, photo, fields, state["idea"], rule)
         options = [brief["headline"], *brief.get("copy_choice", {}).get("options", [])]
         result = {"slogans": list(dict.fromkeys(options))[:5]}
@@ -253,14 +261,14 @@ def run(photo_path, fields_path, output, idea="", count=3, ratio="1:1", draft=No
     size = campaign.SIZES[ratio]
     rule = settings["poster"]
     rule["owner_direction"] = idea
-    fields = load_fields(fields_path)
+    state = json.loads((draft / "state.json").read_text(encoding="utf-8")) if draft else {}
+    fields = state["fields"] if state.get("portrait") else load_fields(fields_path)
     photo = ImageOps.exif_transpose(Image.open(photo_path)).convert("RGB")
     stage = output.parent / ".tmp" / f"{output.name}.staging"
     ai = Progress(Interpreter(), count)
     ai.report("brief")
     locked_title = None
     if draft:
-        state = json.loads((draft / "state.json").read_text(encoding="utf-8"))
         if state["phase"] != "poster":
             try:
                 return prepare_step(draft, state, photo, fields, ai, rule)

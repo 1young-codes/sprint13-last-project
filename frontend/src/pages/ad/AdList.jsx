@@ -3,7 +3,7 @@ import { versionName } from '../../adEdit.js'
 
 // 광고 탭 ① 목록: 다 만든 광고를 최신순으로 보여 주고, 누르면 그 광고를 연다.
 //   studio: useAdStudio()가 돌려준 값
-export default function AdList({ studio }) {
+export default function AdList({ studio, openPortrait }) {
   const { ads, listNotice, pendingAdId, newAd, openAd } = studio
 
   return (
@@ -13,6 +13,7 @@ export default function AdList({ studio }) {
           <h1>광고 만들기</h1>
           <p className="lead">사진 한 장으로 글자와 배경이 들어간 광고 사진을 만들고, 말로 고칠 수 있어요.</p>
         </div>
+      <button type="button" className="secondary" onClick={openPortrait}>인물 포스터 만들기</button>
         <button type="button" className="primary" onClick={newAd}>새 광고 만들기</button>
       </div>
       {USE_SAMPLE && <p className="hint">지금은 서버 없이 예시 광고를 보여줍니다.</p>}

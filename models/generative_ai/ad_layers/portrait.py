@@ -1,0 +1,38 @@
+"""인물 포스터에서 글자와 배경만 생성한다. 인물과 화면은 브라우저에서 합친다."""
+from .creative_brief import ask_stage, required_text, MAX_HEADLINE_LENGTH
+
+
+def copy_options(ai, fields, brief):
+    answer = ask_stage(ai, "portrait_copy", """Plan an app launch campaign in Korean.
+Return JSON with slogans (five distinct natural Korean headlines, each at most 24 characters)
+and caption (a short first-person Instagram post in Korean). Use only given features.
+Do not invent prices, links, numbers or testimonials.""",
+                       {"name": fields["product_name"], "features": fields["usage_example"], "brief": brief})
+    options = answer.get("slogans")
+    if not isinstance(options, list):
+        raise ValueError("슬로건이 없습니다.")
+    slogans = list(dict.fromkeys(" ".join(s.split()) for s in options
+                                 if isinstance(s, str) and 0 < len(s.strip()) <= MAX_HEADLINE_LENGTH))
+    if not slogans:
+        raise ValueError("슬로건을 다시 만들어 주세요.")
+    return {"slogans": slogans[:5], "caption": required_text(answer, "caption", "게시글")[:2000]}
+
+
+def background(ai, draft, state):
+    import torch
+    from ..fast_image_generation.moss_image_model import MossImageModel, encode_prompts
+
+    scene = ask_stage(ai, "portrait_scene", """Describe an empty vertical 4:5 background for an app ad.
+Return JSON with prompt in English, under 90 words. Honor the requested light and colors.
+Leave negative space where the person and headline will go. No lettering, people, devices or logos.""",
+                      {"brief": state["scene"], "app": state["fields"]["product_name"]})
+    prompt = required_text(scene, "prompt", "배경") + ". Empty setting, no people, no letters or logos."
+    negative = "portrait, face, people, hands, text, captions, watermark, letters, smartphone"
+    ai.index = ai.count = 1
+    ai.report("scene", step="portrait_background")
+    files = encode_prompts([prompt, negative], draft / "embeddings")
+    model = MossImageModel()
+    image = model.generate(*(torch.load(files[s], map_location="cpu", weights_only=True)
+                             for s in (prompt, negative)), 896, 1120, 20261217 + state["revision"], 30, 3.)
+    image.save(draft / f"scene_{state['revision']}.png")
+    return {"background": state["revision"]}

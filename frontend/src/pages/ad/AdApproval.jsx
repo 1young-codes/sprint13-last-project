@@ -25,7 +25,7 @@ export default function AdApproval({ studio, elapsed }) {
   return (
     <section className="page ad-approval">
       <div className="ad-head">
-        <button type="button" className="link" onClick={showList}>← 광고 목록</button>
+        <button type="button" className="link" onClick={showList}>{ad.portrait ? '← 편집으로' : '← 광고 목록'}</button>
         <h2>{ad.fields.product_name} 광고</h2>
       </div>
       <ol className="approval-steps" aria-label="광고 제작 순서">
@@ -101,7 +101,7 @@ export default function AdApproval({ studio, elapsed }) {
                 <button type="button" className="link" onClick={() => setEditing(true)}>슬로건 수정</button>
                 <button type="button" className="secondary" disabled={submitting} onClick={draw}>시안 3개 더 만들기</button>
                 <button type="button" className="primary" disabled={submitting || (!USE_SAMPLE && !loaded[selected])}
-                  onClick={() => advance('poster', { selected })}>이 글자로 포스터 만들기</button>
+                  onClick={() => advance('poster', { selected })}>{ad.portrait ? '캔버스에 적용' : '이 글자로 포스터 만들기'}</button>
               </>}
             </div>
           </>}

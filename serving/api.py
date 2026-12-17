@@ -384,8 +384,12 @@ def find_ad(ad_id):
 def draft_result(ad):
     rev = ad["revision"]
     result = json.loads((draft_dir(ad["ad_id"]) / f"{rev}.json").read_text(encoding="utf-8"))
+    if ad["phase"] == "background":
+        if result.get("background") != rev or not (draft_dir(ad["ad_id"]) / f"scene_{rev}.png").is_file():
+            raise ValueError("배경 결과 없음")
+        return dict(status="awaiting", background=rev)
     if ad["phase"] == "slogan":
-        return dict(status="awaiting", slogans=result["slogans"], headline=result["slogans"][0], proofs=[])
+        return dict(status="awaiting", slogans=result["slogans"], headline=result["slogans"][0], proofs=[], caption=result.get("caption", ""))
     if result["headline"] != ad["headline"]:
         raise ValueError("슬로건이 달라졌어요. 다시 시도해 주세요.")
     prior = ad["proofs"] if ad.get("proof_headline") == ad["headline"] else []
@@ -467,7 +471,7 @@ def ad_create_process(ad_id: str) -> None:
             timer.cancel()
             with lock:
                 ad_process = None
-    if phase in ("slogan", "lettering") and code == 0 and not ad["cancel"]:
+    if phase in ("slogan", "lettering", "background") and code == 0 and not ad["cancel"]:
         return
     if code == 0 and all((AD_DIR / ad_id / name).is_file() for name in ("layout.json", "ad.png")):
         return  # 다 만든 뒤 들어온 취소는 결과를 바꾸지 않는다
@@ -493,7 +497,7 @@ def run_ad_task(ad_id: str) -> None:
     try:
         ad["started"] = time.monotonic()
         ad_create_process(ad_id)
-        update = draft_result(ad) if ad.get("phase") in ("slogan", "lettering") else {"status": "ready"}
+        update = draft_result(ad) if ad.get("phase") in ("slogan", "lettering", "background") else {"status": "ready"}
     except Cancelled:
         log.info("%s 광고 취소", ad_id)
         update = {"status": "cancelled", "message": AD_CANCELLED}
@@ -1184,6 +1188,10 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="없는 수정 계획입니다.")
         return plan
 
+    from portrait_publish import router as portrait_router
+    app.include_router(portrait_router)
+
+    @app.post("/ads/portrait", status_code=202)
     @app.post("/ads/guided", status_code=202)
     @app.post("/ads", status_code=202)
     def create_ad(
@@ -1200,14 +1208,15 @@ def create_app() -> FastAPI:
     ):
         if ad_command is None:
             raise HTTPException(status_code=409, detail="지금 서버는 모델 없이 켜져 있어 광고를 만들 수 없습니다.")
-        if photo is None:
+        portrait = request.url.path.endswith("/portrait")
+        if photo is None and not portrait:
             bad("제품 사진을 올려 주세요.")
         if not product_name.strip():
             bad("품목 이름을 입력해 주세요.")
         price = price_krw.strip()
-        if not price.isdecimal() or int(price) <= 0:
+        if not portrait and (not price.isdecimal() or int(price) <= 0):
             bad("가격은 0보다 큰 숫자로 입력해 주세요.")
-        fields = {"product_name": product_name.strip(), "unit": unit.strip(), "price_krw": int(price),
+        fields = {"product_name": product_name.strip(), "unit": unit.strip(), "price_krw": None if portrait else int(price),
                   "usage_example": usage_example.strip(), "notes": notes.strip()}
         idea = idea.strip()
         for label, value, limit in (("품목 이름은", fields["product_name"], 50), ("단위는", fields["unit"], 30),
@@ -1216,10 +1225,14 @@ def create_app() -> FastAPI:
                                     ("원하는 분위기 요청은", idea, MAX_REQUEST)):
             if len(value) > limit:
                 bad(f"{label} {limit}자 이하로 적어 주세요.")
-        image = read_photo(photo)
+        if portrait:
+            designs, ratio = 1, "4:5"
+            image = Image.new("RGB", (128, 128), "white")
+        else:
+            image = read_photo(photo)
         ad_id = new_id()
         photo_path, fields_path, _ = ad_temp(ad_id)
-        guided = request.url.path.endswith("/guided")
+        guided = portrait or request.url.path.endswith("/guided")
         if guided:
             folder = draft_dir(ad_id)
             photo_path, fields_path = folder / "input.png", folder / "fields.json"
@@ -1230,7 +1243,7 @@ def create_app() -> FastAPI:
             ads[ad_id] = {"ad_id": ad_id, "status": "queued", "stage": None, "message": "", "fields": fields,
                           "idea": idea, "designs": designs, "ratio": ratio, "created": datetime.now().isoformat(timespec="seconds"), "cancel": False}
             if guided:
-                ads[ad_id].update(phase="slogan", revision=1, slogans=[], headline="", style="", proofs=[])
+                ads[ad_id].update(portrait=portrait, phase="slogan", revision=1, slogans=[], headline="", style="", proofs=[])
                 save_draft(ads[ad_id])
             waiting.append(ad_id)
         work.put((ad_id, None, None))
@@ -1245,7 +1258,7 @@ def create_app() -> FastAPI:
         with lock:
             ad = find_ad(ad_id)
             if ad is not None and ad["status"] != "ready":
-                draft = {key: ad[key] for key in ("phase", "revision", "slogans", "headline", "style", "proofs", "selected")
+                draft = {key: ad[key] for key in ("phase", "revision", "slogans", "headline", "style", "proofs", "selected", "portrait", "background", "caption")
                          if key in ad}
                 return {key: ad[key] for key in ("ad_id", "status", "stage", "message", "fields", "created")} | draft | {
                     "queue_position": waiting.index(ad_id) + running if ad["status"] == "queued" else None,
@@ -1312,7 +1325,11 @@ def create_app() -> FastAPI:
                 if not headline or len(headline) > MAX_HEADLINE_LENGTH or len(style) > MAX_REQUEST:
                     bad(f"슬로건은 1~{MAX_HEADLINE_LENGTH}자, 요청은 {MAX_REQUEST}자 이내로 적어 주세요.")
                 ad.update(headline=headline, style=style.strip())
-            elif action == "poster":
+            elif action == "background" and ad.get("portrait"):
+                if not style.strip() or len(style) > MAX_REQUEST:
+                    bad("배경 설명은 1~200자로 적어 주세요.")
+                ad["scene"] = style.strip()
+            elif action == "poster" and not ad.get("portrait"):
                 if selected not in ad["proofs"]:
                     bad("확인한 글자 시안을 선택해 주세요.")
                 ad["selected"] = selected
@@ -1325,6 +1342,14 @@ def create_app() -> FastAPI:
             waiting.append(ad_id)
         work.put((ad_id, None, None))
         return {"ad_id": ad_id}
+
+    @app.get("/ads/{ad_id}/background/{revision}")
+    def portrait_background(ad_id: str, revision: int):
+        with lock:
+            ad = find_ad(ad_id)
+            if not ad or not ad.get("portrait") or ad.get("background") != revision:
+                raise HTTPException(status_code=404, detail="완성된 배경이 없습니다.")
+            return FileResponse(draft_dir(ad_id) / f"scene_{revision}.png", media_type="image/png")
 
     @app.get("/ads/{ad_id}/proofs/{number}")
     def ad_proof(ad_id: str, number: int):

@@ -15,6 +15,7 @@ import {
 } from '../../adEdit.js'
 import { formatElapsed } from '../../postForm.js'
 import { useAdStudio } from '../../hooks/useAdStudio.js'
+import PortraitStudio from './PortraitStudio.jsx'
 import AdList from './AdList.jsx'
 import AdForm from './AdForm.jsx'
 import AdApproval from './AdApproval.jsx'
@@ -33,8 +34,10 @@ function Elapsed({ since }) {
 
 export default function AdStudio() {
   const studio = useAdStudio()
-  if (studio.view === 'list') return <AdList studio={studio} />
-  if (studio.view === 'form') return <AdForm studio={studio} />
+  const [portrait, setPortrait] = useState(false)
+  if (portrait) return <PortraitStudio close={() => setPortrait(false)} />
+  if (studio.view === 'list') return <AdList openPortrait={() => setPortrait(true)} studio={studio} />
+  if (studio.view === 'form') return <AdForm openPortrait={() => setPortrait(true)} studio={studio} />
   const { ad } = studio
   if (ad?.status === 'awaiting' || (isCreating(ad?.status) && ['slogan', 'lettering'].includes(ad.phase))) {
     return <AdApproval key={ad.ad_id + ':' + ad.revision + ':' + ad.status} studio={studio}

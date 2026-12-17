@@ -4,7 +4,7 @@ import { createEstimate, LIMITS } from '../../adEdit.js'
 
 // 광고 탭 ② 만들기 칸: 사진과 상품 정보. 필수는 사진·품목·가격 (계약 안건 2)
 //   studio: useAdStudio()가 돌려준 값
-export default function AdForm({ studio }) {
+export default function AdForm({ studio, openPortrait }) {
   const { form, setField, photoUrl, changePhoto, check, submitting, formError, startCreate, showList, ads } = studio
 
   function textField(key, label, placeholder, { optional = false, multiline = false } = {}) {
@@ -30,6 +30,7 @@ export default function AdForm({ studio }) {
       <div className="ad-head">
         {ads?.length > 0 && <button type="button" className="link" onClick={showList}>← 광고 목록</button>}
       </div>
+      <button type="button" className="secondary" onClick={openPortrait}>인물 포스터 만들기</button>
       <h1>광고로 만들 제품을 알려주세요</h1>
       <p className="lead">슬로건을 고르고 글자 디자인을 확인한 다음, 포스터를 완성해요.</p>
       <div className="card form">
