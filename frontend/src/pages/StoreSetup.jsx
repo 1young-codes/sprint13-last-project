@@ -118,7 +118,7 @@ export default function StoreSetup({ store, onSave }) {
                 <input type="text" name="avoid" value={options.avoid} onChange={setOption} maxLength={MAX_STORE_BIO} placeholder="예: 복잡한 무늬" />
               </label>
             </div>
-            <p className="hint">‘다음’을 누르면 저장 후 로고 4개를 만듭니다. 대기 시간 외에 약 20분 걸립니다. 입력이 같으면 이전 작업을 이어서 봅니다.</p>
+            <p className="hint">‘다음’을 누르면 저장 후 로고 4개를 만듭니다. 대기 시간 외에 약 12분 걸립니다. 입력이 같으면 이전 작업을 이어서 봅니다.</p>
           </>
         )}
 
