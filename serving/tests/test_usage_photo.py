@@ -29,6 +29,11 @@ def test_usage_photo_passes_negative_prompt_to_generator(tmp_path, monkeypatch):
             return {"matches": True, "defects": []}
 
     def generate(jobs, folder, conditions):
+        from models.generative_ai.usage_examples import settings
+
+        [adapter] = settings.conditions(conditions)
+        assert adapter["file"] == "moss-snapshot-lokr-10ep.safetensors"
+        assert adapter["strength"] == 0.6
         assert jobs[0]["negative_prompt"] == option["negative_prompt"]
         result = folder / conditions[0]
         result.mkdir(parents=True)

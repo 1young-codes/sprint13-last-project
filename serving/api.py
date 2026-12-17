@@ -13,6 +13,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tomllib
@@ -554,7 +555,7 @@ def versions_view(ad_id: str) -> dict:
 
 
 def load_retouch_model():
-    """보정 모델은 한 번만 불러 두고, 사진마다 함수만 부른다. 업스케일은 빼고 1024 사진에 건다(11/27 회의 결정)."""
+    """대표 사진과 두 배로 키운 생성 사진에 같은 보정 모델을 쓴다."""
     from models.generative_ai.photo_retouch.retouch import load_models, retouch
 
     started = time.perf_counter()
@@ -616,6 +617,35 @@ def versioned(name: str, n: int) -> str:
     return name if n == 1 else name.replace(".png", f"_{n}.png")
 
 
+def upscale_photo(photo: Image.Image) -> Image.Image:
+    """PixRestore는 서버와 파이토치 버전이 달라 전용 환경에서 실행한다."""
+    import torch
+
+    torch.cuda.empty_cache()
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "photo.png"
+        output = Path(tmp) / "result"
+        photo.save(source)
+        env = os.environ.copy()
+        env.setdefault("UPSCALE_CODE_DIR", "/data/models/vendor/upscales")
+        python = Path(env.get("UPSCALE_VENV_DIR", "/data/venvs/upscales")) / "pixrestore/bin/python"
+        subprocess.run([str(python), "-m", "models.generative_ai.upscales.upscale_photo",
+                        str(source), "--scale", "2", "--output", str(output)],
+                       cwd=ROOT, env=env, check=True, timeout=600)
+        with Image.open(output / source.name) as result:
+            return result.convert("RGB")
+
+
+def finish_photo(photo: Image.Image) -> Image.Image:
+    photo = upscale_photo(photo)
+    if retouch_photo is not None:
+        try:
+            return retouch_photo(photo)
+        except Exception:
+            log.exception("보정 실패, 두 배로 키운 사진을 씁니다")
+    return photo
+
+
 def make_usage_examples(job_id: str, folder: Path, usages: list[str], which: list[int], n: int = 1) -> list[dict]:
     """usages 중 which 번째 활용 예시 사진을 만들고 보정한다. 실패하면 그 사진들에 이유만 적고, 대표 사진과 문구는 그대로 둔다.
     n은 몇 번째로 만드는지다. 다시 만들 때는 시드를 바꾸고 새 이름으로 저장한다."""
@@ -633,16 +663,17 @@ def make_usage_examples(job_id: str, folder: Path, usages: list[str], which: lis
     log.info("%s 활용 예시 %d장 생성 %.1f초", job_id, len(which), time.perf_counter() - started)
     items = []
     for i, photo in zip(which, photos):
+        stop_if_cancelled(jobs[job_id])
         if photo is None:
             items.append(item(i, error=USAGE_FAILED))
             continue
-        if retouch_photo is not None:
-            try:
-                photo = retouch_photo(photo)
-            except Exception:
-                log.exception("%s 활용 예시 보정 실패, 생성 원본을 씁니다", job_id)
         name = versioned(f"usage_example_{i}.png", n)
-        photo.save(folder / name)
+        try:
+            finish_photo(photo).save(folder / name)
+        except Exception:
+            log.exception("%s 활용 예시 %d 후처리 실패", job_id, i)
+            items.append(item(i, error=USAGE_FAILED))
+            continue
         items.append(item(i, file_url(job_id, name)))
     return items
 
@@ -659,7 +690,7 @@ def run_job(job_id: str) -> None:
     folder = OUTPUT_DIR / job_id
     photo = Image.open(folder / "input.png")
     post = job["product_photo"]
-    shown = photo  # 대표 사진만 보정한다. 각도 사진은 보정 전 원본으로 만든다.
+    shown = photo  # 각도 변경은 보정 전 원본에서 시작한다.
     job["stage"] = "retouch"
     if retouch_photo is not None:
         try:
@@ -675,7 +706,7 @@ def run_job(job_id: str) -> None:
         started = time.perf_counter()
         try:
             name = f"angle_{angle}.png"
-            make_angle(photo, angle).save(folder / name)
+            finish_photo(make_angle(photo, angle)).save(folder / name)
             item = {"angle": angle, "image_url": file_url(job_id, name), "error": None}
         except Exception:
             log.exception("%s 각도 %s 실패", job_id, angle)
@@ -721,7 +752,7 @@ def redo_photo(job_id: str, post: str, angle: str | None, n: int, usage: int = 0
     else:  # 대표 사진은 다시 만들지 않는다. 보정에 시드가 없어 같은 사진이 나온다(12/2 단비님과 정함)
         job["stage"] = "angles"
         name = versioned(f"angle_{angle}.png", n)
-        make_angle(photo, angle, n - 1).save(folder / name)
+        finish_photo(make_angle(photo, angle, n - 1)).save(folder / name)
         stop_if_cancelled(job)  # 다 만들었어도 취소했으면 이전 사진을 둔다
         with lock:
             shots = job["product_photo"]["angle_images"]

@@ -30,6 +30,14 @@ default_condition = "original"   # 한 장만 만들 때(run) 쓰는 조건
 landscape = [1216, 832]
 portrait = [832, 1216]
 
+[serving]
+name = "snapshot10"
+label = "스냅샷 10에포크"
+file = "moss-snapshot-lokr-10ep.safetensors"
+page = "/data/outputs/snapshot10-894e3615/moss-snapshot-lokr-f4-1024-shift-balanced-20ep-int8-894e3615920b_000002010.safetensors"
+sha256 = "8a752265a1dc5ea1b009355466b63735644f3ddcaada4149f33f67c0742d9757"
+strength = 0.6
+
 # 비교 조건. file은 lora_dir 안의 파일 이름, trigger는 프롬프트 맨 앞에 붙일 단어입니다.
 # 세기와 트리거 단어는 각 로라 배포 페이지의 권장값입니다.
 [[conditions]]

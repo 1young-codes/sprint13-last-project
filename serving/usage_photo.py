@@ -1,7 +1,7 @@
 """활용 예시 사진: 해석(인식 한 번 + 활용 예시마다 장면 한 번) → MOSS 생성 → 손질·사용 형태 검사.
 
 API 서버가 작업마다 별도 프로세스로 실행한다. 끝나면 프로세스와 함께 그래픽 메모리가 돌아간다.
-각도와 업스케일은 빼고, 보정은 서버에 올려 둔 보정 모델로 한다(AD-61).
+검사를 통과한 사진은 서버에서 두 배로 키운 뒤 보정한다.
 
     python serving/usage_photo.py <작업 폴더> <시드에 더할 값> <활용 예시> [<활용 예시> ...]
 
@@ -54,7 +54,7 @@ def main(folder: Path, usages: list[str], seed: int = 0) -> list[Path | None]:
     (folder / "usage_plan.json").write_text(
         json.dumps(dict(zip(usages, plans)), ensure_ascii=False, indent=2), encoding="utf-8")
     settings = load_settings()["generation"]
-    condition = settings["default_condition"]
+    condition = load_settings()["serving"]["name"]
     pending = {i: plan["options"][0] for i, plan in enumerate(plans)}  # 아직 합격하지 못한 활용 예시와 지금 장면
     outs: list[Path | None] = [None] * len(usages)
     checks = {usage: [] for usage in usages}

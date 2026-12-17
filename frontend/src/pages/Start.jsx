@@ -1,3 +1,5 @@
+import { USE_SAMPLE } from '../api/postApi.js'
+
 // 시작하기: 인스타그램 비즈니스 계정이 있으면 연결하고, 없으면 만드는 방법을 안내한다.
 export default function Start({ onConnect, onShowGuide, connecting }) {
   return (
@@ -5,7 +7,7 @@ export default function Start({ onConnect, onShowGuide, connecting }) {
       <p className="eyebrow">시작하기</p>
       <h1 className="big">인스타그램 비즈니스 계정이 필요합니다</h1>
       <p className="lead large">
-        이 서비스는 만든 게시글을 사장님의 인스타그램 비즈니스 계정에 올립니다. 계정을 연결하면 바로 시작할 수 있습니다.
+        사진과 상품 정보를 입력하면 인스타그램에 올릴 게시글을 만듭니다.
       </p>
 
       <div className="card choice">
@@ -15,7 +17,7 @@ export default function Start({ onConnect, onShowGuide, connecting }) {
         </button>
         <p className="note">
           <span aria-hidden="true">🔒</span>
-          지금은 시연용으로, 누르면 팀 시연 계정에 연결된 것처럼 보여 줍니다. 이 서비스는 아이디와 비밀번호를 받거나 저장하지 않습니다.
+          {USE_SAMPLE ? '예시 화면에서는 실제로 게시되지 않습니다.' : '게시 버튼을 누르면 팀 시연용 인스타그램 계정에 실제로 올라갑니다.'} 개인 계정의 아이디와 비밀번호는 받지 않습니다.
         </p>
       </div>
 

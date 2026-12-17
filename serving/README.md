@@ -21,7 +21,8 @@ nohup /data/venv/bin/python serving/api.py >> /data/outputs/na_sanghun/api.log 2
 ```
 
 - `API_AD_DIR`: 레이어 광고 폴더 상위 경로(기본값 `/data/outputs/ads`). 각 광고 폴더(`layout.json`, `ad.png` 포함) 이름이 주소의 `{ad_id}`가 됩니다. 만드는 중인 사진·입력값과 스테이징 폴더는 `.tmp/`에 두고 서버를 켤 때 비웁니다. 광고 생성 기록은 `.logs/{ad_id}.log`에 남습니다.
-- `USAGE_EXAMPLES_LORA_DIR`: 음식 질감 LoRA(`style-project.safetensors`) 폴더. VM에는 `/data/models/lora`(단수)에 있습니다(12/9 확인). 빠지면 후수정의 음식 질감 수정이 파일을 못 찾아 실패합니다.
+- `USAGE_EXAMPLES_LORA_DIR`은 활용 예시 생성용 `moss-snapshot-lokr-10ep.safetensors`와 음식 질감 수정용 `style-project.safetensors`가 있는 폴더입니다. 활용 예시에는 10에포크(2,010스텝) 파일을 가중치 0.6으로 적용합니다. 파일이 없거나 해시가 다르면 생성을 중단합니다.
+- 각도와 활용 예시 사진은 PixRestore 전용 환경에서 두 배로 키웁니다. 기본 경로는 `UPSCALE_VENV_DIR=/data/venvs/upscales`, `UPSCALE_CODE_DIR=/data/models/vendor/upscales`입니다.
 - `HF_TOKEN_PATH`: 공용 캐시의 `/data/models/hf_cache/token`은 다른 계정만 읽을 수 있어서, 빠지면 모델을 불러오다 권한 오류로 켜지지 않습니다. 없는 파일을 가리켜 토큰 없이 공개 모델을 받게 합니다.
 - 광고 만들기(`POST /ads`)는 모델 담당의 생성 명령(`python -m models.generative_ai.ad_layers.generate`)을 별도 프로세스로 돌립니다. 그동안 서버 모델을 내리고, 10분이 넘으면 끝내고 실패로 둡니다. `--no-models`로 켜면 `409`로 거절합니다.
 - `CAMERA_ANGLE_CODE_DIR`: 깊이 모델(MoGe) 코드 위치. 빠지면 모델을 못 불러와 서버가 켜지지 않습니다.
@@ -70,6 +71,6 @@ gcloud compute ssh <내 계정>@sprint-ai03-team1 --zone=us-central1-c --project
 
 ## 지금 단계에서 비어 있는 것
 
-- 대표 사진은 보정된 사진입니다. 보정이 실패하면 원본을 씁니다. 각도 사진은 보정 전 원본으로 만듭니다.
+- 대표 사진은 원본을 보정합니다. 각도 사진은 보정 전 원본으로 만들고, 활용 예시는 생성 후 검사를 거칩니다. 두 종류 모두 처음 만들 때와 다시 만들 때 두 배로 키운 다음 보정합니다. 확대가 실패하면 해당 사진만 실패하고, 보정이 실패하면 보정 직전 사진을 씁니다.
 - 11/27 측정(도미 사진 1024x768): 각도 없는 요청 전체 18.3초(문구 9.3초, 해시태그 0.7초 포함, 보정은 약 8초로 추정), 각도 1개 요청 전체 105.1초(첫 각도 83.7초). 그래픽 카드 최대 19.4GB(1초 간격 샘플).
 - 업스케일은 아직 붙이지 않았습니다. 배경 블러가 지워지는 결함을 민기님이 고친 뒤에 붙입니다(11/27 회의 결정).

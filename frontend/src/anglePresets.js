@@ -25,20 +25,17 @@ export const ANGLE_LABELS = Object.fromEntries(ANGLE_PRESETS.map((preset) => [pr
 //          + 문구와 해시태그 10.6초
 // 대표 사진 보정, 문구, 해시태그까지 걸리는 대략적인 시간(초)
 export const BASE_SECONDS = 20
-// 활용 예시 사진에 더해지는 시간(초). 서버가 작업마다 usage_photo로 알려 준다(#38). 20 + 285 = 305초 ≈ 실측 304.7초
-export const USAGE_PHOTO_SECONDS = 285
-// 활용 예시가 하나 늘 때마다 더해지는 시간(초). 생성 모델은 한 번만 불러오고 한 장씩 더 그린다.
-// 12/7 실제 서버(도미, 각도 없음): 활용 예시 3개 456초, 1개 304.7초(11/30) → 하나당 약 75초
-export const SECONDS_PER_EXTRA_USAGE = 75
-// 활용 예시 사진 단계에 걸리는 시간(초). count: 고른 활용 예시 수
+// 확대 모델 준비와 사진 한 장 처리에 98.6초, 109.7초가 걸렸다. 사진마다 전용 환경을 다시 띄운다.
+const UPSCALE_SECONDS = 100
+export const USAGE_PHOTO_SECONDS = 285 + UPSCALE_SECONDS
+export const SECONDS_PER_EXTRA_USAGE = 75 + UPSCALE_SECONDS
+export const SECONDS_PER_ANGLE = 85 + UPSCALE_SECONDS
+
 export function usagePhotoSeconds(count = 1) {
   return USAGE_PHOTO_SECONDS + Math.max(0, count - 1) * SECONDS_PER_EXTRA_USAGE
 }
-// 각도 한 장에 더해지는 시간(초). 실측 약 84초. 모델을 내렸다 올리는 시간은 요청마다 한 번이라 위 시간에 이미 들어 있다.
-export const SECONDS_PER_ANGLE = 85
 
-// 다시 만들기에 걸리는 대략적인 시간(초). 12/2 실제 서버: 각도 76.5초, 활용 예시 사진 291초,
-// 문구 13.3~13.6초(해시태그 포함). 줄을 기다리는 시간은 뺀 값이다.
+// 대기열에서 기다리는 시간은 제외한다.
 export function redoSeconds({ kind, post }) {
   if (kind !== 'photo') return 15
   if (post === 'usage_example') return USAGE_PHOTO_SECONDS
@@ -53,7 +50,7 @@ export function formatDuration(seconds) {
   return rest >= 30 && minutes < 3 ? `약 ${minutes}분 30초` : `약 ${Math.round(seconds / 60)}분`
 }
 
-// 고른 각도 수와 활용 예시 수로 예상 시간을 "약 N분"으로 알려준다. 분은 반올림한다(305초 → 약 5분, 390초 → 약 7분).
+// 고른 각도 수와 활용 예시 수로 예상 시간을 "약 N분"으로 알려준다. 분은 반올림한다.
 //   usagePhoto: 활용 예시 사진을 만드는지. 만들기 전(입력 화면)에는 알 수 없어서 만든다고 본다.
 //   usageCount: 고른 활용 예시 수. 하나마다 사진을 한 장씩 만든다.
 export function estimateMinutes(angleCount, { usagePhoto = true, usageCount = 1 } = {}) {

@@ -11,7 +11,7 @@ export const MAX_PHOTOS = 10
 const STAGE_TEXT = {
   retouch: '대표 사진을 보정하는 중입니다',
   angles: '각도 사진을 만드는 중입니다',
-  usage_photo: '활용 예시 사진을 만드는 중입니다 (약 5분)',
+  usage_photo: '활용 예시 사진을 만드는 중입니다 (' + formatDuration(usagePhotoSeconds()) + ')',
   texts: '문구와 해시태그를 만드는 중입니다',
 }
 

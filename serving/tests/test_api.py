@@ -44,6 +44,7 @@ def client(tmp_path_factory):
     api.OUTPUT_DIR = tmp_path_factory.mktemp("jobs")
     api.AD_DIR = tmp_path_factory.mktemp("ads")  # 켤 때 AD_DIR/.tmp를 비우므로 실제 폴더를 건드리지 않게 한다
     api.make_angle = fake_angle
+    api.upscale_photo = lambda photo: photo
     api.generate_product_captions, api.generate_hashtags = fake_captions, fake_hashtags
     with TestClient(api.create_app()) as c:
         yield c
@@ -270,6 +271,53 @@ def test_store_bio_suggestions_failure_is_empty_list(client, monkeypatch):
 def fake_usage(folder, usages, seed=0):
     # 활용 예시마다 한 장. 순서를 초록색 값으로 표시한다
     return [Image.new("RGB", (1216, 832), (0, 255, i)) for i in range(len(usages))]
+
+
+def test_generated_photos_are_upscaled_then_retouched_on_create_and_redo(client, monkeypatch):
+    calls = []
+
+    def upscale(photo):
+        calls.append(("upscale", photo.size))
+        return photo.resize((photo.width * 2, photo.height * 2))
+
+    def retouch(photo):
+        calls.append(("retouch", photo.size))
+        return photo
+
+    monkeypatch.setattr(api, "upscale_photo", upscale)
+    monkeypatch.setattr(api, "retouch_photo", retouch)
+    monkeypatch.setattr(api, "make_usage_photo", lambda *args: [Image.new("RGB", (32, 24))])
+    job_id = post(client, {**FIELDS, "usage_example": "회"}, png(96, 64), ["low_angle"]).json()["job_id"]
+    wait_done(client, job_id)
+    angle = [("upscale", (96, 64)), ("retouch", (192, 128))]
+    usage = [("upscale", (32, 24)), ("retouch", (64, 48))]
+    assert calls == [("retouch", (96, 64))] + angle + usage
+    calls.clear()
+    assert redo(client, job_id, post="product_photo", angle="low_angle").status_code == 202
+    wait_done(client, job_id)
+    assert redo(client, job_id, post="usage_example", usage="회").status_code == 202
+    wait_done(client, job_id)
+    assert calls == angle + usage
+
+
+def test_usage_upscale_failure_is_local_and_retouch_failure_keeps_enlarged_photo(client, monkeypatch):
+    def upscale(photo):
+        if photo.getpixel((0, 0))[2] == 0:
+            raise RuntimeError("첫 장 확대 실패")
+        return Image.new("RGB", (64, 48))
+
+    def broken(photo):
+        raise RuntimeError("보정 실패")
+
+    monkeypatch.setattr(api, "make_usage_photo", fake_usage)
+    monkeypatch.setattr(api, "upscale_photo", upscale)
+    monkeypatch.setattr(api, "retouch_photo", broken)
+    job_id = post(client).json()["job_id"]
+    first, second = wait_done(client, job_id)["usage_example"]["usage_images"]
+    assert first["error"] and first["image_url"] is None
+    assert second["image_url"] and second["error"] is None
+    with Image.open(api.OUTPUT_DIR / job_id / "usage_example_1.png") as result:
+        assert result.size == (64, 48)
 
 
 def test_usage_photo_is_made_for_every_chosen_example(client, monkeypatch):
