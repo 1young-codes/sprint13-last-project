@@ -33,11 +33,11 @@ function Elapsed({ since }) {
 }
 
 export default function AdStudio() {
-  const studio = useAdStudio()
   const [portrait, setPortrait] = useState(false)
+  const studio = { ...useAdStudio(), openPortrait: () => setPortrait(true) }
   if (portrait) return <PortraitStudio close={() => setPortrait(false)} />
-  if (studio.view === 'list') return <AdList openPortrait={() => setPortrait(true)} studio={studio} />
-  if (studio.view === 'form') return <AdForm openPortrait={() => setPortrait(true)} studio={studio} />
+  if (studio.view === 'list') return <AdList openPortrait={studio.openPortrait} studio={studio} />
+  if (studio.view === 'form') return <AdForm openPortrait={studio.openPortrait} studio={studio} />
   const { ad } = studio
   if (ad?.status === 'awaiting' || (isCreating(ad?.status) && ['slogan', 'lettering'].includes(ad.phase))) {
     return <AdApproval key={ad.ad_id + ':' + ad.revision + ':' + ad.status} studio={studio}
@@ -80,6 +80,7 @@ function AdWork({ studio }) {
     <section className="page ad-studio">
       <div className="ad-head">
         <button type="button" className="link" onClick={showList}>← 광고 목록</button>
+        <button type="button" className="secondary" onClick={studio.openPortrait}>인물 포스터 만들기</button>
         <h2>{productName ? `${productName} 광고` : '광고'}</h2>
       </div>
       {USE_SAMPLE && <p className="hint">지금은 서버 없이 예시 광고를 보여줍니다.</p>}

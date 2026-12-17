@@ -24,3 +24,5 @@
   .portrait-preview{position:static}
   .portrait-form{padding:14px}
 }
+
+.portrait-reference {width:min(100%,300px);justify-self:center;border-radius:12px}

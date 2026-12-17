@@ -97,6 +97,8 @@ export default function PortraitStudio({close}) {
   const [features,setFeatures]=useState(promo)
   const [cta,setCta]=useState('Windows · Android')
   const [selfie,setSelfie]=useState(null),[reference,setReference]=useState(null)
+  const [pose,setPose]=useState('네이비 정장에 흰 셔츠를 입은 30대 한국인 남성. 카메라를 보고 미소 지으며 가슴 옆에 스마트폰을 세로로 들어 빈 화면을 정면으로 보여주는 상반신 사진.')
+  const [generated,setGenerated]=useState(null)
   const [refVersion,setRefVersion]=useState(0)
   const [cutout,setCutout]=useState(true)
   const [person,setPerson]=useState(null),[screen,setScreen]=useState(null)
@@ -128,6 +130,7 @@ export default function PortraitStudio({close}) {
       setFeatures(a.fields.usage_example)
       if(a.caption) setCaption(a.caption)
       if(a.headline) setHeadline(a.headline)
+      if(a.reference) setGenerated(API_URL+'/ads/'+id+'/reference/'+a.reference)
       if(a.background) setBg(await loadImage(API_URL+'/ads/'+id+'/background/'+a.background))
     })
   },[])
@@ -172,6 +175,15 @@ export default function PortraitStudio({close}) {
       const r=await advanceAd(ad.ad_id,{action,revision:ad.revision,...data})
       if(!r.ok) throw Error(r.message)
       await poll(ad.ad_id)
+    })
+  }
+  function makeReference(){
+    run('참조 사진 생성 중',async()=>{
+      const a=await start()
+      const r=await advanceAd(a.ad_id,{revision:a.revision,action:'reference',style:pose})
+      if(!r.ok) throw Error(r.message)
+      const next=await poll(a.ad_id)
+      if(next.reference===next.revision) setGenerated(API_URL+'/ads/'+a.ad_id+'/reference/'+next.reference)
     })
   }
   function background(){
@@ -241,14 +253,27 @@ export default function PortraitStudio({close}) {
             <label>앱 이름<input value={name} maxLength={30} disabled={!!busy} onChange={e=>{setName(e.target.value);setAd(null)}}/></label>
             <label>앱 설명<textarea rows={3} maxLength={200} disabled={!!busy} value={features} onChange={e=>{setFeatures(e.target.value);setAd(null)}}/></label>
             <h3>사진을 합성해 보세요</h3>
-            <p>셀카 한 장으로 시작하거나 포즈와 의상을 가져올 참조 사진을 추가하세요. 정면에 가까운 한 명의 사진이 좋아요. 사진은 게시 전까지 이 브라우저에서 처리합니다.</p>
-            <Photo label="내 사진" onImage={im=>resetPhoto(setSelfie,im)} onError={setError}/>
-            <Photo key={refVersion} label="정장·휴대폰 참조 사진 (선택)" onImage={im=>resetPhoto(setReference,im)} onError={setError}/>
+            <p>참조 사진을 생성하거나 직접 올려 주세요. 내 얼굴로 바꾸려면 정면 셀카도 추가하세요. 생성 요청에는 설명만 보내고 셀카는 브라우저에서 합성합니다.</p>
+            <Photo label="내 셀카 (선택)" onImage={im=>resetPhoto(setSelfie,im)} onError={setError}/>
+            <label>참조 사진으로 만들 인물과 자세<textarea rows={4} maxLength={200} value={pose} onChange={e=>setPose(e.target.value)}/></label>
+            <button className="secondary" disabled={disabled||!pose.trim()} onClick={makeReference}>
+              {generated?'참조 사진 다시 생성':'참조 사진 생성'}
+            </button>
+            {generated && <>
+              <img className="portrait-reference" src={generated} alt="생성한 참조 사진"/>
+              <button className="secondary" disabled={!!busy||reference?.source===generated} onClick={()=>run('참조 사진 적용 중',async()=>{
+                const image=await loadImage(generated)
+                image.source=generated
+                setRefVersion(v=>v+1)
+                resetPhoto(setReference,image)
+              })}>{reference?.source===generated?'참조 사진으로 선택됨':'이 사진을 참조로 선택'}</button>
+            </>}
+            <Photo key={refVersion} label="또는 참조 사진 직접 올리기" onImage={im=>resetPhoto(setReference,im)} onError={setError}/>
             {reference && <button className="link" onClick={()=>{resetPhoto(setReference,null);setRefVersion(v=>v+1)}}>참조 사진 빼기</button>}
             <label><input type="checkbox" checked={cutout} onChange={e=>setCutout(e.target.checked)}/> 인물 배경 제거</label>
-            <button className="primary" disabled={!selfie||!!busy} onClick={()=>run('기기에서 인물 처리 중',async()=>{
-              setPerson(await portrait(selfie,reference,cutout));setActive('person');setPoints([])
-            })}>{reference?'셀카 얼굴 합성':'인물 배치'}</button>
+            <button className="primary" disabled={(!selfie&&!reference)||!!busy} onClick={()=>run('기기에서 인물 처리 중',async()=>{
+              setPerson(await portrait(selfie||reference,selfie?reference:null,cutout));setActive('person');setPoints([])
+            })}>{selfie&&reference?'셀카 얼굴 합성':'인물 배치'}</button>
             {person && <>
               <Photo label="휴대폰에 표시할 앱 캡처" onImage={im=>{setScreen(im);setPoints([])}} onError={setError}/>
               {screen && <Phone person={person} points={points} setPoints={setPoints}/>}

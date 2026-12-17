@@ -1243,9 +1243,9 @@ if "--draft" in sys.argv:
     if state["phase"] != "poster":
         if state["phase"] == "slogan":
             result = {"slogans":["참도미 한 점","입안 가득"]}
-        elif state["phase"] == "background":
+        elif state["phase"] in ("background", "reference"):
             Image.new("RGB", (40, 50)).save(draft/f"scene_{state['revision']}.png")
-            result = {"background":state["revision"]}
+            result = {state["phase"]:state["revision"]}
         else:
             if state["style"] == "실패" and not state.get("revision_plan"):
                 sys.exit(1)
@@ -1612,6 +1612,12 @@ def test_portrait_background(client, ad_dir):
     assert scene["background"] == 2 and scene["slogans"] == draft["slogans"]
     assert client.get(url+"/background/2").headers["content-type"] == "image/png"
     assert client.get(url+"/background/1").status_code == 404
+    assert client.post(url+"/advance", json={"revision":2,"action":"reference","style":"정장"}).status_code == 202
+    person = wait_ad(client, key, ("awaiting",))
+    assert person["reference"] == 3 and person["background"] == 2
+    assert client.get(url+"/reference/3").status_code == 200
+    assert client.get(url+"/background/3").status_code == 404
+    assert client.get(url+"/background/2").status_code == 200
 
 
 def test_portrait_publish(client, monkeypatch):

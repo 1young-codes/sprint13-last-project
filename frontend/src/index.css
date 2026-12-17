@@ -1230,6 +1230,7 @@ input[aria-invalid='true'] {
 /* ---------- 광고 화면 (#74 광고 후수정) ---------- */
 .ad-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin-bottom: 8px;
@@ -1353,7 +1354,7 @@ input[aria-invalid='true'] {
   gap: 16px;
 }
 
-.ad-title .primary {
+.ad-title > button {
   flex-shrink: 0;
   margin-top: 8px;
 }
@@ -1492,7 +1493,7 @@ input[aria-invalid='true'] {
     gap: 0;
   }
 
-  .ad-title .primary {
+  .ad-title > button {
     width: 100%;
     margin: 0 0 12px;
   }

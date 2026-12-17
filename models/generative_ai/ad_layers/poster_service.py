@@ -159,10 +159,10 @@ def title_guide(text, font, variant):
 def prepare_step(draft, state, photo, fields, ai, rule):
     """승인 대기 중에는 생성 프로세스를 남기지 않는다."""
     phase, revision = state["phase"], state["revision"]
-    if phase == "background":
-        from .portrait import background
+    if phase in ("background", "reference"):
+        from .portrait import generate_image
 
-        result = background(ai, draft, state)
+        result = generate_image(ai, draft, state)
     elif phase == "slogan" and state.get("portrait"):
         from .portrait import copy_options
 

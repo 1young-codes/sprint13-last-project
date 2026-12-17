@@ -26,6 +26,7 @@ export default function AdApproval({ studio, elapsed }) {
     <section className="page ad-approval">
       <div className="ad-head">
         <button type="button" className="link" onClick={showList}>{ad.portrait ? '← 편집으로' : '← 광고 목록'}</button>
+        {studio.openPortrait && <button type="button" className="secondary" onClick={studio.openPortrait}>인물 포스터 만들기</button>}
         <h2>{ad.fields.product_name} 광고</h2>
       </div>
       <ol className="approval-steps" aria-label="광고 제작 순서">

@@ -384,10 +384,11 @@ def find_ad(ad_id):
 def draft_result(ad):
     rev = ad["revision"]
     result = json.loads((draft_dir(ad["ad_id"]) / f"{rev}.json").read_text(encoding="utf-8"))
-    if ad["phase"] == "background":
-        if result.get("background") != rev or not (draft_dir(ad["ad_id"]) / f"scene_{rev}.png").is_file():
-            raise ValueError("배경 결과 없음")
-        return dict(status="awaiting", background=rev)
+    if ad["phase"] in ("background", "reference"):
+        kind = ad["phase"]
+        if result.get(kind) != rev or not (draft_dir(ad["ad_id"]) / f"scene_{rev}.png").is_file():
+            raise ValueError("생성한 사진을 찾을 수 없어요.")
+        return {"status": "awaiting", kind: rev}
     if ad["phase"] == "slogan":
         return dict(status="awaiting", slogans=result["slogans"], headline=result["slogans"][0], proofs=[], caption=result.get("caption", ""))
     if result["headline"] != ad["headline"]:
@@ -471,7 +472,7 @@ def ad_create_process(ad_id: str) -> None:
             timer.cancel()
             with lock:
                 ad_process = None
-    if phase in ("slogan", "lettering", "background") and code == 0 and not ad["cancel"]:
+    if phase in ("slogan", "lettering", "background", "reference") and code == 0 and not ad["cancel"]:
         return
     if code == 0 and all((AD_DIR / ad_id / name).is_file() for name in ("layout.json", "ad.png")):
         return  # 다 만든 뒤 들어온 취소는 결과를 바꾸지 않는다
@@ -497,7 +498,7 @@ def run_ad_task(ad_id: str) -> None:
     try:
         ad["started"] = time.monotonic()
         ad_create_process(ad_id)
-        update = draft_result(ad) if ad.get("phase") in ("slogan", "lettering", "background") else {"status": "ready"}
+        update = draft_result(ad) if ad.get("phase") in ("slogan", "lettering", "background", "reference") else {"status": "ready"}
     except Cancelled:
         log.info("%s 광고 취소", ad_id)
         update = {"status": "cancelled", "message": AD_CANCELLED}
@@ -1258,7 +1259,7 @@ def create_app() -> FastAPI:
         with lock:
             ad = find_ad(ad_id)
             if ad is not None and ad["status"] != "ready":
-                draft = {key: ad[key] for key in ("phase", "revision", "slogans", "headline", "style", "proofs", "selected", "portrait", "background", "caption")
+                draft = {key: ad[key] for key in ("phase", "revision", "slogans", "headline", "style", "proofs", "selected", "portrait", "background", "reference", "caption")
                          if key in ad}
                 return {key: ad[key] for key in ("ad_id", "status", "stage", "message", "fields", "created")} | draft | {
                     "queue_position": waiting.index(ad_id) + running if ad["status"] == "queued" else None,
@@ -1325,9 +1326,9 @@ def create_app() -> FastAPI:
                 if not headline or len(headline) > MAX_HEADLINE_LENGTH or len(style) > MAX_REQUEST:
                     bad(f"슬로건은 1~{MAX_HEADLINE_LENGTH}자, 요청은 {MAX_REQUEST}자 이내로 적어 주세요.")
                 ad.update(headline=headline, style=style.strip())
-            elif action == "background" and ad.get("portrait"):
+            elif action in ("background", "reference") and ad.get("portrait"):
                 if not style.strip() or len(style) > MAX_REQUEST:
-                    bad("배경 설명은 1~200자로 적어 주세요.")
+                    bad("이미지 설명은 1~200자로 적어 주세요.")
                 ad["scene"] = style.strip()
             elif action == "poster" and not ad.get("portrait"):
                 if selected not in ad["proofs"]:
@@ -1344,11 +1345,13 @@ def create_app() -> FastAPI:
         return {"ad_id": ad_id}
 
     @app.get("/ads/{ad_id}/background/{revision}")
-    def portrait_background(ad_id: str, revision: int):
+    @app.get("/ads/{ad_id}/reference/{revision}")
+    def portrait_image(request: Request, ad_id: str, revision: int):
+        kind = request.url.path.split("/")[-2]
         with lock:
             ad = find_ad(ad_id)
-            if not ad or not ad.get("portrait") or ad.get("background") != revision:
-                raise HTTPException(status_code=404, detail="완성된 배경이 없습니다.")
+            if not ad or not ad.get("portrait") or ad.get(kind) != revision:
+                raise HTTPException(status_code=404, detail="완성된 이미지가 없습니다.")
             return FileResponse(draft_dir(ad_id) / f"scene_{revision}.png", media_type="image/png")
 
     @app.get("/ads/{ad_id}/proofs/{number}")

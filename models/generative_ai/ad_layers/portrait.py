@@ -18,21 +18,32 @@ Do not invent prices, links, numbers or testimonials.""",
     return {"slogans": slogans[:5], "caption": required_text(answer, "caption", "게시글")[:2000]}
 
 
-def background(ai, draft, state):
+def generate_image(ai, draft, state):
     import torch
     from ..fast_image_generation.moss_image_model import MossImageModel, encode_prompts
 
-    scene = ask_stage(ai, "portrait_scene", """Describe an empty vertical 4:5 background for an app ad.
-Return JSON with prompt in English, under 90 words. Honor the requested light and colors.
-Leave negative space where the person and headline will go. No lettering, people, devices or logos.""",
-                      {"brief": state["scene"], "app": state["fields"]["product_name"]})
-    prompt = required_text(scene, "prompt", "배경") + ". Empty setting, no people, no letters or logos."
-    negative = "portrait, face, people, hands, text, captions, watermark, letters, smartphone"
+    kind = state["phase"]
+    if kind == "reference":
+        scene = ask_stage(ai, "portrait_reference", """Translate the requested presenter into an English studio
+photography prompt under 90 words. Return JSON with prompt only. Exactly one adult, waist up,
+facing the camera, both shoulders in frame, looking straight ahead, unobstructed face, natural smile.
+They hold one smartphone upright beside the chest with the entire blank display facing the viewer,
+fingers behind the screen. Plain neutral backdrop, soft light. Respect requested outfit and styling.""",
+                          {"brief": state["scene"]})
+        prompt = required_text(scene, "prompt", "참조 사진") + ". Photorealistic, sharp face, front-facing phone display."
+        negative = "multiple people, cropped head, profile, extra fingers, distorted hands, phone back, text, logos"
+    else:
+        scene = ask_stage(ai, "portrait_scene", """Describe an empty vertical 4:5 background for an app ad.
+    Return JSON with prompt in English, under 90 words. Honor the requested light and colors.
+    Leave negative space where the person and headline will go. No lettering, people, devices or logos.""",
+                          {"brief": state["scene"], "app": state["fields"]["product_name"]})
+        prompt = required_text(scene, "prompt", "배경") + ". Empty setting, no people, no letters or logos."
+        negative = "portrait, face, people, hands, text, captions, watermark, letters, smartphone"
     ai.index = ai.count = 1
-    ai.report("scene", step="portrait_background")
+    ai.report("scene", step="portrait_" + kind)
     files = encode_prompts([prompt, negative], draft / "embeddings")
     model = MossImageModel()
     image = model.generate(*(torch.load(files[s], map_location="cpu", weights_only=True)
-                             for s in (prompt, negative)), 896, 1120, 20261217 + state["revision"], 30, 3.)
+                             for s in (prompt, negative)), 896, 1120, int(state["ad_id"][-6:], 16) + state["revision"], 30, 3.)
     image.save(draft / f"scene_{state['revision']}.png")
-    return {"background": state["revision"]}
+    return {kind: state["revision"]}
