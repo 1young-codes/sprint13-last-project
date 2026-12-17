@@ -44,3 +44,8 @@
 .portrait-progress progress {grid-column:1/-1;width:100%;height:14px;accent-color:var(--accent)}
 .portrait-progress b {text-align:right;color:var(--accent)}
 .portrait-progress span {color:var(--muted)}
+
+.portraits .approval-proof img {background:#536079; border-radius:8px}
+.portrait-form summary {cursor:pointer;font-weight:600}
+.portrait-form details canvas {max-width:420px;margin:auto}
+.portrait-preview canvas {overscroll-behavior:contain}

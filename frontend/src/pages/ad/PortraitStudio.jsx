@@ -2,13 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatElapsed } from '../../postForm.js'
 import { API_URL } from '../../api/postApi.js'
 import { advanceAd, getAd, proofUrl, cancelAd } from '../../api/adApi.js'
-import { H, W, initial, loadImage, render, withPhone } from './portraitCanvas.js'
-import { portrait } from './portraitFace.js'
+import { loadStore } from '../../api/storeApi.js'
+import { H, W, initial, loadImage, render, renderScene, canvas, phoneOverlay, detectPhone, validPhone, phoneDefault } from './portraitCanvas.js'
+import { portrait, finishPoster } from './portraitFace.js'
 import AdApproval from './AdApproval.jsx'
 import './PortraitStudio.css'
 
 const names = {person:'인물', title:'제목', logo:'로고'}
-const tabs = ['인물', '배경', '글자', '로고', '게시']
+const tabs = ['인물', '배경', '글자', '로고', '완성', '게시']
 const promo = '해외 강연과 강의 영상에 한국어 자막을 붙이는 Windows 및 Android 앱. 기기에서 음성을 받아쓰고 글만 Gemini에 전달합니다.'
 const scene = '네이비와 코발트블루 조명, 뒤쪽에 흐릿한 스튜디오 창문, 앱 출시 광고 사진용 배경'
 const form = fields => {
@@ -73,12 +74,17 @@ function Phone({person,points,setPoints}) {
   const ref=useRef()
   useEffect(()=>{
     const ctx=ref.current.getContext('2d')
+    ctx.clearRect(0,0,person.width,person.height)
     ctx.drawImage(person,0,0)
+    ctx.strokeStyle='#12edaf';ctx.lineWidth=3;ctx.beginPath()
+    points.forEach(({x,y})=>ctx.lineTo(x,y))
+    if(points.length===4) ctx.closePath()
+    ctx.stroke()
     ctx.fillStyle='#12edaf'
     points.forEach(({x,y})=>{ctx.beginPath();ctx.arc(x,y,person.width/80,0,7);ctx.fill()})
   },[person,points])
   return <div>
-    <p>사진에서 휴대폰 화면의 왼쪽 위부터 시계 방향으로 네 모서리를 눌러 주세요. ({points.length}/4)</p>
+    <p>{validPhone(points)?'표시된 네 모서리가 화면에 맞는지 확인하세요.':points.length===4?'모서리 순서를 확인하고 다시 지정하세요.':'휴대폰 화면의 왼쪽 위부터 시계 방향으로 네 모서리를 눌러 주세요.'} ({points.length}/4)</p>
     <canvas ref={ref} width={person.width} height={person.height} onClick={e=>{
       const r=e.currentTarget.getBoundingClientRect()
       if(points.length<4) setPoints([...points,{x:(e.clientX-r.left)*person.width/r.width,y:(e.clientY-r.top)*person.height/r.height}])
@@ -139,7 +145,11 @@ export default function PortraitStudio({close}) {
   const [cutout,setCutout]=useState(true)
   const [person,setPerson]=useState(null),[screen,setScreen]=useState(null)
   const [points,setPoints]=useState([])
-  const combined=useMemo(()=>withPhone(person,screen,points),[person,screen,points])
+  const [phone,setPhone]=useState(phoneDefault)
+  const [placement,setPlacement]=useState('auto')
+  const [light,setLight]=useState(true)
+  const savedLogo=useMemo(()=>step===3?loadStore().logoPath:null,[step])
+  const [final,setFinal]=useState(null)
   const [layers,setLayers]=useState(initial),[active,setActive]=useState('person')
   const [shadow,setShadow]=useState(28)
   const [color,setColor]=useState('#2753a0'),[bg,setBg]=useState(null),[prompt,setPrompt]=useState(scene)
@@ -149,11 +159,31 @@ export default function PortraitStudio({close}) {
   const [ad,setAd]=useState(null),[busy,setBusy]=useState(''),[error,setError]=useState('')
   const [approval,setApproval]=useState(false)
   const canvasRef=useRef(),drag=useRef(),running=useRef(false)
-  const layer=layers[active]
-  const update=values=>setLayers(old=>({...old,[active]:{...old[active],...values}}))
+  const inPhone=placement==='phone'||(placement==='auto'&&validPhone(points))
+  const editingPhone=inPhone&&active==='logo'
+  const layer=editingPhone?phone:layers[active]
+  const update=values=>editingPhone?setPhone(old=>({...old,...values})):setLayers(old=>({...old,[active]:{...old[active],...values}}))
+  const display=useMemo(()=>phoneOverlay(person,screen,points,inPhone?logo:null,phone,light),
+    [person,screen,points,inPhone,logo,phone,light])
+  const design=useMemo(()=>({layers,person,display,logo:inPhone?null:logo,title,bg,name,cta,headline,color,shadow}),
+    [layers,person,display,inPhone,logo,title,bg,name,cta,headline,color,shadow])
+  const complete=final?.design===design
+  const missingPhone=(screen||(inPhone&&logo))&&!validPhone(points)
+  const finishing=busy==='최종 포스터 만드는 중'
+  const editing=step<4
   useEffect(()=>{
-    render(canvasRef.current,{layers,person:combined,logo,title,bg,name,cta,headline,color,shadow})
-  },[layers,combined,logo,title,bg,name,cta,headline,color,shadow])
+    render(canvasRef.current,design,!editing&&complete?final.image:null)
+  },[design,complete,final,editing])
+
+  function finish(ai){
+    run(ai?'최종 포스터 만드는 중':'포스터 조판 중',async()=>{
+      setEdit(null)
+      const scene=canvas(W,H)
+      renderScene(scene,design)
+      const image=ai?await finishPoster(scene,setEdit):scene
+      setFinal({design,image,ai})
+    })
+  }
 
   useEffect(()=>{
     const id=new URLSearchParams(window.location.search).get('draft')
@@ -248,10 +278,13 @@ export default function PortraitStudio({close}) {
     if(!d) return
     const dx=(e.clientX-d.x)*W/e.currentTarget.clientWidth, dy=(e.clientY-d.y)*H/e.currentTarget.clientHeight
     const clamp=(v,max)=>Math.min(max,Math.max(-max,v))
-    if(d.turn) update({yaw:clamp(d.layer.yaw+dx/5,42),pitch:clamp(d.layer.pitch-dy/5,38)})
+    if(editingPhone) update({x:Math.max(0,Math.min(100,d.layer.x+dx/4)),y:Math.max(0,Math.min(100,d.layer.y+dy/6))})
+    else if(d.turn) update({yaw:clamp(d.layer.yaw+dx/5,42),pitch:clamp(d.layer.pitch-dy/5,38)})
     else update({x:Math.max(0,Math.min(W,d.layer.x+dx)),y:Math.max(0,Math.min(H,d.layer.y+dy))})
   }
   function tab(i){
+    if(i===5&&!complete) i=4
+    if(i===3&&placement==='auto'&&validPhone(points)) setPlacement('phone')
     setStep(i);setApproval(false);setError('')
     if(i===0||i===2||i===3) setActive(['person','','title','logo'][i])
   }
@@ -269,28 +302,30 @@ export default function PortraitStudio({close}) {
     <div className="portrait-work">
       <div className="portrait-preview">
         <canvas ref={canvasRef} width={W} height={H} aria-label="인물 광고 미리보기"
-          onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);drag.current={x:e.clientX,y:e.clientY,layer,turn:active==='person'&&e.shiftKey}}}
+          onPointerDown={e=>{if(!editing)return;e.currentTarget.setPointerCapture(e.pointerId);drag.current={x:e.clientX,y:e.clientY,layer,turn:active==='person'&&e.shiftKey}}}
           onPointerMove={move} onLostPointerCapture={()=>{drag.current=null}}
-          onWheel={e=>update({w:Math.max(60,Math.min(1950,layer.w-e.deltaY*.7))})}/>
+          onWheel={e=>editing&&update({w:editingPhone?Math.max(10,Math.min(100,layer.w-e.deltaY*.1)):Math.max(60,Math.min(1950,layer.w-e.deltaY*.7))})}/>
+        {editing && <>
         <div className="portrait-buttons">{Object.entries(names).map(([key,text])=>
           <button key={key} aria-pressed={active===key} onClick={()=>setActive(key)}>{text}</button>)}
-          <button onClick={()=>update(initial[active])}>위치 초기화</button></div>
+          <button onClick={()=>update(editingPhone?phoneDefault:initial[active])}>위치 초기화</button></div>
         <p>선택한 요소를 드래그해 이동하세요. 휠로 확대하고 Shift를 누른 채 인물을 끌면 기울어집니다.</p>
-        {[[ 'w','너비',60,1950],['rotation','회전',-180,180],...(active==='person'?
+        {[editingPhone?['w','화면 내 너비',10,100]:['w','너비',60,1950],['rotation','회전',-180,180],...(active==='person'?
           [['yaw','좌우 기울기',-42,42],['pitch','상하 기울기',-38,38]]:[])].map(([k,t,min,max])=>
           <label className="portrait-range" key={k}>{t}<input type="range" min={min} max={max} value={layer[k]}
-            onChange={e=>update({[k]:Number(e.target.value)})}/><span>{Math.round(layer[k])}{k==='w'?'px':'°'}</span></label>)}
+            onChange={e=>update({[k]:Number(e.target.value)})}/><span>{Math.round(layer[k])}{k==='w'?(editingPhone?'%':'px'):'°'}</span></label>)}
+        </>}
       </div>
       <div>
-        <div className="portrait-buttons">{tabs.map((t,i)=><button key={t} aria-pressed={i===step} onClick={()=>tab(i)}>{t}</button>)}</div>
+        <div className="portrait-buttons">{tabs.map((t,i)=><button key={t} disabled={finishing} aria-pressed={i===step} onClick={()=>tab(i)}>{t}</button>)}</div>
         <div className="card portrait-form">
           {makingImage && <ImageProgress ad={ad} busy={busy}/>}
-          {busy==='머리 전체 합성 중' && <div className="portrait-progress" role="status">
+          {(finishing||busy==='머리 전체 합성 중') && <div className="portrait-progress" role="status">
             <strong>{busy}</strong><span>{edit?.total ? edit.step+' / '+edit.total+'단계' : ''}</span>
             <progress aria-label={busy} max={edit?.total||1} value={edit?.step}/>
             <span>{!edit?'사진 확인 중':edit.ahead!=null?'앞에 대기 중인 작업 '+edit.ahead+'건':edit.step===edit.total?'사진 정리 중':'Qwen으로 합성 중'}</span>
           </div>}
-          {busy && busy!=='머리 전체 합성 중' && !makingImage && <p role="status">{busy}… {ad?.status==='queued'?'대기 중':ad?.status==='running'&&ad.progress?.candidate>0?ad.progress.candidate+' / '+ad.progress.total:''}</p>}
+          {busy && !finishing && busy!=='머리 전체 합성 중' && !makingImage && <p role="status">{busy}… {ad?.status==='queued'?'대기 중':ad?.status==='running'&&ad.progress?.candidate>0?ad.progress.candidate+' / '+ad.progress.total:''}</p>}
           {error && <p role="alert">{error}</p>}
           {step===0 && <>
             <h3>어떤 앱을 홍보할까요?</h3>
@@ -320,11 +355,14 @@ export default function PortraitStudio({close}) {
             {selfie && reference && <p>합성을 누르면 셀카의 머리 부분과 참조 사진을 프로젝트 서버로 보냅니다. Qwen이 얼굴과 머리카락을 함께 다시 그립니다. GPT에는 사진을 보내지 않습니다.</p>}
             <button className="primary" disabled={(!selfie&&!reference)||!!busy} onClick={()=>run(selfie&&reference?'머리 전체 합성 중':'기기에서 인물 처리 중',async()=>{
               setEdit(null)
-              setPerson(await portrait(selfie||reference,selfie?reference:null,cutout,setEdit))
-              setActive('person');setPoints([])
+              const result=await portrait(selfie||reference,selfie?reference:null,cutout,setEdit)
+              setPerson(result)
+              setPoints(detectPhone(result.getContext('2d').getImageData(0,0,result.width,result.height)))
+              setActive('person')
             })}>{selfie&&reference?'서버에서 머리 전체 합성':'인물 배치'}</button>
             {person && <>
-              <Photo label="휴대폰에 표시할 앱 캡처" onImage={im=>{setScreen(im);setPoints([])}} onError={setError}/>
+              <Photo label="휴대폰에 표시할 앱 캡처" onImage={setScreen} onError={setError}/>
+              {screen && <button className="link" onClick={()=>setScreen(null)}>앱 캡처 빼기</button>}
               {screen && <Phone person={person} points={points} setPoints={setPoints}/>}
             </>}
           </>}
@@ -352,6 +390,22 @@ export default function PortraitStudio({close}) {
           </>}
           {step===3 && <>
             <h3>브랜드 로고</h3>
+            {savedLogo && <button className="secondary" onClick={()=>run('로고 적용 중',async()=>{
+              setLogo(await loadImage(API_URL+savedLogo))
+            })}>가게 설정에서 고른 로고 사용</button>}
+            {person && <>
+              <div className="portrait-buttons">
+                <button aria-pressed={inPhone} onClick={()=>setPlacement('phone')}>휴대폰에 합성</button>
+                <button aria-pressed={!inPhone} onClick={()=>setPlacement('poster')}>포스터에 배치</button>
+              </div>
+              {inPhone && <>
+                <p>로고가 화면의 각도와 인물의 움직임을 따라갑니다. 미리보기에서 끌어 위치를 조절하세요.</p>
+                {!screen && <label><input type="checkbox" checked={light} onChange={e=>setLight(e.target.checked)}/> 밝은 휴대폰 화면</label>}
+                <details open={!validPhone(points)}><summary>휴대폰 화면 위치 확인 및 수정</summary>
+                  <Phone person={person} points={points} setPoints={setPoints}/>
+                </details>
+              </>}
+            </>}
             <Photo label="내 로고 또는 앱 아이콘" onImage={setLogo} onError={setError}/>
             <button className="secondary" disabled={disabled} onClick={makeLogos}>앱 설명으로 로고 4개 만들기</button>
             <div className="portrait-logos">{logos.map(item=><button key={item.image_url} onClick={()=>run('로고 적용 중',async()=>{
@@ -359,8 +413,21 @@ export default function PortraitStudio({close}) {
             })}><img src={API_URL+item.image_url} alt={item.model+' 로고'}/></button>)}</div>
             {logo && <button className="link" onClick={()=>setLogo(null)}>로고 빼기</button>}
           </>}
-          {step===4 && <Publish canvasRef={canvasRef} caption={caption} setCaption={setCaption} enabled={!!person&&!busy}/>}
-          {step<4 && <button className="secondary" onClick={()=>tab(step+1)}>다음 · {tabs[step+1]}</button>}
+          {step===4 && <>
+            <h3>최종 포스터 만들기</h3>
+            <p>현재 구도와 글자, 로고를 유지합니다. AI 조명을 선택하면 인물과 배경이 합쳐진 사진을 프로젝트 서버로 보내 빛과 그림자를 맞춥니다.</p>
+            {missingPhone && <button className="secondary" onClick={()=>tab(inPhone?3:0)}>휴대폰 모서리 지정하기</button>}
+            {!person && <p>인물 탭에서 사진을 먼저 배치해 주세요.</p>}
+            <button className="primary" disabled={!person||!!missingPhone||!!busy} onClick={()=>finish(true)}>AI 조명으로 포스터 만들기</button>
+            <button className="secondary" disabled={!person||!!missingPhone||!!busy} onClick={()=>finish(false)}>현재 배치 그대로 완성</button>
+            {complete && !busy && <>
+              <p role="status">{final.ai?'AI 조명을 적용한':'현재 배치로 만든'} 포스터가 완성됐어요.</p>
+              <button className="primary" onClick={()=>tab(5)}>저장 및 게시로 이동</button>
+            </>}
+            <button className="link" disabled={!!busy} onClick={()=>tab(3)}>배치 다시 편집</button>
+          </>}
+          {step===5 && complete && <Publish canvasRef={canvasRef} caption={caption} setCaption={setCaption} enabled={!!person&&!busy}/>}
+          {step<4 && <button className="secondary" onClick={()=>tab(step+1)}>{step===3?'최종 포스터 만들기':'다음 · '+tabs[step+1]}</button>}
         </div>
       </div>
     </div>

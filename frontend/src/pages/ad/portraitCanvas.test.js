@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { project, initial, withPhone } from './portraitCanvas.js'
+import { project, initial, phoneOverlay, detectPhone, validPhone } from './portraitCanvas.js'
 
 test('인물의 중심은 기울이거나 회전해도 고정된다', () => {
   const image = {width:400, height:600}
@@ -8,5 +8,17 @@ test('인물의 중심은 기울이거나 회전해도 고정된다', () => {
   assert.deepEqual(project({x:200,y:300}, layer, image), {x:layer.x,y:layer.y})
   assert.deepEqual(project({x:400,y:300}, {...layer,yaw:0,pitch:0}, image),
     {x:layer.x, y:layer.y+layer.w/2})
-  assert.equal(withPhone(image, image, [{x:0,y:0}]), image)
+  assert.equal(phoneOverlay(image, image, [{x:0,y:0}]), null)
+})
+
+test('어두운 세로 화면을 찾고 투명 배경과 잘못된 모서리는 제외한다', () => {
+  const data = new Uint8ClampedArray(200*240*4)
+  const image = {data, width:200, height:240}
+  assert.deepEqual(detectPhone(image), [])
+  for (let x=40;x<80;x++) for(let y=110;y<200;y++) data[(y*200+x)*4+3]=255
+  const corners = detectPhone(image)
+  assert.deepEqual(corners,[{x:41,y:111},{x:78,y:111},{x:78,y:198},{x:41,y:198}])
+  assert.equal(validPhone(corners),true)
+  assert.equal(validPhone(corners.reverse()),false)
+  assert.equal(validPhone(corners.slice(1)),false)
 })

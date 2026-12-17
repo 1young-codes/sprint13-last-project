@@ -290,7 +290,7 @@ class QwenImageModel:
     @torch.inference_mode()
     def edit(self, image: Image.Image, prompt: str, seed: int, steps: int, *,
              size: tuple[int, int] | None = None, negative_prompt: str | None = None,
-             true_cfg_scale: float = 1.0, preserve_alpha: bool = False) -> Image.Image:
+             true_cfg_scale: float = 1.0, preserve_alpha: bool = False, on_step=None) -> Image.Image:
         """이미지 한 장을 프롬프트대로 편집합니다. 크기를 생략하면 입력 비율을 따릅니다.
         입력은 RGB로 변환해 넣습니다. 이 모델의 VAE는 투명도까지 4채널로 그리지만, 사진에는 투명도가 없으므로
         기본값은 RGB만 돌려줍니다(투명한 채로 크기를 바꾸면 색이 깨집니다).
@@ -300,6 +300,11 @@ class QwenImageModel:
         if negative_prompt and true_cfg_scale <= 1:
             raise ValueError("negative_prompt를 적용하려면 true_cfg_scale > 1이어야 합니다")
         guidance = {"negative_prompt": negative_prompt} if negative_prompt else {}
+        if on_step:
+            def report(pipe, index, timestep, values):
+                on_step(index + 1, steps)
+                return values
+            guidance["callback_on_step_end"] = report
         image = image.convert("RGB").resize(aligned_size(*image.size), Image.Resampling.LANCZOS)
         width, height = aligned_size(*size) if size else image.size
         result = self.run_steps(lambda: self.pipe(

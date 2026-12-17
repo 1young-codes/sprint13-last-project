@@ -18,6 +18,27 @@ the clothing, shoulders, pose, hands, smartphone screen, background, framing and
 of <image2>. One seamless realistic photograph, one person, no inset or split screen."""
 
 
+FINISH_PROMPT = """Retouch this exact composition as a premium app launch campaign photograph.
+Unify the studio lighting on the person and background. Add subtle edge light, depth and realistic
+contact shadows. Keep the exact crop, silhouette, hairstyle, identity, expression, clothes, hands,
+phone screen, positions, perspective and background design. Do not add objects, lettering or logos."""
+
+
+def finish_scene(model, scene, progress):
+    import numpy as np
+    from PIL import ImageFilter
+
+    source = scene.resize((768, 960), Image.Resampling.LANCZOS)
+    polished = model.edit(source, FINISH_PROMPT, secrets.randbits(32), 25, on_step=progress)
+    # 생성 모델이 얼굴이나 손을 다시 그려도 원래 형상을 유지하도록 저주파 조명 변화만 옮긴다.
+    def light(image):
+        return np.asarray(image.filter(ImageFilter.GaussianBlur(17)), dtype=np.float32)
+    delta = np.clip(light(polished) - light(source), -36, 36)
+    field = Image.fromarray((delta + 128).astype("uint8")).resize(scene.size, Image.Resampling.BILINEAR)
+    rgb = np.asarray(scene, dtype=np.float32) + (np.asarray(field, dtype=np.float32) - 128) * .65
+    return Image.fromarray(rgb.clip(0, 255).astype("uint8"))
+
+
 class HeadEdit:
     def __init__(self, selfie, reference):
         self.selfie = selfie
@@ -50,19 +71,22 @@ class HeadEdit:
                 return
             progress(0, 25)
             model.use_lora(None, 0)  # 각도 변경용 가중치가 남지 않도록 한다.
-            # 작은 사진은 Qwen 시각 인코더가 따로 확대해 VAE와 토큰 수가 달라진다.
-            self.selfie = ImageOps.contain(self.selfie, (640, 640), Image.Resampling.LANCZOS)
-            if min(self.reference.size) < 256:
-                self.reference = ImageOps.contain(self.reference, (768, 768), Image.Resampling.LANCZOS)
-            image = model.edit_with_reference(self.selfie, self.reference, PROMPT,
-                                              secrets.randbits(32), 25, on_step=progress)
+            if self.selfie is None:
+                image = finish_scene(model, self.reference, progress)
+            else:
+                # 작은 사진은 Qwen 시각 인코더가 따로 확대해 VAE와 토큰 수가 달라진다.
+                self.selfie = ImageOps.contain(self.selfie, (640, 640), Image.Resampling.LANCZOS)
+                if min(self.reference.size) < 256:
+                    self.reference = ImageOps.contain(self.reference, (768, 768), Image.Resampling.LANCZOS)
+                image = model.edit_with_reference(self.selfie, self.reference, PROMPT,
+                                                  secrets.randbits(32), 25, on_step=progress)
             buf = io.BytesIO()
             image.resize(self.reference.size, Image.Resampling.LANCZOS).save(buf, "PNG")
             self.events.put({"image": base64.b64encode(buf.getvalue()).decode("ascii")})
         except InterruptedError:
             return
         except Exception:
-            logging.getLogger(__name__).exception("인물 머리 합성 실패")
-            self.events.put({"error": "머리 전체를 합성하지 못했어요. 잠시 후 다시 시도해 주세요."})
+            logging.getLogger(__name__).exception("포스터 사진 처리 실패")
+            self.events.put({"error": "사진을 합성하지 못했어요. 잠시 후 다시 시도해 주세요."})
         finally:
             self.selfie = self.reference = None

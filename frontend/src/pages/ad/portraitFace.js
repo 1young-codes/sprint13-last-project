@@ -42,7 +42,19 @@ async function replaceHead(selfie,reference,face,onProgress) {
     if(!blob) throw Error('사진을 준비하지 못했어요.')
     body.append(name,blob,name+'.jpg')
   }
-  const res=await fetch(API_URL+'/portrait/head',{method:'POST',body})
+  return streamImage('/portrait/head',body,onProgress)
+}
+
+export async function finishPoster(scene,onProgress){
+  const body=new FormData()
+  const blob=await new Promise(resolve=>scene.toBlob(resolve,'image/png'))
+  if(!blob||!API_URL) throw Error('서버 연결과 포스터를 확인해 주세요.')
+  body.append('scene',blob,'poster.png')
+  return streamImage('/portrait/finish',body,onProgress)
+}
+
+async function streamImage(path,body,onProgress) {
+  const res=await fetch(API_URL+path,{method:'POST',body})
   if(!res.ok) throw Error((await res.json()).detail||'합성을 시작하지 못했어요.')
   const reader=res.body.pipeThrough(new TextDecoderStream()).getReader()
   let pending=''

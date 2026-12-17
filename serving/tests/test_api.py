@@ -1668,3 +1668,18 @@ def test_portrait_head(client, monkeypatch):
     assert Image.open(io.BytesIO(base64.b64decode(events[-1]["image"]))).size == (400, 500)
     files["selfie"] = ("bad.jpg", b"bad")
     assert client.post("/portrait/head", files=files).status_code == 422
+
+
+def test_finish_portrait_preserves_layout(client, monkeypatch):
+    import base64
+    class Editor:
+        def use_lora(self, file, strength):
+            assert file is None
+        def edit(self, scene, prompt, seed, steps, on_step):
+            on_step(steps, steps)
+            return Image.new("RGB", scene.size, "black")
+    monkeypatch.setattr(api.make_angle, "editor", Editor(), raising=False)
+    assert client.post("/portrait/finish", files={"scene":("a.png",png())}).status_code == 422
+    r = client.post("/portrait/finish", files={"scene":("a.png",png(400,500))})
+    result = Image.open(io.BytesIO(base64.b64decode(json.loads(r.text.splitlines()[-1])["image"])))
+    assert result.size == (400,500) and result.getpixel((10,10))[0] > 170

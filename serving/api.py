@@ -1205,11 +1205,20 @@ def create_app() -> FastAPI:
     from portrait_publish import router as portrait_router
     app.include_router(portrait_router)
 
+    @app.post("/portrait/finish")
+    def finish_portrait(scene: UploadFile = File(...)):
+        image = read_photo(scene)
+        if abs(image.width / image.height - .8) > .005:
+            bad("4:5 인물 포스터를 확인해 주세요.")
+        return stream_edit(HeadEdit(None, image))
+
     @app.post("/portrait/head")
     def replace_head(selfie: UploadFile = File(...), reference: UploadFile = File(...)):
+        return stream_edit(HeadEdit(read_photo(selfie), read_photo(reference)))
+
+    def stream_edit(edit):
         if ad_command is None and not hasattr(make_angle, "editor"):
             raise HTTPException(503, "인물 합성 모델이 준비되지 않았어요.")
-        edit = HeadEdit(read_photo(selfie), read_photo(reference))
         job_id = new_id()
         with lock:
             if len(waiting) >= 8:

@@ -148,6 +148,40 @@ def fit_title(master, size, angle=0):
     return ImageOps.contain(glyphs, size, Image.Resampling.LANCZOS)
 
 
+def isolate_title(raw):
+    pixels = np.asarray(raw, dtype=np.float32)
+    from scipy.ndimage import find_objects, label, maximum_filter
+
+    raw_alpha = np.clip((248 - pixels.min(axis=2)) / 40, 0, 1)
+    # 흰 배경의 한 줄짜리 테두리와 점 잡음은 글자의 잘림으로 판정하지 않는다.
+    labels, count = label(raw_alpha > .5)
+    keep = np.zeros(count + 1, dtype=bool)
+    areas = np.bincount(labels.ravel())
+    for i, (rows, cols) in enumerate(find_objects(labels), 1):
+        if areas[i] < raw.width * raw.height * .00004 or min(rows.stop - rows.start, cols.stop - cols.start) < 3:
+            continue
+        if min(rows.start, cols.start, raw.height - rows.stop, raw.width - cols.stop) < 2:
+            raise ValueError("레터링의 가장자리가 잘렸습니다.")
+        keep[i] = True
+    if not keep.any():
+        raise ValueError("빈 레터링입니다.")
+    alpha = raw_alpha * maximum_filter(keep[labels], size=5)
+    # 테두리 안쪽의 흰 획과 반사광을 보존한다. 배경과 같은 밝기의 글자 구멍은 열어 둔다.
+    gaps, _ = label(alpha < .5)
+    small = np.bincount(gaps.ravel()) < raw.width * raw.height * .00045
+    border = np.unique(np.concatenate((gaps[0], gaps[-1], gaps[:, 0], gaps[:, -1])))
+    counts = np.bincount(gaps.ravel())
+    brightness = np.bincount(gaps.ravel(), weights=pixels.mean(axis=2).ravel()) / np.maximum(counts, 1)
+    paper = np.median(pixels[[0, -1]].mean(axis=2))
+    fill = small | (brightness < paper - 3)
+    fill[border] = False
+    fill[0] = False
+    alpha[fill[gaps]] = 1
+    rgb = 255 - (255 - pixels) / np.maximum(.01, alpha[..., None])
+    rgba = Image.fromarray(np.dstack([rgb, alpha * 255]).clip(0, 255).astype("uint8"))
+    return rgba.crop(rgba.getbbox())
+
+
 def letter(model, tile, text, material, seed, *, inset=48, ai=None, request="", folder=None, info=None, master=None, edit=None):
     """생성한 글자 가장자리의 백색 매트를 제거한다. 원래 글자 상자 안에서 종횡비를 유지한다."""
     size = (1024, 512) if tile.width > 1.6 * tile.height else (896, 896)
@@ -178,31 +212,7 @@ def letter(model, tile, text, material, seed, *, inset=48, ai=None, request="", 
         info["raw"] = f"proof_{key}.png"
         raw.save(folder / info["raw"])
         raw, info["check"] = inspect_title(ai, raw, text, request, master)
-    pixels = np.asarray(raw, dtype=np.float32)
-    from scipy.ndimage import find_objects, label, maximum_filter
-
-    raw_alpha = np.clip((248 - pixels.min(axis=2)) / 40, 0, 1)
-    # 흰 배경의 한 줄짜리 테두리와 점 잡음은 글자의 잘림으로 판정하지 않는다.
-    labels, count = label(raw_alpha > .5)
-    keep = np.zeros(count + 1, dtype=bool)
-    areas = np.bincount(labels.ravel())
-    for i, (rows, cols) in enumerate(find_objects(labels), 1):
-        if areas[i] < raw.width * raw.height * .00004 or min(rows.stop - rows.start, cols.stop - cols.start) < 3:
-            continue
-        if min(rows.start, cols.start, raw.height - rows.stop, raw.width - cols.stop) < 2:
-            raise ValueError("레터링의 가장자리가 잘렸습니다.")
-        keep[i] = True
-    if not keep.any():
-        raise ValueError("빈 레터링입니다.")
-    alpha = raw_alpha * maximum_filter(keep[labels], size=5)
-    # 획 안의 작은 반사광은 투명한 구멍이 되지 않게 보존한다.
-    gaps, _ = label(alpha < .5)
-    small = np.bincount(gaps.ravel()) < raw.width * raw.height * .00045
-    small[0] = False
-    alpha[small[gaps]] = 1
-    rgb = 255 - (255 - pixels) / np.maximum(.01, alpha[..., None])
-    rgba = Image.fromarray(np.dstack([rgb, alpha * 255]).clip(0, 255).astype("uint8"))
-    trimmed = rgba.crop(rgba.getbbox())
+    trimmed = isolate_title(raw)
     if info is not None:
         check_ink(trimmed, info["check"], request, master)
         info["master"] = f"master_{key}.png"

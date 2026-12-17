@@ -257,3 +257,14 @@ def test_owner_approved_title_never_redrawn_even_on_rejection(tmp_path, monkeypa
     protected["text"] = "바뀐 문구"
     with pytest.raises(ValueError, match="슬로건"):
         campaign.finish(tmp_path, layout, None, None, "test", protected=protected)
+
+
+def test_white_raised_letter_keeps_ink_and_open_counter():
+    raw = Image.new("RGB", (240, 160), "white")
+    raw.paste("navy", (20, 20, 220, 140))
+    raw.paste((245, 245, 247), (25, 25, 215, 135))
+    raw.paste("navy", (60, 50, 120, 110))
+    raw.paste("white", (65, 55, 115, 105))
+    title = campaign.isolate_title(raw)
+    assert title.getpixel((16, 16)) == (245, 245, 247, 255)
+    assert title.getpixel((70, 60))[3] == 0
