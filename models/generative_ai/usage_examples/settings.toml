@@ -24,7 +24,7 @@ cfg = 3.0
 seed = 20261125                  # 사진마다 seed + 순번. 같은 사진은 세 조건이 같은 시드를 씀
 negative_prompt = ""
 default_orientation = "landscape"
-default_condition = "original"   # 한 장만 만들 때(run) 쓰는 조건
+default_condition = "lokr"       # 한 장만 만들 때(run, 서빙, 인스타 비율) 쓰는 기본 조건 (자체 학습 스냅샷 LoKr 14ep, 강도 0.6)
 # SDXL 공식 해상도 중 약 3:2 (둘 다 약 100만 화소, 16의 배수)
 [generation.sizes]
 landscape = [1216, 832]
@@ -54,6 +54,16 @@ page = "https://civitai.com/models/3012015"
 sha256 = "d2161fcfd335d813e3d56ddfb2c9ef93e162ef32052a7fac96615c241065eefa"
 strength = 1.0
 trigger = "cndamiph"
+
+[[conditions]]
+name = "lokr"
+label = "스냅샷 LoKr"
+display_name = "Snapshot LoKr 14ep"
+file = "moss-snapshot-lokr-14ep.safetensors"
+page = "팀 자체 학습 14ep (/data/models/lora/moss-snapshot-lokr-14ep.safetensors)"
+sha256 = "0fa39e30972d2b2a268f9eea2fdf723661a820b097032a09f006bd37af57015e"
+strength = 0.6
+trigger = ""
 
 # ── 생성 뒤 단계 (각도 → 업스케일 → 보정) ──────────────────────
 # 단계마다 가상환경과 그래픽 메모리가 달라서 따로 실행합니다. 비어 있으면 지금 쓰는 파이썬으로 실행합니다.

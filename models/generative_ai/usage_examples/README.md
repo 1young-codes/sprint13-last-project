@@ -33,6 +33,7 @@
 | 오리지널 | 없음 | | |
 | 로라1 | `MOSSRealisticSnapshotV1.safetensors` | 1.0 | LoKr, q·k·v 묶음 |
 | 로라2 | `cndamiph_Candid_Amateur_iPhone_MOSS_v1.safetensors` | 1.0 | LoRA |
+| 스냅샷 LoKr *(기본값)* | `moss-snapshot-lokr-14ep.safetensors` | 0.6 | LoKr (자체 학습 14ep) |
 
 로라2 배포 페이지에는 MOSS Base로 학습했다고 적혀 있습니다. 이번 비교는 SFT로 정했으므로, 로라2 효과가 학습할 때보다 약할 수 있습니다.
 

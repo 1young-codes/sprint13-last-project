@@ -159,7 +159,10 @@ def test_generation_uses_each_jobs_negative_and_legacy_default(tmp_path, monkeyp
 
 def test_conditions_and_trigger_word():
     names = [c["name"] for c in conditions()]
-    assert names == ["original", "lora1", "lora2"]
+    assert names == ["original", "lora1", "lora2", "lokr"]
+    assert load_settings()["generation"]["default_condition"] == "lokr"
+    lokr = conditions(["lokr"])[0]
+    assert lokr["strength"] == 0.6 and condition_prompt(lokr, "a bowl") == "a bowl"
     lora2 = conditions(["lora2"])[0]
     assert condition_prompt(lora2, "a bowl of bibimbap") == "cndamiph, a bowl of bibimbap"
     assert condition_prompt(conditions(["original"])[0], "a bowl") == "a bowl"
@@ -244,14 +247,14 @@ def test_review_page_and_summary(tmp_path):
     page = build([plan], images, photos, out).read_text(encoding="utf-8")
     assert "Realistic Snapshot" in page and "MOSSRealisticSnapshotV1" not in page and "cndamiph_Candid_Amateur_iPhone_MOSS_v1" in page
     assert "Braised &lt;mackerel&gt;." in page  # 프롬프트는 글자로만 보임
-    assert len(list((out / "images").iterdir())) == 3
+    assert len(list((out / "images").iterdir())) == len(conditions())
 
-    for person, order in (("가", ["1", "2", "3"]), ("나", ["2", "1", "3"])):
+    for person, order in (("가", ["1", "2", "3", "4"]), ("나", ["2", "1", "3", "4"])):
         with open(tmp_path / f"{person}.csv", "w", encoding="utf-8-sig", newline="") as file:
             writer = csv.writer(file)
             writer.writerow(CSV_FIELDS)
             for condition, rank in zip(conditions(), order):
                 writer.writerow([person, 1, "fish", "고등어", condition["label"], condition.get("file", "로라 없음"), rank])
     result = summarize([tmp_path / "가.csv", tmp_path / "나.csv"])
-    assert list(result["평균 순위"].values()) == [1.5, 1.5, 3.0]
+    assert list(result["평균 순위"].values()) == [1.5, 1.5, 3.0, 4.0]
     assert result["1위 횟수"]["오리지널 (로라 없음)"] == 1
